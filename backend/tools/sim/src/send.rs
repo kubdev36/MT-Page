@@ -37,7 +37,25 @@ pub struct SendArgs {
     /// Max requests in flight.
     #[arg(long, default_value_t = 64)]
     pub concurrency: usize,
+    /// Readable sample customer questions instead of "Tin thử N" (for the live demo).
+    #[arg(long)]
+    pub demo: bool,
 }
+
+/// Made-up customer messages for the demo; the k-th message of a conversation uses line k,
+/// so each conversation reads as one short chat. No real customer data.
+const DEMO_TEXTS: &[&str] = &[
+    "Shop ơi cho mình hỏi chút",
+    "Máy này còn màu xanh không shop?",
+    "Giá hiện tại là bao nhiêu vậy ạ?",
+    "Có hỗ trợ trả góp 0% không shop?",
+    "Mình ở quận 7, giao trong ngày được không?",
+    "Thu cũ đổi mới thì máy cũ được giá bao nhiêu?",
+    "Bảo hành chính hãng mấy tháng vậy shop?",
+    "Ok shop, để mình qua cửa hàng xem trực tiếp",
+    "Cửa hàng mở cửa tới mấy giờ ạ?",
+    "Cảm ơn shop nhiều nha",
+];
 
 struct Outcome {
     message_id: String,
@@ -89,7 +107,11 @@ pub async fn run(api: &str, args: SendArgs) -> anyhow::Result<()> {
             "messageId": format!("{run}-{i:06}"),
             "senderId": format!("{run}-cust-{:03}", i % args.conversations),
             "conversationId": format!("{run}-conv-{:03}", i % args.conversations),
-            "content": format!("Tin thử {i} của {run}"),
+            "content": if args.demo {
+                DEMO_TEXTS[(i / args.conversations.max(1)) % DEMO_TEXTS.len()].to_string()
+            } else {
+                format!("Tin thử {i} của {run}")
+            },
             "sentAt": (base + chrono::Duration::milliseconds(i as i64)).to_rfc3339(),
         });
         let client = client.clone();
