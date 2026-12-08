@@ -16,6 +16,6 @@ $listen = Receive-Job $listener -Wait -AutoRemoveJob
 $listen | Out-Host
 
 $ok = Invoke-Sim @("verify", "--run", $run)
-$wsOk = [bool]($listen | Select-String "distinct messages=$Count ")
+$wsOk = [bool]($listen | Select-String "client messages=$Count ") -and [bool]($listen | Select-String "^RESULT PASS$")
 if (-not $wsOk) { Write-Host "WebSocket did not receive all $Count messages" -ForegroundColor Yellow }
 Write-Result "T01" ($ok -and $wsOk)

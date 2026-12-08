@@ -34,7 +34,7 @@ cd backend
 | `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, chạy API và worker ở nền. Log ghi ở `backend\logs\` |
 | `scripts\stop-all.ps1` | Tắt API và worker |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
-| `tests\run-all.ps1 [-Mode batch]` | Chạy T01, T07, T02, T03, T04 ở chế độ A hoặc B. Xem [tests/README.md](tests/README.md) |
+| `tests\run-all.ps1 [-Mode batch]` | Chạy T01, T07, T02, T03, T04, T11 ở chế độ A hoặc B. Xem [tests/README.md](tests/README.md) |
 | `tests\load\bench-drain.ps1` | So sánh thông lượng worker A và B. Kết quả ở [docs/benchmark-results.md](docs/benchmark-results.md) |
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
@@ -109,7 +109,7 @@ POC-MTPAGE/
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify
 ├── tests/
 │   ├── load/                   # T01, T07
-│   └── failure/                # T02, T03, T04
+│   └── failure/                # T02, T03, T04, T11
 ├── scripts/                    # start-all, stop-all, reset-db
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docs/

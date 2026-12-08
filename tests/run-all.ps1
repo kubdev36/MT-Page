@@ -10,7 +10,8 @@ $tests = @(
     "load\t07-duplicates-out-of-order.ps1",
     "failure\t02-kill-worker.ps1",
     "failure\t03-crash-after-commit.ps1",
-    "failure\t04-postgres-down.ps1"
+    "failure\t04-postgres-down.ps1",
+    "failure\t11-websocket-resync.ps1"
 )
 $results = foreach ($t in $tests) {
     & (Join-Path $PSScriptRoot $t)   # each test exits 0 on PASS, 1 on FAIL

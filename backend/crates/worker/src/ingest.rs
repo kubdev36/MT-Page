@@ -93,6 +93,8 @@ pub async fn handle_ingest(
         tracing::warn!(stage = "fault.after_commit", job_id = %task_id, pause_ms = pause.as_millis() as u64, "FAULT INJECTION: pausing before job completion");
         tokio::time::sleep(pause).await;
     }
+    // Handler is done; apalis acks asynchronously right after (job -> Done in apalis.jobs).
+    tracing::info!(stage = "job.done", job_id = %task_id, trace_id = %trace_id, message_key = %message_key);
     Ok(())
 }
 
