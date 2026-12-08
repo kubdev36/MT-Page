@@ -108,6 +108,13 @@ pub async fn run(args: VerifyArgs) -> anyhow::Result<()> {
     .fetch_all(&pool)
     .await?;
     persist_ms.sort_by(|a, b| a.total_cmp(b));
+    // Throughput: messages / (first webhook received -> last message committed).
+    let span_s: Option<f64> = sqlx::query_scalar(
+        "SELECT extract(epoch FROM max(persisted_at) - min(received_at))::float8 FROM messages WHERE external_message_id LIKE $1",
+    )
+    .bind(&like)
+    .fetch_one(&pool)
+    .await?;
 
     let stored_n = stored_set.len() as i64;
     let checks = [
@@ -141,6 +148,13 @@ pub async fn run(args: VerifyArgs) -> anyhow::Result<()> {
         percentile(&persist_ms, 0.99),
         persist_ms.last().copied().unwrap_or(f64::NAN)
     );
+    if let Some(span) = span_s.filter(|s| *s > 0.0) {
+        println!(
+            "throughput: {} messages committed in {span:.2}s (first received -> last committed) = {:.0} msg/s",
+            stored_set.len(),
+            stored_set.len() as f64 / span
+        );
+    }
     let mut all_ok = true;
     for (name, ok) in checks {
         println!("{} {name}", if ok { "PASS" } else { "FAIL" });

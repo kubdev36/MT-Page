@@ -8,6 +8,7 @@
 //! (e.g. PG restart). We rebuild it after a backoff, always with a NEW name (ADR-001 rule 1),
 //! so jobs claimed by the dead instance are recovered by the orphan timeout.
 
+mod batch;
 mod dispatcher;
 mod ingest;
 
@@ -19,7 +20,7 @@ use apalis_postgres::PgPool;
 use common::{AppConfig, ProcessingMode};
 use tokio::sync::{Notify, watch};
 
-use crate::ingest::{IngestDeps, handle_ingest};
+use crate::ingest::{IngestDeps, Persist, handle_ingest};
 
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
@@ -33,13 +34,17 @@ async fn main() -> Result<()> {
     let pool = database::connect_lazy(&cfg)?;
     let redis = redis::Client::open(cfg.redis_url.as_str()).context("invalid REDIS_URL")?;
 
-    if cfg.processing_mode != ProcessingMode::Baseline {
-        tracing::warn!(
-            stage = "startup",
-            mode = %cfg.processing_mode,
-            "mode not implemented yet (M3/M4): running baseline (one message per transaction)"
-        );
-    }
+    let outbox_notify = Arc::new(Notify::new());
+    let persist = match cfg.processing_mode {
+        ProcessingMode::Baseline => Persist::OneByOne,
+        ProcessingMode::Batch => {
+            Persist::Batch(batch::spawn(pool.clone(), batch::BatchLimits::from_config(&cfg), outbox_notify.clone()))
+        }
+        ProcessingMode::WriteBehind => {
+            tracing::warn!(stage = "startup", "write-behind not implemented yet (M4): running batch");
+            Persist::Batch(batch::spawn(pool.clone(), batch::BatchLimits::from_config(&cfg), outbox_notify.clone()))
+        }
+    };
     let fault_sleep_after_commit = std::env::var("FAULT_SLEEP_AFTER_COMMIT_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
@@ -48,7 +53,7 @@ async fn main() -> Result<()> {
     if let Some(d) = fault_sleep_after_commit {
         tracing::warn!(stage = "startup", pause_ms = d.as_millis() as u64, "FAULT INJECTION ENABLED: sleep after commit (test only)");
     }
-    let deps = IngestDeps { pool: pool.clone(), outbox_notify: Arc::new(Notify::new()), fault_sleep_after_commit };
+    let deps = IngestDeps { pool: pool.clone(), persist, outbox_notify, fault_sleep_after_commit };
 
     // Ctrl+C flips this flag; the running worker instance and the backoff sleep both watch it.
     let (shutdown_tx, shutdown_rx) = watch::channel(false);

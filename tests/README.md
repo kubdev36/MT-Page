@@ -4,7 +4,8 @@ Các bài test của POC, tương ứng bảng test trong [docs/poc-scope.md](..
 
 ```powershell
 .\scripts\start-all.ps1           # build, migrate, chạy API + worker
-.\tests\run-all.ps1               # chạy toàn bộ, in bảng PASS/FAIL
+.\tests\run-all.ps1               # chạy toàn bộ ở chế độ A, in bảng PASS/FAIL
+.\tests\run-all.ps1 -Mode batch   # như trên, chế độ B
 .\tests\failure\t02-kill-worker.ps1 -Count 5000   # chạy 1 bài, đổi tham số
 ```
 
@@ -15,6 +16,8 @@ Các bài test của POC, tương ứng bảng test trong [docs/poc-scope.md](..
 | `failure/` | T02 `t02-kill-worker.ps1` | Kill worker giữa chừng: không mất tin |
 | `failure/` | T03 `t03-crash-after-commit.ps1` | Chết sau commit, trước ack: chạy lại không gây tác dụng phụ lần 2 |
 | `failure/` | T04 `t04-postgres-down.ps1` | Tắt PG: trả 503, không có 200 giả, tự phục hồi |
+| `load/` | `bench-drain.ps1` | Thông lượng worker A và B (xả hàng đợi 5000 tin) |
+| `load/` | `bench-modes.ps1` | Đầu-cuối A và B ở nhiều mức tốc độ |
 | `integration/` | | Test Rust nằm cạnh crate: `cargo test --workspace -- --include-ignored` (cần Docker) |
 
 Mỗi bài thoát với exit code 0 (PASS) hoặc 1 (FAIL). Log nằm ở `backend/logs/`, tập ID đã nhận 200 ở `backend/runs/<run>/accepted.txt`.

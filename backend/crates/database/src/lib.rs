@@ -3,6 +3,7 @@
 
 pub mod errors;
 pub mod ingest;
+pub mod ingest_batch;
 pub mod outbox;
 pub mod read;
 mod rows;

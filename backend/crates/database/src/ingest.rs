@@ -114,6 +114,32 @@ pub async fn persist_one(pool: &PgPool, env: &MessageEnvelope) -> Result<Persist
     .await?;
 
     // 5. Transactional outbox: the event exists if and only if the message exists.
+    let (event_key, payload) =
+        persisted_event(env, message_id, conversation_id, persisted_at, ConversationDto::from(conversation))?;
+    sqlx::query(
+        "INSERT INTO outbox_events (event_key, event_type, aggregate_id, message_id, payload)
+         VALUES ($1, 'message.persisted', $2, $3, $4)
+         ON CONFLICT (event_key) DO NOTHING",
+    )
+    .bind(&event_key)
+    .bind(conversation_id)
+    .bind(message_id)
+    .bind(&payload)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(PersistOutcome { inserted: true, message_id: Some(message_id), conversation_id })
+}
+
+/// Outbox row for a stored message: `(event_key, payload)`. Same shape in mode A and mode B.
+pub(crate) fn persisted_event(
+    env: &MessageEnvelope,
+    message_id: i64,
+    conversation_id: i64,
+    persisted_at: DateTime<Utc>,
+    conversation: ConversationDto,
+) -> Result<(String, serde_json::Value), sqlx::Error> {
     let event_key = format!("message.persisted:{message_id}");
     let event = RealtimeEvent::MessagePersisted {
         event_id: event_key.clone(),
@@ -134,21 +160,8 @@ pub async fn persist_one(pool: &PgPool, env: &MessageEnvelope) -> Result<Persist
             state: MessageState::Persisted,
             trace_id: env.trace_id.clone(),
         },
-        conversation: ConversationDto::from(conversation),
+        conversation,
     };
     let payload = serde_json::to_value(&event).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
-    sqlx::query(
-        "INSERT INTO outbox_events (event_key, event_type, aggregate_id, message_id, payload)
-         VALUES ($1, 'message.persisted', $2, $3, $4)
-         ON CONFLICT (event_key) DO NOTHING",
-    )
-    .bind(&event_key)
-    .bind(conversation_id)
-    .bind(message_id)
-    .bind(&payload)
-    .execute(&mut *tx)
-    .await?;
-
-    tx.commit().await?;
-    Ok(PersistOutcome { inserted: true, message_id: Some(message_id), conversation_id })
+    Ok((event_key, payload))
 }

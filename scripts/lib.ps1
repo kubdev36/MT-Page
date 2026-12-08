@@ -36,6 +36,17 @@ function Start-Worker([string]$Tag = "main", [hashtable]$Env = @{}) {
     }
 }
 
+# Restart only the worker in a given processing mode (baseline | batch). The mode is kept in
+# $env:PROCESSING_MODE, so workers restarted later by a test (T02, T03) use the same mode.
+function Restart-Worker([string]$Mode) {
+    $env:PROCESSING_MODE = $Mode
+    Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Milliseconds 500
+    Start-Worker "main-$Mode" | Out-Null
+    Start-Sleep 2
+    Write-Host "worker restarted in mode=$Mode"
+}
+
 function Stop-Backend {
     Get-Process mtm-api, mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
 }
