@@ -3,7 +3,8 @@
 # webhook latency, persistence latency, throughput, PostgreSQL write counters, batches.
 #   .\tests\load\bench-modes.ps1                          default 5000 msgs @ 200/500/1000 req/s
 #   .\tests\load\bench-modes.ps1 -Count 10000 -Rates 1000,2000
-param([int]$Count = 5000, [int[]]$Rates = @(200, 500, 1000), [string[]]$Modes = @("baseline", "batch"), [int]$Conversations = 200)
+#   .\tests\load\bench-modes.ps1 -Rates 100,200 -Repeat 3     (summary = median of the repeats)
+param([int]$Count = 5000, [int[]]$Rates = @(200, 500, 1000), [string[]]$Modes = @("baseline", "batch"), [int]$Conversations = 200, [int]$Repeat = 1)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
 
@@ -24,7 +25,7 @@ function Get-Num([string]$Text, [string]$Pattern) {
     if ($m.Success) { [double]$m.Groups[1].Value } else { [double]::NaN }
 }
 
-$rows = foreach ($rate in $Rates) {
+$rows = foreach ($rep in 1..$Repeat) { foreach ($rate in $Rates) {
     foreach ($mode in $Modes) {
         Restart-Worker $mode
         $run = New-RunId "bench-$mode-$rate"
@@ -39,6 +40,7 @@ $rows = foreach ($rate in $Rates) {
         $row = [pscustomobject]@{
             Mode            = $mode
             Rate            = $rate
+            Run             = $rep
             Result          = if ($verify -match "RESULT PASS") { "PASS" } else { "FAIL" }
             "Sent/s"        = Get-Num $send "actual (\d+) req/s"
             "Hook p95"      = Get-Num $send "webhook latency \(200\) p50=[\d.]+ms p95=([\d.]+)ms"
@@ -55,10 +57,28 @@ $rows = foreach ($rate in $Rates) {
         if ($row.Result -ne "PASS") { Write-Host $verify }
         $row
     }
-}
+} }
 
 Write-Step "Benchmark summary ($Count messages per run, latencies in ms)"
 $rows | Format-Table -AutoSize | Out-Host
+if ($Repeat -gt 1) {
+    Write-Step "Median of $Repeat runs per (mode, rate), latencies in ms"
+    $rows | Group-Object Mode, Rate | ForEach-Object {
+        $g = $_.Group
+        $med = { param($col) Get-Median ($g | ForEach-Object { [double]$_.$col }) }
+        [pscustomobject]@{
+            Mode           = $g[0].Mode
+            Rate           = $g[0].Rate
+            Passed         = "$(@($g | Where-Object Result -eq 'PASS').Count)/$($g.Count)"
+            "Hook p95"     = & $med "Hook p95"
+            "Persist p50"  = & $med "Persist p50"
+            "Persist p95"  = & $med "Persist p95"
+            "Persist p99"  = & $med "Persist p99"
+            "Commit msg/s" = & $med "Commit msg/s"
+            "Commits"      = & $med "Commits"
+        }
+    } | Format-Table -AutoSize | Out-Host
+}
 $out = Join-Path $Backend ("runs\bench-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".csv")
 New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
 $rows | Export-Csv -NoTypeInformation -Encoding UTF8 $out

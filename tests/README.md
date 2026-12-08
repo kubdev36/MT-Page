@@ -17,8 +17,11 @@ Các bài test của POC, tương ứng bảng test trong [docs/poc-scope.md](..
 | `failure/` | T03 `t03-crash-after-commit.ps1` | Chết sau commit, trước ack: chạy lại không gây tác dụng phụ lần 2 |
 | `failure/` | T04 `t04-postgres-down.ps1` | Tắt PG: trả 503, không có 200 giả, tự phục hồi |
 | `failure/` | T11 `t11-websocket-resync.ps1` | Client headless (`mtm-sim listen --disconnect-after 60 --offline-secs 4`) ngắt WebSocket giữa chừng, kết nối lại rồi gọi REST resync. PASS khi REST bù được tin bị lỡ và client cuối cùng có đủ tập tin đã nhận 200 |
-| `load/` | `bench-drain.ps1` | Thông lượng worker A và B (xả hàng đợi 5000 tin) |
-| `load/` | `bench-modes.ps1` | Đầu-cuối A và B ở nhiều mức tốc độ |
+| `load/` | `bench-drain.ps1 [-Repeat 3]` | Thông lượng worker A và B (xả hàng đợi 5000 tin) |
+| `load/` | `bench-modes.ps1 [-Rates 100,200] [-Repeat 3]` | Đầu-cuối A và B ở nhiều mức tốc độ |
+| `load/` | `bench-resources.ps1 [-Rate 150] [-Repeat 3]` | RAM và CPU của `mtm-api`, `mtm-worker` lúc rảnh và lúc có tải, theo từng chế độ. CPU tính theo % một core |
+
+Khi `-Repeat` lớn hơn 1, bảng tổng kết lấy trung vị (median) của các lần chạy. Kết quả đầy đủ lưu CSV ở `backend/runs/`.
 | `integration/` | | Test Rust nằm cạnh crate: `cargo test --workspace -- --include-ignored` (cần Docker) |
 
 Mỗi bài thoát với exit code 0 (PASS) hoặc 1 (FAIL). Log nằm ở `backend/logs/`, tập ID đã nhận 200 ở `backend/runs/<run>/accepted.txt`.

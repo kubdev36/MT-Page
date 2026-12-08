@@ -3,8 +3,8 @@
 #   2. start the worker in the mode under test, measure until every message is committed
 # Reports drain throughput (msg/s), PostgreSQL commits and row writes during the drain only,
 # and number of statements per mode (pg_stat_statements).
-#   .\tests\load\bench-drain.ps1 -Count 5000
-param([int]$Count = 5000, [string[]]$Modes = @("baseline", "batch"), [int]$Rate = 300, [int]$Conversations = 200)
+#   .\tests\load\bench-drain.ps1 -Count 5000 -Repeat 3     (summary = median of the repeats)
+param([int]$Count = 5000, [string[]]$Modes = @("baseline", "batch"), [int]$Rate = 300, [int]$Conversations = 200, [int]$Repeat = 1)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
 Invoke-Psql "CREATE EXTENSION IF NOT EXISTS pg_stat_statements" | Out-Null
@@ -15,7 +15,7 @@ function Get-PgCounters {
     [pscustomobject]@{ Commits = [long]$p[0]; Rows = [long]$p[1] + [long]$p[2] }
 }
 
-$rows = foreach ($mode in $Modes) {
+$rows = foreach ($rep in 1..$Repeat) { foreach ($mode in $Modes) {
     $run = New-RunId "drain-$mode"
     Write-Step "${mode}: enqueue $Count messages with the worker stopped (run=$run)"
     Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -36,6 +36,7 @@ $rows = foreach ($mode in $Modes) {
     $batches = (Get-Content "$Logs\worker.drain-$mode.out.log" | Select-String '"stage":"batch.committed"').Count
     [pscustomobject]@{
         Mode               = $mode
+        Run                = $rep
         Result             = if ($ok) { "PASS" } else { "FAIL" }
         Messages           = $accepted
         "Drain s"          = [math]::Round($drain, 2)
@@ -47,10 +48,24 @@ $rows = foreach ($mode in $Modes) {
         Batches            = if ($mode -eq "batch") { $batches } else { "-" }
         "Avg batch"        = if ($mode -eq "batch" -and $batches) { [math]::Round($accepted / $batches, 1) } else { "-" }
     }
-}
+} }
 
 Write-Step "Drain benchmark ($Count messages queued before the worker starts)"
 $rows | Format-Table -AutoSize | Out-Host
+if ($Repeat -gt 1) {
+    Write-Step "Median of $Repeat runs (min..max)"
+    $rows | Group-Object Mode | ForEach-Object {
+        $g = $_.Group; $rate = $g | ForEach-Object { [double]$_."Msg/s" }
+        [pscustomobject]@{
+            Mode          = $_.Name
+            Passed        = "$(@($g | Where-Object Result -eq 'PASS').Count)/$($g.Count)"
+            "Msg/s"       = Get-Median $rate
+            "Msg/s range" = "$(($rate | Measure-Object -Minimum).Minimum)..$(($rate | Measure-Object -Maximum).Maximum)"
+            "Drain s"     = Get-Median ($g | ForEach-Object { [double]$_."Drain s" })
+            "Commits/msg" = Get-Median ($g | ForEach-Object { [double]$_."Commits/msg" })
+        }
+    } | Format-Table -AutoSize | Out-Host
+}
 $out = Join-Path $Backend ("runs\drain-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".csv")
 $rows | Export-Csv -NoTypeInformation -Encoding UTF8 $out
 Write-Host "saved $out"

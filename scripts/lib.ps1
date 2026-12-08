@@ -73,6 +73,14 @@ function Invoke-Psql([string]$Sql) {
     docker exec mtmpage_poc_pg psql -U poc -d mtmpage -tAc $Sql
 }
 
+# Median of the numbers (NaN ignored); benchmarks report the median of -Repeat runs.
+function Get-Median([double[]]$Values) {
+    $s = @($Values | Where-Object { -not [double]::IsNaN($_) } | Sort-Object)
+    if ($s.Count -eq 0) { return [double]::NaN }
+    if ($s.Count % 2) { return $s[($s.Count - 1) / 2] }
+    return ($s[$s.Count / 2 - 1] + $s[$s.Count / 2]) / 2
+}
+
 # Prints the verdict and ends the calling test script with exit code 0 (PASS) or 1 (FAIL).
 function Write-Result([string]$Test, [bool]$Pass) {
     if ($Pass) { Write-Host "`n$Test PASS" -ForegroundColor Green } else { Write-Host "`n$Test FAIL" -ForegroundColor Red }
