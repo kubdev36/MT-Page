@@ -1,0 +1,196 @@
+//! Configuration from environment variables (optionally a `.env` file).
+//! Every value has a local default so `cargo run` works right after `docker compose up`.
+
+use std::{fmt, str::FromStr, time::Duration};
+
+use anyhow::{Context, Result, bail};
+use serde::Serialize;
+
+/// How the worker writes messages to PostgreSQL (Engineering Brief section 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProcessingMode {
+    /// A: one message per transaction.
+    Baseline,
+    /// B: micro-batch + bulk insert.
+    Batch,
+    /// C: realtime via Redis first, batch write to PG in parallel.
+    WriteBehind,
+}
+
+impl FromStr for ProcessingMode {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "baseline" => Ok(Self::Baseline),
+            "batch" => Ok(Self::Batch),
+            "write-behind" => Ok(Self::WriteBehind),
+            other => bail!("PROCESSING_MODE must be baseline | batch | write-behind, got '{other}'"),
+        }
+    }
+}
+
+impl fmt::Display for ProcessingMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Baseline => "baseline",
+            Self::Batch => "batch",
+            Self::WriteBehind => "write-behind",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AppConfig {
+    pub database_url: String,
+    pub redis_url: String,
+    pub api_bind: String,
+    pub processing_mode: ProcessingMode,
+    /// Channels the mock webhook accepts and the UI may subscribe to (channel scope).
+    pub mock_channels: Vec<String>,
+
+    /// Max PG connections per process.
+    pub pg_max_connections: u32,
+    /// How long a request waits for a free PG connection before failing.
+    /// Short on purpose: when PG is down the webhook must answer 503 fast (ADR-001 rule 7).
+    pub pg_acquire_timeout: Duration,
+
+    /// Apalis worker heartbeat; orphan timeout = heartbeat * missed (ADR-001 rule 6).
+    pub queue_heartbeat: Duration,
+    pub queue_missed_heartbeats: usize,
+    /// How many jobs one fetch claims.
+    pub queue_fetch_batch: usize,
+    pub queue_max_attempts: usize,
+    /// Max jobs in flight in one worker process.
+    pub worker_concurrency: usize,
+
+    /// Micro-batch limits (mode B/C).
+    pub batch_size: usize,
+    pub flush_interval: Duration,
+    pub batch_max_bytes: usize,
+}
+
+impl AppConfig {
+    /// Load `.env` if present, then read the environment.
+    pub fn load() -> Result<Self> {
+        let _ = dotenvy::dotenv();
+        Self::from_lookup(|k| std::env::var(k).ok())
+    }
+
+    /// Testable core: `lookup` returns the raw value of a variable.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self> {
+        let get = |key: &str, default: &str| lookup(key).unwrap_or_else(|| default.to_string());
+        fn num<T: FromStr>(key: &str, raw: String) -> Result<T>
+        where
+            T::Err: std::error::Error + Send + Sync + 'static,
+        {
+            raw.parse::<T>().with_context(|| format!("{key}='{raw}' is not a valid number"))
+        }
+
+        let cfg = Self {
+            database_url: get("DATABASE_URL", "postgres://poc:poc@127.0.0.1:55432/mtmpage"),
+            redis_url: get("REDIS_URL", "redis://127.0.0.1:56379"),
+            api_bind: get("API_BIND", "127.0.0.1:3001"),
+            // baseline until M3 implements batch mode.
+            processing_mode: get("PROCESSING_MODE", "baseline").parse()?,
+            mock_channels: get("MOCK_CHANNELS", "oa-test-001,oa-test-002,oa-test-003")
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
+            pg_max_connections: num("PG_MAX_CONNECTIONS", get("PG_MAX_CONNECTIONS", "20"))?,
+            pg_acquire_timeout: Duration::from_millis(num(
+                "PG_ACQUIRE_TIMEOUT_MS",
+                get("PG_ACQUIRE_TIMEOUT_MS", "1000"),
+            )?),
+            queue_heartbeat: Duration::from_secs(num(
+                "QUEUE_HEARTBEAT_SECS",
+                get("QUEUE_HEARTBEAT_SECS", "2"),
+            )?),
+            queue_missed_heartbeats: num(
+                "QUEUE_MISSED_HEARTBEATS",
+                get("QUEUE_MISSED_HEARTBEATS", "5"),
+            )?,
+            queue_fetch_batch: num("QUEUE_FETCH_BATCH", get("QUEUE_FETCH_BATCH", "100"))?,
+            queue_max_attempts: num("QUEUE_MAX_ATTEMPTS", get("QUEUE_MAX_ATTEMPTS", "10"))?,
+            worker_concurrency: num("WORKER_CONCURRENCY", get("WORKER_CONCURRENCY", "200"))?,
+            batch_size: num("BATCH_SIZE", get("BATCH_SIZE", "100"))?,
+            flush_interval: Duration::from_millis(num(
+                "FLUSH_INTERVAL_MS",
+                get("FLUSH_INTERVAL_MS", "200"),
+            )?),
+            batch_max_bytes: num("BATCH_MAX_BYTES", get("BATCH_MAX_BYTES", "1048576"))?,
+        };
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.queue_fetch_batch == 0 || self.batch_size == 0 || self.worker_concurrency == 0 {
+            bail!("QUEUE_FETCH_BATCH, BATCH_SIZE and WORKER_CONCURRENCY must be > 0");
+        }
+        if self.mock_channels.is_empty() {
+            bail!("MOCK_CHANNELS must list at least one channel");
+        }
+        if self.queue_missed_heartbeats < 2 {
+            bail!("QUEUE_MISSED_HEARTBEATS must be >= 2 to tolerate one slow heartbeat");
+        }
+        Ok(())
+    }
+
+    /// Database URL with the password hidden, safe to log.
+    pub fn database_url_redacted(&self) -> String {
+        redact_url(&self.database_url)
+    }
+}
+
+/// Replace the password part of `scheme://user:password@host` with `***`.
+pub fn redact_url(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let Some((creds, host)) = rest.split_once('@') else {
+        return url.to_string();
+    };
+    match creds.split_once(':') {
+        Some((user, _)) => format!("{scheme}://{user}:***@{host}"),
+        None => url.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_load_without_env() {
+        let cfg = AppConfig::from_lookup(|_| None).expect("defaults must be valid");
+        assert_eq!(cfg.processing_mode, ProcessingMode::Baseline);
+        assert_eq!(cfg.mock_channels.len(), 3);
+        assert_eq!(cfg.pg_acquire_timeout, Duration::from_millis(1000));
+        assert_eq!(cfg.api_bind, "127.0.0.1:3001");
+    }
+
+    #[test]
+    fn rejects_unknown_mode() {
+        let err = AppConfig::from_lookup(|k| (k == "PROCESSING_MODE").then(|| "fast".to_string()))
+            .unwrap_err();
+        assert!(err.to_string().contains("PROCESSING_MODE"));
+    }
+
+    #[test]
+    fn rejects_bad_number() {
+        let err = AppConfig::from_lookup(|k| (k == "BATCH_SIZE").then(|| "abc".to_string()))
+            .unwrap_err();
+        assert!(err.to_string().contains("BATCH_SIZE"));
+    }
+
+    #[test]
+    fn redacts_password() {
+        assert_eq!(
+            redact_url("postgres://poc:secret@127.0.0.1:55432/db"),
+            "postgres://poc:***@127.0.0.1:55432/db"
+        );
+        assert_eq!(redact_url("redis://127.0.0.1:6379"), "redis://127.0.0.1:6379");
+    }
+}

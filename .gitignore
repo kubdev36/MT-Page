@@ -1,0 +1,10 @@
+target/
+node_modules/
+.env
+spikes/*/logs/
+backend/logs/
+
+.next/
+backend/runs/
+next-env.d.ts
+*.tsbuildinfo

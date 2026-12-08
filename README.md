@@ -1,0 +1,120 @@
+# MTMPage POC
+
+POC kỹ thuật cho Tech Lead: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đợi, ghi DB theo lô, hiển thị realtime.
+
+- Phạm vi và tiêu chí hoàn thành: [docs/poc-scope.md](docs/poc-scope.md)
+- Đặc tả kỹ thuật: [docs/MTMPage_POC_Engineering_Brief.md](docs/MTMPage_POC_Engineering_Brief.md)
+- Quyết định kỹ thuật: [docs/decisions.md](docs/decisions.md)
+- Tiến độ: [docs/progress.md](docs/progress.md)
+- Xử lý sự cố: [docs/runbook.md](docs/runbook.md)
+- Tài liệu nghiệp vụ (sản phẩm đầy đủ, ngoài phạm vi POC): [docs/README.md](docs/README.md)
+
+## Yêu cầu
+
+Docker Desktop, Rust stable (≥ 1.85, edition 2024), PowerShell hoặc bash.
+
+## Chạy nhanh
+
+```powershell
+# 1. Docker (PG 55432, Redis 56379) + build release + migrate + chạy API và worker ở nền
+.\scripts\start-all.ps1
+
+# 2. Giao diện, mở http://localhost:3000
+pnpm install
+pnpm web
+
+# 3. Bắn tin giả rồi kiểm tra (chạy trong backend/)
+cd backend
+.\target\release\mtm-sim.exe send --run demo --count 200 --rate 20 --conversations 10
+.\target\release\mtm-sim.exe verify --run demo
+```
+
+| Script | Việc làm |
+|---|---|
+| `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, chạy API và worker ở nền. Log ghi ở `backend\logs\` |
+| `scripts\stop-all.ps1` | Tắt API và worker |
+| `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
+| `tests\run-all.ps1` | Chạy T01, T07, T02, T03, T04. Xem [tests/README.md](tests/README.md) |
+
+Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
+
+## API
+
+| Endpoint | Mô tả |
+|---|---|
+| `POST /webhooks/mock` | Nhận tin giả. 200 = đã vào hàng đợi bền (`duplicate: true` nếu trùng); 400 sai dữ liệu; 403 kênh ngoài phạm vi; 503 PG lỗi, gửi lại |
+| `GET /conversations?channels=` | Danh sách hội thoại, mới nhất trước |
+| `GET /conversations/{id}/messages?before=&limit=` | Lịch sử tin, phân trang bằng cursor |
+| `POST /conversations/{id}/read` | Đánh dấu đã đọc |
+| `GET /ws?channels=` | WebSocket: `hello`, `message.persisted`, `resync` |
+
+## Công cụ mtm-sim
+
+| Lệnh | Mô tả |
+|---|---|
+| `send --run X --count N --rate R [--conversations C] [--dup-each K] [--shuffle]` | Gửi webhook; ghi ID nhận 200 vào `runs/X/accepted.txt` |
+| `listen --run X [--seconds S] [--expect N]` | Nghe WebSocket, đo độ trễ realtime |
+| `verify --run X` | Chờ hàng đợi rỗng, so tập ID với DB, kiểm tra outbox, unread, tin cuối, DLQ |
+
+Log mặc định là JSON, mỗi dòng một sự kiện. Muốn log dễ đọc khi dev thì đặt `$env:LOG_FORMAT="pretty"`. Mức log đặt qua `RUST_LOG`, ví dụ `RUST_LOG=debug`.
+
+## Test
+
+```powershell
+cd backend
+cargo test --workspace                       # unit test, không cần Docker
+cargo test --workspace -- --include-ignored  # thêm integration test, cần docker compose up
+```
+
+## Cấu hình
+
+Đọc từ biến môi trường hoặc file `.env`. Mẫu ở [.env.example](.env.example), giá trị mặc định ở [config.rs](backend/crates/common/src/config.rs).
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `DATABASE_URL` | `postgres://poc:poc@127.0.0.1:55432/mtmpage` | |
+| `REDIS_URL` | `redis://127.0.0.1:56379` | |
+| `API_BIND` | `127.0.0.1:3001` | |
+| `PROCESSING_MODE` | `baseline` | `baseline` / `batch` / `write-behind` (B, C từ M3) |
+| `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các kênh API chấp nhận (phạm vi) |
+| `FAULT_SLEEP_AFTER_COMMIT_MS` | (trống) | **Chỉ để test T03**: worker ngủ sau commit, trước ack |
+| `PG_ACQUIRE_TIMEOUT_MS` | `1000` | Thời gian chờ lấy kết nối PG. Ngắn để PG chết thì trả 503 nhanh |
+| `QUEUE_HEARTBEAT_SECS` × `QUEUE_MISSED_HEARTBEATS` | 2 × 5 | = 10 s, sau thời gian này job của worker chết được thu hồi |
+| `QUEUE_MAX_ATTEMPTS` | `10` | Số lần thử tối đa. Crash cũng bị tính |
+| `WORKER_CONCURRENCY` | `200` | Số job xử lý đồng thời trong 1 worker |
+| `BATCH_SIZE` / `FLUSH_INTERVAL_MS` / `BATCH_MAX_BYTES` | 100 / 200 / 1 MiB | Giới hạn gom lô (từ M3) |
+
+## Cấu trúc
+
+```text
+POC-MTPAGE/
+├── apps/web/                   # Next.js 16 + TanStack Query + Tailwind 4
+│   └── src/
+│       ├── app/                # route, layout, providers
+│       ├── components/inbox/   # TopNav, SideBar, ConversationList, ChatPanel, CustomerPanel
+│       └── lib/                # api (REST + kiểu dữ liệu), realtime (WS), queries, format, utils
+├── backend/
+│   ├── Cargo.toml              # Cargo workspace, pin phiên bản dùng chung
+│   ├── migrations/             # Schema nghiệp vụ (sqlx migrate)
+│   ├── crates/
+│   │   ├── api/                # binary mtm-api: webhook, REST, WebSocket, health
+│   │   ├── worker/             # binary mtm-worker: handler ingest, outbox dispatcher, supervisor
+│   │   ├── domain/             # quy tắc nghiệp vụ không IO (validate tin đến)
+│   │   ├── contracts/          # DTO, envelope, event (không IO)
+│   │   ├── database/           # pool PG, ghi tin, đọc hội thoại, outbox
+│   │   ├── queue/              # apalis-postgres + các quy tắc ADR-001
+│   │   ├── realtime/           # Redis Pub/Sub: publisher (worker), subscriber và hub (api)
+│   │   └── common/             # config, logging
+│   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify
+├── tests/
+│   ├── load/                   # T01, T07
+│   └── failure/                # T02, T03, T04
+├── scripts/                    # start-all, stop-all, reset-db
+├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
+├── docs/
+├── docker-compose.yml
+├── pnpm-workspace.yaml
+└── README.md
+```
+
+Các điểm lệch so với Brief và lý do được ghi ở [ADR-002](docs/decisions.md).

@@ -1,0 +1,15 @@
+﻿[package]
+name = "queue"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+apalis.workspace = true
+apalis-postgres.workspace = true
+common.workspace = true
+contracts.workspace = true
+sqlx.workspace = true
+tracing.workspace = true
+ulid.workspace = true

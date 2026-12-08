@@ -1,0 +1,69 @@
+# Shared helpers, dot-sourced by scripts/*.ps1 and tests/**/*.ps1:  . "$PSScriptRoot\..\scripts\lib.ps1"
+# Uses release binaries: latency numbers from debug builds are meaningless.
+
+# Not "Stop": in Windows PowerShell 5.1 any stderr line of a native tool (docker/cargo progress output)
+# becomes a terminating error when output is redirected. Native failures are checked via $LASTEXITCODE.
+$ErrorActionPreference = "Continue"
+$Root    = Resolve-Path "$PSScriptRoot\.."
+$Backend = Join-Path $Root "backend"
+$Bin     = Join-Path $Backend "target\release"
+$Logs    = Join-Path $Backend "logs"
+$ApiUrl  = "http://127.0.0.1:3001"
+$env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
+New-Item -ItemType Directory -Force $Logs | Out-Null
+
+function Write-Step($text) { Write-Host "`n==> $text" -ForegroundColor Cyan }
+
+function Build-Release {
+    Write-Step "cargo build --release"
+    Push-Location $Backend
+    try { cargo build --release --workspace; if ($LASTEXITCODE) { throw "build failed" } } finally { Pop-Location }
+}
+
+function Start-Api {
+    Start-Process -FilePath "$Bin\mtm-api.exe" -ArgumentList serve -WorkingDirectory $Backend -WindowStyle Hidden `
+        -RedirectStandardOutput "$Logs\api.out.log" -RedirectStandardError "$Logs\api.err.log" -PassThru
+}
+
+# $Tag separates log files when a test restarts the worker (worker.<tag>.out.log).
+function Start-Worker([string]$Tag = "main", [hashtable]$Env = @{}) {
+    foreach ($k in $Env.Keys) { Set-Item "env:$k" $Env[$k] }
+    try {
+        Start-Process -FilePath "$Bin\mtm-worker.exe" -WorkingDirectory $Backend -WindowStyle Hidden `
+            -RedirectStandardOutput "$Logs\worker.$Tag.out.log" -RedirectStandardError "$Logs\worker.$Tag.err.log" -PassThru
+    } finally {
+        foreach ($k in $Env.Keys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
+    }
+}
+
+function Stop-Backend {
+    Get-Process mtm-api, mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+}
+
+function Wait-Ready([int]$Seconds = 30) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        $code = curl.exe -s -o NUL -w "%{http_code}" "$ApiUrl/health/ready"
+        if ($code -eq "200") { return }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "API not ready after $Seconds s (see $Logs\api.out.log)"
+}
+
+# Runs mtm-sim from backend/ (so runs/<id>/ lands in backend/runs). Returns $true when exit code is 0.
+function Invoke-Sim([string[]]$SimArgs) {
+    Push-Location $Backend
+    try { & "$Bin\mtm-sim.exe" @SimArgs | Out-Host; return ($LASTEXITCODE -eq 0) } finally { Pop-Location }
+}
+
+function New-RunId([string]$Test) { "$Test-" + (Get-Date -Format "MMddHHmmss") }
+
+function Invoke-Psql([string]$Sql) {
+    docker exec mtmpage_poc_pg psql -U poc -d mtmpage -tAc $Sql
+}
+
+# Prints the verdict and ends the calling test script with exit code 0 (PASS) or 1 (FAIL).
+function Write-Result([string]$Test, [bool]$Pass) {
+    if ($Pass) { Write-Host "`n$Test PASS" -ForegroundColor Green } else { Write-Host "`n$Test FAIL" -ForegroundColor Red }
+    exit [int](-not $Pass)
+}

@@ -1,0 +1,19 @@
+# Run every POC test in order. Assumes .\scripts\start-all.ps1 was run (API + worker up).
+#   .\tests\run-all.ps1
+. "$PSScriptRoot\..\scripts\lib.ps1"
+$ErrorActionPreference = "Continue"
+
+$tests = @(
+    "load\t01-unique-messages.ps1",
+    "load\t07-duplicates-out-of-order.ps1",
+    "failure\t02-kill-worker.ps1",
+    "failure\t03-crash-after-commit.ps1",
+    "failure\t04-postgres-down.ps1"
+)
+$results = foreach ($t in $tests) {
+    & (Join-Path $PSScriptRoot $t)   # each test exits 0 on PASS, 1 on FAIL
+    [pscustomobject]@{ Test = $t; Result = if ($LASTEXITCODE -eq 0) { "PASS" } else { "FAIL" } }
+}
+Write-Step "Summary"
+$results | Format-Table -AutoSize | Out-Host
+if ($results.Result -contains "FAIL") { exit 1 }

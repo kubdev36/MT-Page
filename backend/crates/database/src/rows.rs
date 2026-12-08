@@ -1,0 +1,70 @@
+//! Row structs read from SQL, converted into the shared DTOs.
+
+use chrono::{DateTime, Utc};
+use contracts::{ConversationDto, MessageDto, MessageState, message_key};
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct ConversationRow {
+    pub id: i64,
+    pub channel_id: String,
+    pub external_conversation_id: String,
+    pub external_customer_id: String,
+    pub last_message_at: Option<DateTime<Utc>>,
+    pub last_message_external_id: Option<String>,
+    pub last_message_preview: Option<String>,
+    pub unread_count: i32,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl From<ConversationRow> for ConversationDto {
+    fn from(r: ConversationRow) -> Self {
+        Self {
+            id: r.id,
+            channel_id: r.channel_id,
+            external_conversation_id: r.external_conversation_id,
+            external_customer_id: r.external_customer_id,
+            last_message_at: r.last_message_at,
+            last_message_external_id: r.last_message_external_id,
+            last_message_preview: r.last_message_preview,
+            unread_count: r.unread_count,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct MessageRow {
+    pub id: i64,
+    pub channel_id: String,
+    pub conversation_id: i64,
+    pub external_conversation_id: String,
+    pub external_message_id: String,
+    pub sender_id: String,
+    pub direction: String,
+    pub content: String,
+    pub sent_at: DateTime<Utc>,
+    pub received_at: DateTime<Utc>,
+    pub persisted_at: DateTime<Utc>,
+    pub trace_id: String,
+}
+
+impl From<MessageRow> for MessageDto {
+    fn from(r: MessageRow) -> Self {
+        Self {
+            message_key: message_key(&r.channel_id, &r.external_message_id),
+            id: Some(r.id),
+            channel_id: r.channel_id,
+            conversation_id: Some(r.conversation_id),
+            external_conversation_id: r.external_conversation_id,
+            external_message_id: r.external_message_id,
+            sender_id: r.sender_id,
+            direction: r.direction,
+            content: r.content,
+            sent_at: r.sent_at,
+            received_at: r.received_at,
+            persisted_at: Some(r.persisted_at),
+            state: MessageState::Persisted,
+            trace_id: r.trace_id,
+        }
+    }
+}

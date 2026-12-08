@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+@theme {
+  --color-border: oklch(0.92 0.004 286);
+  --color-muted: oklch(0.967 0.001 286);
+  --color-muted-foreground: oklch(0.552 0.016 286);
+  --color-primary: oklch(0.21 0.006 286);
+  --color-accent: oklch(0.55 0.2 255);
+}
+
+html,
+body {
+  height: 100%;
+}

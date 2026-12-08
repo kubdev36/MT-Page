@@ -1,0 +1,10 @@
+﻿{
+  "name": "mtmpage-poc",
+  "private": true,
+  "packageManager": "pnpm@10.34.9",
+  "scripts": {
+    "web": "pnpm --filter mtm-web dev",
+    "web:build": "pnpm --filter mtm-web build",
+    "web:typecheck": "pnpm --filter mtm-web typecheck"
+  }
+}
