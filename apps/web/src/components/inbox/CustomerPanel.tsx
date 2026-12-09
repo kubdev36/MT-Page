@@ -107,7 +107,7 @@ function TechTab({ c }: { c: ConversationDto }) {
       <p className="mb-2 text-xs text-slate-500">
         Dữ liệu thật của luồng xử lý cho tin mới nhất (dùng khi demo cho Tech Lead).
       </p>
-      <Row label="Conversation id (DB)" value={`#${c.id}`} />
+      <Row label="Conversation id (DB)" value={c.id > 0 ? `#${c.id}` : "tạm (chưa ghi DB)"} />
       <Row label="Message id (DB)" value={newest?.id ? `#${newest.id}` : "—"} />
       <Row label="Mã tin trên kênh" value={newest?.externalMessageId ?? "—"} />
       <Row label="Trace id" value={newest?.traceId ?? "—"} mono />

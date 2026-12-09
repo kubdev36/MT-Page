@@ -34,7 +34,7 @@ cd backend
 | `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, chạy API và worker ở nền. Log ghi ở `backend\logs\` |
 | `scripts\stop-all.ps1` | Tắt API và worker |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
-| `tests\run-all.ps1 [-Mode batch]` | Chạy T01, T07, T02, T03, T04, T11 ở chế độ A hoặc B. Xem [tests/README.md](tests/README.md) |
+| `tests\run-all.ps1 [-Mode batch\|write-behind]` | Chạy T01, T07, T02, T03, T04, T11 ở chế độ A, B hoặc C (C chạy thêm T12, T13, T14). Xem [tests/README.md](tests/README.md) |
 | `tests\load\bench-drain.ps1` | So sánh thông lượng worker A và B. Kết quả ở [docs/benchmark-results.md](docs/benchmark-results.md) |
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
@@ -53,9 +53,10 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 
 | Lệnh | Mô tả |
 |---|---|
-| `send --run X --count N --rate R [--conversations C] [--dup-each K] [--shuffle]` | Gửi webhook; ghi ID nhận 200 vào `runs/X/accepted.txt` |
-| `listen --run X [--seconds S] [--expect N]` | Nghe WebSocket, đo độ trễ realtime |
-| `verify --run X` | Chờ hàng đợi rỗng, so tập ID với DB, kiểm tra outbox, unread, tin cuối, DLQ |
+| `send --run X --count N --rate R [--conversations C] [--dup-each K] [--shuffle] [--demo]` | Gửi webhook; ghi ID nhận 200 vào `runs/X/accepted.txt`. `--demo`: nội dung tin mẫu dễ đọc |
+| `listen --run X [--seconds S] [--expect N] [--disconnect-after N]` | Client WebSocket giống UI: upsert theo key, pending không bao giờ đè persisted, resync qua REST. Ghi `runs/X/ws.csv` |
+| `verify --run X` | Chờ hàng đợi rỗng, so tập ID với DB, kiểm tra outbox, unread, tin cuối, DLQ. Độ trễ lưu tính đến lúc COMMIT thật |
+| `stages --run X` | Tách độ trễ theo chặng: enqueue → chờ hàng đợi → chờ gom lô → ghi DB → outbox → WebSocket |
 
 Log mặc định là JSON, mỗi dòng một sự kiện. Muốn log dễ đọc khi dev thì đặt `$env:LOG_FORMAT="pretty"`. Mức log đặt qua `RUST_LOG`, ví dụ `RUST_LOG=debug`.
 
@@ -76,14 +77,14 @@ cargo test --workspace -- --include-ignored  # thêm integration test, cần doc
 | `DATABASE_URL` | `postgres://poc:poc@127.0.0.1:55432/mtmpage` | |
 | `REDIS_URL` | `redis://127.0.0.1:56379` | |
 | `API_BIND` | `127.0.0.1:3001` | |
-| `PROCESSING_MODE` | `baseline` | `baseline` (A) / `batch` (B, micro-batch) / `write-behind` (C, từ M4; hiện chạy như B) |
+| `PROCESSING_MODE` | `baseline` | `baseline` (A) / `batch` (B, micro-batch) / `write-behind` (C: B + hiện tin sớm qua Redis pending, xem ADR-004). Đặt cho **cả API và worker** |
 | `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các kênh API chấp nhận (phạm vi) |
 | `FAULT_SLEEP_AFTER_COMMIT_MS` | (trống) | **Chỉ để test T03**: worker ngủ sau commit, trước ack |
 | `PG_ACQUIRE_TIMEOUT_MS` | `1000` | Thời gian chờ lấy kết nối PG. Ngắn để PG chết thì trả 503 nhanh |
 | `QUEUE_HEARTBEAT_SECS` × `QUEUE_MISSED_HEARTBEATS` | 2 × 5 | = 10 s, sau thời gian này job của worker chết được thu hồi |
 | `QUEUE_MAX_ATTEMPTS` | `10` | Số lần thử tối đa. Crash cũng bị tính |
 | `WORKER_CONCURRENCY` | `200` | Số job xử lý đồng thời trong 1 worker |
-| `BATCH_SIZE` / `FLUSH_INTERVAL_MS` / `BATCH_MAX_BYTES` | 100 / 200 / 1 MiB | Chế độ B: một lô được ghi khi đạt giới hạn nào trước |
+| `BATCH_SIZE` / `FLUSH_INTERVAL_MS` / `BATCH_MAX_BYTES` | 100 / 200 / 1 MiB | Chế độ B và C: một lô được ghi khi đạt giới hạn nào trước. `FLUSH_INTERVAL_MS=0` = flush thích ứng (ghi ngay khi không còn tin chờ) |
 
 ## Cấu trúc
 
@@ -109,7 +110,7 @@ POC-MTPAGE/
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify
 ├── tests/
 │   ├── load/                   # T01, T07
-│   └── failure/                # T02, T03, T04, T11
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (chế độ C)
 ├── scripts/                    # start-all, stop-all, reset-db
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docs/

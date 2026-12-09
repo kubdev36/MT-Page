@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
 use chrono::Utc;
-use contracts::{ENVELOPE_SCHEMA_VERSION, MessageEnvelope, MockWebhookRequest};
+use contracts::{ENVELOPE_SCHEMA_VERSION, MessageDto, MessageEnvelope, MessageState, MockWebhookRequest, RealtimeEvent};
 use queue::EnqueueOutcome;
+use realtime::PendingAdd;
 use serde::Serialize;
 
 use crate::state::AppState;
@@ -97,6 +98,8 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
     };
     let message_id = envelope.external_message_id.clone();
     let channel_id = envelope.channel_id.clone();
+    // Mode C: what the UI shows before the worker commits (built now, the envelope moves into the queue).
+    let pending_message = state.pending.as_ref().map(|_| pending_dto(&envelope));
 
     let mut storage = state.storage.clone();
     let result = tokio::time::timeout(
@@ -113,6 +116,11 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
                 stage = if duplicate { "queue.enqueue.duplicate" } else { "queue.enqueue.ok" },
                 trace_id = %trace_id, message_id = %message_id, channel_id = %channel_id, duration_ms,
             );
+            // Mode C: the job is durable now, so the message may be shown. Never fails the webhook:
+            // if Redis is down the UI simply gets the message after the DB commit (outbox).
+            if let (Some(store), Some(message), false) = (&state.pending, pending_message, duplicate) {
+                add_pending(store, message, &trace_id).await;
+            }
             HttpResponse::Ok().json(WebhookResponse {
                 accepted: true,
                 duplicate: Some(duplicate),
@@ -136,6 +144,52 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
             );
             unavailable(&trace_id, &message_id, "enqueue timed out, outcome unknown; retry".to_string())
         }
+    }
+}
+
+fn pending_dto(e: &MessageEnvelope) -> MessageDto {
+    MessageDto {
+        message_key: e.message_key(),
+        id: None,
+        channel_id: e.channel_id.clone(),
+        conversation_id: None,
+        external_conversation_id: e.external_conversation_id.clone(),
+        external_message_id: e.external_message_id.clone(),
+        sender_id: e.external_customer_id.clone(),
+        direction: "inbound".to_string(),
+        content: e.content.clone(),
+        sent_at: e.sent_at,
+        received_at: e.received_at,
+        persisted_at: None,
+        state: MessageState::Pending,
+        trace_id: e.trace_id.clone(),
+    }
+}
+
+async fn add_pending(store: &realtime::PendingStore, message: MessageDto, trace_id: &str) {
+    let event = RealtimeEvent::MessagePending {
+        event_id: format!("message.pending:{}", message.message_key),
+        channel_id: message.channel_id.clone(),
+        message: message.clone(),
+    };
+    let json = match serde_json::to_string(&event) {
+        Ok(j) => j,
+        Err(e) => {
+            tracing::error!(stage = "pending.failed", trace_id = %trace_id, error = %e);
+            return;
+        }
+    };
+    match store.add(&message, &json).await {
+        Ok(PendingAdd::Added) => {
+            tracing::info!(stage = "pending.added", trace_id = %trace_id, message_key = %message.message_key)
+        }
+        Ok(PendingAdd::Skipped) => {
+            tracing::info!(stage = "pending.skipped", trace_id = %trace_id, message_key = %message.message_key)
+        }
+        Err(e) => tracing::warn!(
+            stage = "pending.failed", trace_id = %trace_id, message_key = %message.message_key, error = %e,
+            "redis unavailable: message will appear after DB commit (fallback)"
+        ),
     }
 }
 

@@ -3,6 +3,7 @@
 //!   mtm-sim send   --count 1000 --rate 100            send messages, record which IDs got HTTP 200
 //!   mtm-sim listen --run <id> --seconds 30           count WebSocket events + realtime latency
 //!   mtm-sim verify --run <id>                        compare accepted IDs with PostgreSQL
+//!   mtm-sim stages --run <id>                        latency of each pipeline stage (enqueue ... websocket)
 //!
 //! Each run writes `runs/<run>/accepted.txt` (one message id per line, every id that got a 200).
 //! Verification compares SETS of IDs, not just row counts.
@@ -10,6 +11,7 @@
 mod send;
 mod verify;
 mod listen;
+mod stages;
 
 use clap::{Parser, Subcommand};
 
@@ -31,6 +33,8 @@ enum Cmd {
     Listen(listen::ListenArgs),
     /// Wait for the pipeline to drain, then check the database against accepted IDs.
     Verify(verify::VerifyArgs),
+    /// Latency breakdown per pipeline stage for a run (needs listen's ws.csv for the WebSocket stage).
+    Stages(stages::StagesArgs),
 }
 
 #[tokio::main]
@@ -40,6 +44,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Send(args) => send::run(&cli.api, args).await,
         Cmd::Listen(args) => listen::run(&cli.api, args).await,
         Cmd::Verify(args) => verify::run(args).await,
+        Cmd::Stages(args) => stages::run(args).await,
     }
 }
 

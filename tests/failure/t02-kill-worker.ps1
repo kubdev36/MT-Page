@@ -12,11 +12,11 @@ $run = New-RunId "t02"
 $mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "baseline" }
 Wait-Ready
 
-if ($mode -eq "batch") {
+if ($mode -in @("batch", "write-behind")) {
     Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Worker "t02-before-kill" @{ FLUSH_INTERVAL_MS = "3000"; BATCH_SIZE = "1000" } | Out-Null
     Start-Sleep 2
-    Write-Host "mode=batch: worker restarted with FLUSH_INTERVAL_MS=3000 so batches stay in RAM ~3 s"
+    Write-Host "mode=${mode}: worker restarted with FLUSH_INTERVAL_MS=3000 so batches stay in RAM ~3 s"
 }
 
 Write-Step "T02 ${run} (mode=$mode): $Count messages @ $Rate/s, kill worker at ${KillAfterSec}s"
@@ -38,6 +38,6 @@ Write-Host "worker restarted (normal settings)"
 Receive-Job $sender -Wait -AutoRemoveJob | Out-Host
 $ok = Invoke-Sim @("verify", "--run", $run, "--wait", 90)
 # Mode B must have a batch in RAM at kill time, otherwise the run proves nothing.
-$inFlightOk = ($mode -ne "batch") -or ($inRam -gt 0)
+$inFlightOk = ($mode -notin @("batch", "write-behind")) -or ($inRam -gt 0)
 if (-not $inFlightOk) { Write-Host "nothing was in RAM at kill time: the run proves nothing, rerun" -ForegroundColor Yellow }
 Write-Result "T02" ($ok -and $inFlightOk)

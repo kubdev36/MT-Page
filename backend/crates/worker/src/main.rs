@@ -37,13 +37,20 @@ async fn main() -> Result<()> {
     let outbox_notify = Arc::new(Notify::new());
     let persist = match cfg.processing_mode {
         ProcessingMode::Baseline => Persist::OneByOne,
-        ProcessingMode::Batch => {
-            Persist::Batch(batch::spawn(pool.clone(), batch::BatchLimits::from_config(&cfg), outbox_notify.clone()))
-        }
-        ProcessingMode::WriteBehind => {
-            tracing::warn!(stage = "startup", "write-behind not implemented yet (M4): running batch");
-            Persist::Batch(batch::spawn(pool.clone(), batch::BatchLimits::from_config(&cfg), outbox_notify.clone()))
-        }
+        ProcessingMode::Batch => Persist::Batch(batch::spawn(
+            pool.clone(),
+            batch::BatchLimits::from_config(&cfg),
+            outbox_notify.clone(),
+            None,
+        )),
+        // Mode C = mode B persistence (job Done only after COMMIT) + the API shows messages early
+        // from the Redis pending cache; the worker clears that cache after each commit.
+        ProcessingMode::WriteBehind => Persist::Batch(batch::spawn(
+            pool.clone(),
+            batch::BatchLimits::from_config(&cfg),
+            outbox_notify.clone(),
+            Some(Arc::new(realtime::PendingStore::new(redis.clone()))),
+        )),
     };
     let fault_sleep_after_commit = std::env::var("FAULT_SLEEP_AFTER_COMMIT_MS")
         .ok()

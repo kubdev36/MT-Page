@@ -6,6 +6,7 @@ Các bài test của POC, tương ứng bảng test trong [docs/poc-scope.md](..
 .\scripts\start-all.ps1           # build, migrate, chạy API + worker
 .\tests\run-all.ps1               # chạy toàn bộ ở chế độ A, in bảng PASS/FAIL
 .\tests\run-all.ps1 -Mode batch   # như trên, chế độ B
+.\tests\run-all.ps1 -Mode write-behind   # chế độ C, thêm T12, T13, T14
 .\tests\failure\t02-kill-worker.ps1 -Count 5000   # chạy 1 bài, đổi tham số
 ```
 
@@ -17,6 +18,12 @@ Các bài test của POC, tương ứng bảng test trong [docs/poc-scope.md](..
 | `failure/` | T03 `t03-crash-after-commit.ps1` | Chết sau commit, trước ack: chạy lại không gây tác dụng phụ lần 2 |
 | `failure/` | T04 `t04-postgres-down.ps1` | Tắt PG: trả 503, không có 200 giả, tự phục hồi |
 | `failure/` | T11 `t11-websocket-resync.ps1` | Client headless (`mtm-sim listen --disconnect-after 60 --offline-secs 4`) ngắt WebSocket giữa chừng, kết nối lại rồi gọi REST resync. PASS khi REST bù được tin bị lỡ và client cuối cùng có đủ tập tin đã nhận 200 |
+| `failure/` | T12 `t12-read-merge-pending.ps1` | Chế độ C. Tắt worker rồi gửi tin: REST (F5) vẫn thấy đủ tin ở trạng thái pending, hội thoại mới mang id tạm (âm). Bật worker: mọi tin persisted, Redis không còn pending của run |
+| `failure/` | T13 `t13-redis-subscriber-drop.ps1` | Ngắt subscription Redis của API (`CLIENT KILL TYPE pubsub`) giữa lúc có tải: client nhận `resync`, tải lại qua REST, đủ tin |
+| `failure/` | T14 `t14-redis-down.ps1` | Chế độ C. Tắt Redis vài giây giữa lúc có tải: webhook vẫn trả 200 (0 lỗi), tin hiện sau khi commit DB (fallback), không mất tin |
+| `load/` | `bench-stages.ps1 [-Modes baseline,batch,write-behind]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
+| `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
+| `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): mặc định, `commit_delay`, tắt NOTIFY, `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG |
 | `load/` | `bench-drain.ps1 [-Repeat 3]` | Thông lượng worker A và B (xả hàng đợi 5000 tin) |
 | `load/` | `bench-modes.ps1 [-Rates 100,200] [-Repeat 3]` | Đầu-cuối A và B ở nhiều mức tốc độ |
 | `load/` | `bench-normal.ps1` | Tải Normal 50 tin/s có client WebSocket, so với mục tiêu: webhook p95, UI p95, DB p95 |

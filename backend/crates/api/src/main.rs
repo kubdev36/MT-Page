@@ -5,6 +5,7 @@
 //!   mtm-api migrate    apply business + apalis migrations, then exit
 
 mod conversations;
+mod read_merge;
 mod health;
 mod state;
 mod webhook;
@@ -14,7 +15,7 @@ use std::sync::Arc;
 
 use actix_web::{App, HttpServer, dev::Service, web};
 use anyhow::{Context, Result, bail};
-use common::AppConfig;
+use common::{AppConfig, ProcessingMode};
 
 use realtime::Hub;
 use crate::state::AppState;
@@ -57,7 +58,9 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     tokio::spawn(realtime::run_redis_subscriber(redis.clone(), hub.clone()));
 
     let storage = queue::ingest_storage(&pg, &cfg);
-    let state = web::Data::new(AppState { pg, redis, cfg: Arc::new(cfg), storage, hub });
+    let pending = (cfg.processing_mode == ProcessingMode::WriteBehind)
+        .then(|| Arc::new(realtime::PendingStore::new(redis.clone())));
+    let state = web::Data::new(AppState { pg, redis, cfg: Arc::new(cfg), storage, hub, pending });
 
     HttpServer::new(move || {
         App::new()

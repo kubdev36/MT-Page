@@ -115,6 +115,67 @@ pub async fn list_messages(
     Ok(Some(MessagePage { items: rows.into_iter().map(Into::into).collect(), next_cursor }))
 }
 
+// ---- Mode C read merge helpers (PG side) ----
+
+/// `(channel_id, external_conversation_id)` of a conversation in scope.
+pub async fn conversation_key(
+    pool: &PgPool,
+    channels: &[String],
+    conversation_id: i64,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT channel_id, external_conversation_id FROM conversations WHERE id = $1 AND channel_id = ANY($2)",
+    )
+    .bind(conversation_id)
+    .bind(channels)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Which of these `(channel_id, external_message_id)` are already stored (= no longer pending).
+pub async fn existing_messages(
+    pool: &PgPool,
+    keys: &[(String, String)],
+) -> Result<std::collections::HashSet<(String, String)>, sqlx::Error> {
+    if keys.is_empty() {
+        return Ok(Default::default());
+    }
+    let (ch, ext): (Vec<String>, Vec<String>) = keys.iter().cloned().unzip();
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT m.channel_id, m.external_message_id FROM messages m
+         JOIN UNNEST($1::text[], $2::text[]) AS k(ch, ext) ON m.channel_id = k.ch AND m.external_message_id = k.ext",
+    )
+    .bind(ch)
+    .bind(ext)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Conversations stored for these `(channel_id, external_conversation_id)` keys, in scope.
+pub async fn conversations_by_keys(
+    pool: &PgPool,
+    channels: &[String],
+    keys: &[(String, String)],
+) -> Result<Vec<ConversationDto>, sqlx::Error> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (ch, ext): (Vec<String>, Vec<String>) = keys.iter().cloned().unzip();
+    let rows: Vec<ConversationRow> = sqlx::query_as(concat!(
+        conversation_select!(),
+        " JOIN UNNEST($2::text[], $3::text[]) AS k(ch, ext)
+            ON c.channel_id = k.ch AND c.external_conversation_id = k.ext
+          WHERE c.channel_id = ANY($1)"
+    ))
+    .bind(channels)
+    .bind(ch)
+    .bind(ext)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
+}
+
 /// Mock read acknowledgement: move the durable read watermark to the current last message
 /// (only forward) and reset unread. `None` if out of scope.
 pub async fn mark_read(

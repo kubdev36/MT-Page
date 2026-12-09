@@ -1,4 +1,5 @@
 import {
+  Check,
   CircleMinus,
   CreditCard,
   Ellipsis,
@@ -163,19 +164,25 @@ function sameGroup(a: MessageDto, b: MessageDto) {
 
 function Bubble({ message: m, customerId, first, last }: { message: MessageDto; customerId: string; first: boolean; last: boolean }) {
   const inbound = m.direction === "inbound";
+  const pending = m.state === "pending";
   return (
     <div className={cn("flex items-end gap-2", inbound ? "justify-start" : "justify-end", first ? "mt-3" : "mt-1")}>
       {inbound && <div className="w-8 shrink-0">{last && <Avatar id={customerId} size={32} badge={false} />}</div>}
       <div
-        title={`${clockTime(m.sentAt)} · trace ${m.traceId}`}
+        title={`${clockTime(m.sentAt)} · ${m.state} · trace ${m.traceId}`}
         className={cn(
           "max-w-[60%] rounded px-3 py-2 text-[15px] leading-snug shadow-sm",
           inbound ? "bg-white text-zinc-900" : "bg-[#1e88e5] text-white",
         )}
       >
         <p className="whitespace-pre-wrap break-words">{m.content}</p>
+        {/* Mode C: a pending message (before the DB commit) looks like any other; only the check mark waits
+            for the persisted version, which replaces it in place (same messageKey). */}
         {last && (
-          <div className={cn("mt-1 text-[11px]", inbound ? "text-slate-400" : "text-blue-100")}>{clockTime(m.sentAt)}</div>
+          <div className={cn("mt-1 flex items-center gap-1 text-[11px]", inbound ? "text-slate-400" : "text-blue-100")}>
+            {clockTime(m.sentAt)}
+            {!pending && <Check className="size-3" aria-label="Đã lưu" />}
+          </div>
         )}
       </div>
       {!inbound && <div className="w-8 shrink-0" />}

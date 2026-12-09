@@ -3167,6 +3167,7 @@ dependencies = [
  "anyhow",
  "apalis",
  "apalis-postgres",
+ "chrono",
  "common",
  "contracts",
  "database",

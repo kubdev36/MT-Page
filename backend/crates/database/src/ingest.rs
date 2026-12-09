@@ -24,6 +24,15 @@ pub struct PersistOutcome {
 }
 
 pub async fn persist_one(pool: &PgPool, env: &MessageEnvelope) -> Result<PersistOutcome, sqlx::Error> {
+    persist_one_at(pool, env, None).await
+}
+
+/// Same as [`persist_one`], also recording when the worker picked the job (latency breakdown).
+pub async fn persist_one_at(
+    pool: &PgPool,
+    env: &MessageEnvelope,
+    picked_at: Option<DateTime<Utc>>,
+) -> Result<PersistOutcome, sqlx::Error> {
     let mut tx = pool.begin().await?;
 
     // 1. Customer. DO UPDATE (not DO NOTHING) so RETURNING always yields the id, even under races.
@@ -56,8 +65,8 @@ pub async fn persist_one(pool: &PgPool, env: &MessageEnvelope) -> Result<Persist
     // 3. Message. The unique key is the business-level dedup: a duplicate returns no row.
     let inserted: Option<(i64, DateTime<Utc>)> = sqlx::query_as(
         "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,
-                               content, sent_at, received_at, source, trace_id, raw_payload)
-         VALUES ($1, $2, $3, $4, 'inbound', $5, $6, $7, $8, $9, $10)
+                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at)
+         VALUES ($1, $2, $3, $4, 'inbound', $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING
          RETURNING id, persisted_at",
     )
@@ -71,6 +80,7 @@ pub async fn persist_one(pool: &PgPool, env: &MessageEnvelope) -> Result<Persist
     .bind(&env.source)
     .bind(&env.trace_id)
     .bind(&env.raw_payload)
+    .bind(picked_at)
     .fetch_optional(&mut *tx)
     .await?;
 

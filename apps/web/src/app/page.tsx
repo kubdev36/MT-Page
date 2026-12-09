@@ -8,13 +8,15 @@ import { ConversationList } from "@/components/inbox/ConversationList";
 import { CustomerPanel } from "@/components/inbox/CustomerPanel";
 import { type QuickFilter, SideBar } from "@/components/inbox/SideBar";
 import { TopNav } from "@/components/inbox/TopNav";
-import { api, CHANNELS, type ConversationDto, type Page, sortConversations } from "@/lib/api";
+import { api, CHANNELS, type ConversationDto, convKey, type Page, sortConversations } from "@/lib/api";
 import { qk, useRealtime } from "@/lib/realtime";
 
 export default function InboxPage() {
   const qc = useQueryClient();
   const { status, lastEventAt } = useRealtime();
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  // Selected by channel + external id, not by DB id: in mode C a conversation starts with a provisional
+  // negative id and gets its real id once committed; the selection must survive that switch.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [channel, setChannel] = useState("all");
   const [filter, setFilter] = useState<QuickFilter>("all");
 
@@ -36,7 +38,7 @@ export default function InboxPage() {
     [all, channel, filter],
   );
   // Read the selected conversation from the live list so realtime updates show in every panel.
-  const selected = all.find((c) => c.id === selectedId) ?? null;
+  const selected = all.find((c) => convKey(c) === selectedKey) ?? null;
   const unreadConversations = all.filter((c) => c.unreadCount > 0).length;
 
   return (
@@ -62,10 +64,11 @@ export default function InboxPage() {
           items={items}
           isLoading={conversations.isLoading}
           error={conversations.error as Error | null}
-          selected={selectedId}
+          selected={selected?.id ?? null}
           onSelect={(c) => {
-            setSelectedId(c.id);
-            if (c.unreadCount > 0) markRead.mutate(c.id);
+            setSelectedKey(convKey(c));
+            // A provisional conversation (negative id) is not in PG yet: nothing to mark as read.
+            if (c.unreadCount > 0 && c.id > 0) markRead.mutate(c.id);
           }}
         />
         {selected ? (

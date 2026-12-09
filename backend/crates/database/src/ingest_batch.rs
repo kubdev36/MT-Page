@@ -29,6 +29,16 @@ pub struct BatchOutcome {
 }
 
 pub async fn persist_batch(pool: &PgPool, envs: &[MessageEnvelope]) -> Result<BatchOutcome, sqlx::Error> {
+    persist_batch_at(pool, envs, &[]).await
+}
+
+/// Same as [`persist_batch`]; `picked_at[i]` = when the worker picked envelope i (latency breakdown).
+/// Empty slice = not recorded.
+pub async fn persist_batch_at(
+    pool: &PgPool,
+    envs: &[MessageEnvelope],
+    picked_at: &[DateTime<Utc>],
+) -> Result<BatchOutcome, sqlx::Error> {
     if envs.is_empty() {
         return Ok(BatchOutcome { outcomes: Vec::new(), inserted: 0 });
     }
@@ -96,13 +106,15 @@ pub async fn persist_batch(pool: &PgPool, envs: &[MessageEnvelope]) -> Result<Ba
     let m_sent: Vec<DateTime<Utc>> = unique.iter().map(|&i| envs[i].sent_at).collect();
     let m_received: Vec<DateTime<Utc>> = unique.iter().map(|&i| envs[i].received_at).collect();
     let m_raw: Vec<serde_json::Value> = unique.iter().map(|&i| envs[i].raw_payload.clone()).collect();
+    let m_picked: Vec<Option<DateTime<Utc>>> = unique.iter().map(|&i| picked_at.get(i).copied()).collect();
     let inserted_rows: Vec<(i64, String, String, DateTime<Utc>)> = sqlx::query_as(
         "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,
-                               content, sent_at, received_at, source, trace_id, raw_payload)
-         SELECT ch, ext, conv, sender, 'inbound', content, sent, received, source, trace, raw
+                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at)
+         SELECT ch, ext, conv, sender, 'inbound', content, sent, received, source, trace, raw, picked
          FROM UNNEST($1::text[], $2::text[], $3::int8[], $4::text[], $5::text[],
-                     $6::timestamptz[], $7::timestamptz[], $8::text[], $9::text[], $10::jsonb[])
-              AS t(ch, ext, conv, sender, content, sent, received, source, trace, raw)
+                     $6::timestamptz[], $7::timestamptz[], $8::text[], $9::text[], $10::jsonb[],
+                     $11::timestamptz[])
+              AS t(ch, ext, conv, sender, content, sent, received, source, trace, raw, picked)
          ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING
          RETURNING id, channel_id, external_message_id, persisted_at",
     )
@@ -116,6 +128,7 @@ pub async fn persist_batch(pool: &PgPool, envs: &[MessageEnvelope]) -> Result<Ba
     .bind(pick(|e| e.source.clone()))
     .bind(pick(|e| e.trace_id.clone()))
     .bind(&m_raw)
+    .bind(&m_picked)
     .fetch_all(&mut *tx)
     .await?;
 

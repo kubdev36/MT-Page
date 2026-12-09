@@ -1,10 +1,11 @@
 # Run every POC test in order. Assumes .\scripts\start-all.ps1 was run (API + worker up).
 #   .\tests\run-all.ps1                 mode A (baseline)
 #   .\tests\run-all.ps1 -Mode batch     mode B (micro-batch)
-param([ValidateSet("baseline", "batch")][string]$Mode = "baseline")
+#   .\tests\run-all.ps1 -Mode write-behind   mode C (+ T12 read merge, T13 subscriber drop, T14 Redis down)
+param([ValidateSet("baseline", "batch", "write-behind")][string]$Mode = "baseline")
 . "$PSScriptRoot\..\scripts\lib.ps1"
 
-Restart-Worker $Mode
+Set-Mode $Mode
 $tests = @(
     "load\t01-unique-messages.ps1",
     "load\t07-duplicates-out-of-order.ps1",
@@ -13,6 +14,9 @@ $tests = @(
     "failure\t04-postgres-down.ps1",
     "failure\t11-websocket-resync.ps1"
 )
+if ($Mode -eq "write-behind") {
+    $tests += "failure\t12-read-merge-pending.ps1", "failure\t13-redis-subscriber-drop.ps1", "failure\t14-redis-down.ps1"
+}
 $results = foreach ($t in $tests) {
     & (Join-Path $PSScriptRoot $t)   # each test exits 0 on PASS, 1 on FAIL
     [pscustomobject]@{ Mode = $Mode; Test = $t; Result = if ($LASTEXITCODE -eq 0) { "PASS" } else { "FAIL" } }

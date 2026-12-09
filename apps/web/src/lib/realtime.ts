@@ -2,7 +2,17 @@
 
 import { type InfiniteData, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { CHANNELS, type ConversationDto, type MessageDto, type Page, type RealtimeEvent, WS_URL } from "./api";
+import {
+  CHANNELS,
+  type ConversationDto,
+  convKey,
+  type MessageDto,
+  type Page,
+  provisionalId,
+  type RealtimeEvent,
+  stateRank,
+  WS_URL,
+} from "./api";
 
 export type WsStatus = "connecting" | "open" | "reconnecting";
 
@@ -13,7 +23,8 @@ export const qk = {
 
 /**
  * Realtime is a hint, REST is the truth:
- *  - every event is upserted by key (conversation.id / message.messageKey), so duplicates are harmless;
+ *  - every event is upserted by key (conversation channel+external id / message.messageKey), so duplicates are harmless;
+ *  - a message only moves forward (pending -> persisted): events may arrive in any order;
  *  - after any reconnect or a `resync` event we refetch everything over REST,
  *    because Redis Pub/Sub does not replay what we missed while disconnected.
  */
@@ -40,6 +51,7 @@ export function useRealtime() {
         const ev = JSON.parse(e.data) as RealtimeEvent;
         setLastEventAt(Date.now());
         if (ev.type === "message.persisted") applyMessage(qc, ev.message, ev.conversation);
+        else if (ev.type === "message.pending") applyPending(qc, ev.message);
         else if (ev.type === "resync") resync(qc);
       };
       ws.onclose = () => {
@@ -66,22 +78,13 @@ function resync(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ["messages"] });
 }
 
-function applyMessage(qc: QueryClient, message: MessageDto, conversation: ConversationDto) {
-  // Conversation list: replace by id (server state is authoritative, it already has unread/last message).
-  qc.setQueryData<Page<ConversationDto>>(qk.conversations, (old) => {
+/** Insert or replace a message in a loaded timeline, never downgrading persisted -> pending. */
+function upsertTimeline(qc: QueryClient, conversationId: number, message: MessageDto) {
+  qc.setQueryData<InfiniteData<Page<MessageDto>>>(qk.messages(conversationId), (old) => {
     if (!old) return old;
-    const rest = old.items.filter((c) => c.id !== conversation.id);
-    const prev = old.items.find((c) => c.id === conversation.id);
-    // Never move backwards if events arrive out of order.
-    const keep = prev && prev.updatedAt > conversation.updatedAt ? prev : conversation;
-    return { ...old, items: [keep, ...rest] };
-  });
-
-  // Timeline: only if it is loaded; insert into the newest page unless the key already exists.
-  qc.setQueryData<InfiniteData<Page<MessageDto>>>(qk.messages(conversation.id), (old) => {
-    if (!old) return old;
-    const exists = old.pages.some((p) => p.items.some((m) => m.messageKey === message.messageKey));
-    if (exists) {
+    const current = old.pages.flatMap((p) => p.items).find((m) => m.messageKey === message.messageKey);
+    if (current) {
+      if (stateRank(message.state) < stateRank(current.state)) return old; // late pending event: ignore
       return {
         ...old,
         pages: old.pages.map((p) => ({
@@ -93,4 +96,56 @@ function applyMessage(qc: QueryClient, message: MessageDto, conversation: Conver
     const [first, ...others] = old.pages;
     return { ...old, pages: [{ ...first, items: [message, ...first.items] }, ...others] };
   });
+}
+
+function applyMessage(qc: QueryClient, message: MessageDto, conversation: ConversationDto) {
+  // Conversation list: replace by key (server state is authoritative, it already has unread/last message).
+  // Also drops a provisional (negative id) entry of the same conversation (mode C).
+  const key = convKey(conversation);
+  qc.setQueryData<Page<ConversationDto>>(qk.conversations, (old) => {
+    if (!old) return old;
+    const prev = old.items.find((c) => c.id === conversation.id);
+    const rest = old.items.filter((c) => convKey(c) !== key);
+    // Never move backwards if events arrive out of order.
+    const keep = prev && prev.updatedAt > conversation.updatedAt ? prev : conversation;
+    return { ...old, items: [keep, ...rest] };
+  });
+  upsertTimeline(qc, conversation.id, message);
+}
+
+/** Mode C: show the message now; its persisted event replaces it (same messageKey) after the DB commit. */
+function applyPending(qc: QueryClient, message: MessageDto) {
+  const key = convKey(message);
+  let conversationId = provisionalId(message.channelId, message.externalConversationId);
+  qc.setQueryData<Page<ConversationDto>>(qk.conversations, (old) => {
+    if (!old) return old;
+    const existing = old.items.find((c) => convKey(c) === key);
+    if (existing) {
+      conversationId = existing.id;
+      const newer = !existing.lastMessageAt || message.sentAt > existing.lastMessageAt;
+      const updated: ConversationDto = {
+        ...existing,
+        unreadCount: existing.unreadCount + 1,
+        ...(newer && {
+          lastMessageAt: message.sentAt,
+          lastMessageExternalId: message.externalMessageId,
+          lastMessagePreview: message.content,
+        }),
+      };
+      return { ...old, items: [updated, ...old.items.filter((c) => c !== existing)] };
+    }
+    const provisional: ConversationDto = {
+      id: conversationId,
+      channelId: message.channelId,
+      externalConversationId: message.externalConversationId,
+      externalCustomerId: message.senderId,
+      lastMessageAt: message.sentAt,
+      lastMessageExternalId: message.externalMessageId,
+      lastMessagePreview: message.content,
+      unreadCount: 1,
+      updatedAt: message.receivedAt,
+    };
+    return { ...old, items: [provisional, ...old.items] };
+  });
+  upsertTimeline(qc, conversationId, { ...message, conversationId });
 }

@@ -50,14 +50,15 @@ pub async fn handle_ingest(
     deps: Data<IngestDeps>,
 ) -> Result<(), BoxDynError> {
     let started = Instant::now();
+    let picked_at = chrono::Utc::now();
     let message_key = envelope.message_key();
     let trace_id = envelope.trace_id.clone();
 
     let (outcome, batch_id, batch_size) = match &deps.persist {
-        Persist::OneByOne => (persist_one_with_retry(&deps.pool, &envelope, &task_id).await?, None, 1),
+        Persist::OneByOne => (persist_one_with_retry(&deps.pool, &envelope, picked_at, &task_id).await?, None, 1),
         Persist::Batch(tx) => {
             let (reply_tx, reply_rx) = oneshot::channel();
-            if tx.send(BatchItem { envelope, reply: reply_tx }).await.is_err() {
+            if tx.send(BatchItem { envelope, picked_at, reply: reply_tx }).await.is_err() {
                 tracing::error!(stage = "batch.unavailable", job_id = %task_id, trace_id = %trace_id, message_key = %message_key);
                 return Err("batch flusher is not running".into());
             }
@@ -98,10 +99,15 @@ pub async fn handle_ingest(
     Ok(())
 }
 
-async fn persist_one_with_retry(pool: &PgPool, envelope: &MessageEnvelope, task_id: &TaskId) -> Result<PersistOutcome, BoxDynError> {
+async fn persist_one_with_retry(
+    pool: &PgPool,
+    envelope: &MessageEnvelope,
+    picked_at: chrono::DateTime<chrono::Utc>,
+    task_id: &TaskId,
+) -> Result<PersistOutcome, BoxDynError> {
     let mut attempt = 0usize;
     loop {
-        match database::ingest::persist_one(pool, envelope).await {
+        match database::ingest::persist_one_at(pool, envelope, Some(picked_at)).await {
             Ok(outcome) => return Ok(outcome),
             Err(e) if database::errors::is_transient(&e) && attempt < DB_RETRY_DELAYS.len() => {
                 let delay = DB_RETRY_DELAYS[attempt];

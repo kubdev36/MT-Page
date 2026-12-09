@@ -16,6 +16,9 @@ services:
       - shared_preload_libraries=pg_stat_statements
       - -c
       - pg_stat_statements.track=all
+      - -c
+      # exact commit time of each row (pg_xact_commit_timestamp(xmin)) for latency measurement
+      - track_commit_timestamp=on
     ports:
       - "127.0.0.1:55432:5432"
     volumes:

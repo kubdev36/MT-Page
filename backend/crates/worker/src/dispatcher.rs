@@ -59,9 +59,11 @@ async fn dispatch_batch(pool: &PgPool, publisher: &mut Publisher, claimer: &str)
     }
 
     let mut published = Vec::with_capacity(claimed);
+    let mut published_at = Vec::with_capacity(claimed);
     let mut failed = Vec::new();
     let mut last_error = String::new();
     for row in rows {
+        let at = chrono::Utc::now();
         match publisher.publish(&row.payload.to_string()).await {
             Ok(receivers) => {
                 tracing::info!(
@@ -73,6 +75,7 @@ async fn dispatch_batch(pool: &PgPool, publisher: &mut Publisher, claimer: &str)
                     receivers,
                 );
                 published.push(row.id);
+                published_at.push(at);
             }
             Err(e) => {
                 last_error = e;
@@ -81,7 +84,7 @@ async fn dispatch_batch(pool: &PgPool, publisher: &mut Publisher, claimer: &str)
         }
     }
 
-    outbox::mark_published(pool, &published).await?;
+    outbox::mark_published(pool, &published, &published_at).await?;
     if !failed.is_empty() {
         outbox::release(pool, &failed, &last_error).await?;
         publisher.reset(); // force a fresh connection next round

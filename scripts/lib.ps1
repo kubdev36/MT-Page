@@ -47,6 +47,19 @@ function Restart-Worker([string]$Mode) {
     Write-Host "worker restarted in mode=$Mode"
 }
 
+# Restart API + worker in a processing mode. Needed for write-behind (C): the API writes the pending
+# cache and merges it into REST answers, so it must know the mode too (Restart-Worker alone is not enough).
+function Set-Mode([string]$Mode) {
+    $env:PROCESSING_MODE = $Mode
+    Stop-Backend
+    Start-Sleep -Milliseconds 500
+    Start-Api | Out-Null
+    Wait-Ready
+    Start-Worker "main-$Mode" | Out-Null
+    Start-Sleep 2
+    Write-Host "api + worker restarted in mode=$Mode"
+}
+
 function Stop-Backend {
     Get-Process mtm-api, mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
 }

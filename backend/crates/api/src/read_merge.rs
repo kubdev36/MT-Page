@@ -1,0 +1,154 @@
+//! Mode C read merge: what REST returns = PostgreSQL + Redis pending messages not committed yet.
+//!
+//! - A pending message whose key is already in PG is stale (the worker committed it, but its Redis
+//!   cleanup failed or raced): it is dropped from the answer and deleted from Redis in the background.
+//! - A conversation that exists only as pending messages gets a provisional NEGATIVE id
+//!   (`contracts::provisional_conversation_id`); `GET /conversations/{negative id}/messages` serves
+//!   its pending messages. Once committed, the real conversation replaces it (same channel + external id).
+//! - Redis unavailable: the answer is PG only (the messages appear when committed).
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
+
+use contracts::{ConversationDto, MessageDto, provisional_conversation_id};
+use realtime::PendingStore;
+use sqlx::PgPool;
+
+type ConvKey = (String, String);
+
+fn conv_key(m: &MessageDto) -> ConvKey {
+    (m.channel_id.clone(), m.external_conversation_id.clone())
+}
+
+fn newest_first(a: &MessageDto, b: &MessageDto) -> std::cmp::Ordering {
+    (b.sent_at, &b.external_message_id).cmp(&(a.sent_at, &a.external_message_id))
+}
+
+/// Pending messages in scope that are really still pending.
+async fn live_pending(
+    pool: &PgPool,
+    store: &Arc<PendingStore>,
+    channels: &[String],
+) -> Result<Vec<MessageDto>, sqlx::Error> {
+    let list = match store.list(channels).await {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!(stage = "pending.read_failed", error = %e, "read merge skipped (PG data only)");
+            return Ok(Vec::new());
+        }
+    };
+    if list.is_empty() {
+        return Ok(list);
+    }
+    let keys: Vec<ConvKey> = list.iter().map(|m| (m.channel_id.clone(), m.external_message_id.clone())).collect();
+    let stored: HashSet<ConvKey> = database::read::existing_messages(pool, &keys).await?;
+    let (stale, live): (Vec<MessageDto>, Vec<MessageDto>) =
+        list.into_iter().partition(|m| stored.contains(&(m.channel_id.clone(), m.external_message_id.clone())));
+    if !stale.is_empty() {
+        let keys: Vec<String> = stale.into_iter().map(|m| m.message_key).collect();
+        tracing::info!(stage = "pending.stale_removed", count = keys.len());
+        let store = store.clone();
+        tokio::spawn(async move {
+            let _ = store.remove(&keys).await;
+        });
+    }
+    Ok(live)
+}
+
+/// Conversation list: PG rows, updated with pending messages, plus provisional conversations.
+pub async fn merge_conversations(
+    pool: &PgPool,
+    store: &Arc<PendingStore>,
+    channels: &[String],
+    mut items: Vec<ConversationDto>,
+) -> Result<Vec<ConversationDto>, sqlx::Error> {
+    let pending = live_pending(pool, store, channels).await?;
+    if pending.is_empty() {
+        return Ok(items);
+    }
+    let mut by_conv: BTreeMap<ConvKey, Vec<MessageDto>> = BTreeMap::new();
+    for m in pending {
+        by_conv.entry(conv_key(&m)).or_default().push(m);
+    }
+
+    // Stored conversations with pending messages may be outside the page: load them.
+    let listed: HashSet<ConvKey> =
+        items.iter().map(|c| (c.channel_id.clone(), c.external_conversation_id.clone())).collect();
+    let missing: Vec<ConvKey> = by_conv.keys().filter(|k| !listed.contains(*k)).cloned().collect();
+    items.extend(database::read::conversations_by_keys(pool, channels, &missing).await?);
+
+    for (key, mut msgs) in by_conv {
+        msgs.sort_by(newest_first);
+        let newest = &msgs[0];
+        let pending_count = msgs.len() as i32;
+        match items.iter_mut().find(|c| c.channel_id == key.0 && c.external_conversation_id == key.1) {
+            Some(c) => {
+                c.unread_count += pending_count;
+                let newer = match (c.last_message_at, c.last_message_external_id.as_deref()) {
+                    (Some(at), Some(ext)) => (newest.sent_at, newest.external_message_id.as_str()) > (at, ext),
+                    _ => true,
+                };
+                if newer {
+                    c.last_message_at = Some(newest.sent_at);
+                    c.last_message_external_id = Some(newest.external_message_id.clone());
+                    c.last_message_preview = Some(newest.content.clone());
+                }
+            }
+            None => items.push(ConversationDto {
+                id: provisional_conversation_id(&key.0, &key.1),
+                channel_id: key.0.clone(),
+                external_conversation_id: key.1.clone(),
+                external_customer_id: newest.sender_id.clone(),
+                last_message_at: Some(newest.sent_at),
+                last_message_external_id: Some(newest.external_message_id.clone()),
+                last_message_preview: Some(newest.content.clone()),
+                unread_count: pending_count,
+                updated_at: newest.received_at,
+            }),
+        }
+    }
+    items.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at).then(b.id.cmp(&a.id)));
+    Ok(items)
+}
+
+/// Pending messages of one conversation, newest first. Positive id = stored conversation,
+/// negative id = provisional conversation.
+pub async fn pending_for_conversation(
+    pool: &PgPool,
+    store: &Arc<PendingStore>,
+    channels: &[String],
+    conversation_id: i64,
+) -> Result<Vec<MessageDto>, sqlx::Error> {
+    let stored_key = if conversation_id > 0 {
+        match database::read::conversation_key(pool, channels, conversation_id).await? {
+            Some(k) => Some(k),
+            None => return Ok(Vec::new()),
+        }
+    } else {
+        None
+    };
+    let mut msgs: Vec<MessageDto> = live_pending(pool, store, channels)
+        .await?
+        .into_iter()
+        .filter(|m| match &stored_key {
+            Some(k) => &conv_key(m) == k,
+            None => provisional_conversation_id(&m.channel_id, &m.external_conversation_id) == conversation_id,
+        })
+        .map(|mut m| {
+            m.conversation_id = Some(conversation_id);
+            m
+        })
+        .collect();
+    msgs.sort_by(newest_first);
+    Ok(msgs)
+}
+
+/// First history page of a stored conversation + its pending messages (newest first).
+pub fn merge_page(mut db_items: Vec<MessageDto>, pending: Vec<MessageDto>) -> Vec<MessageDto> {
+    let have: HashSet<String> = db_items.iter().map(|m| m.message_key.clone()).collect();
+    db_items.extend(pending.into_iter().filter(|m| !have.contains(&m.message_key)));
+    db_items.sort_by(newest_first);
+    db_items
+}

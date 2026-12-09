@@ -4,6 +4,7 @@
 //! Delivery is at-least-once: a crash after publish but before `mark_published` publishes again.
 //! Consumers (the UI) upsert by stable key, so a repeat is harmless.
 
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
 /// A claim older than this is considered abandoned (dispatcher died) and can be claimed again.
@@ -39,15 +40,19 @@ pub async fn claim(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<Outbo
     Ok(rows.into_iter().map(|(id, payload)| OutboxRow { id, payload }).collect())
 }
 
-pub async fn mark_published(pool: &PgPool, ids: &[i64]) -> Result<(), sqlx::Error> {
+/// `published[i]` = moment event `ids[i]` was handed to Redis (dispatcher clock), so `published_at`
+/// is the real publish time of each event, not the time of this UPDATE (latency breakdown).
+pub async fn mark_published(pool: &PgPool, ids: &[i64], published: &[DateTime<Utc>]) -> Result<(), sqlx::Error> {
     if ids.is_empty() {
         return Ok(());
     }
     sqlx::query(
-        "UPDATE outbox_events SET published_at = now(), claimed_by = NULL, claimed_at = NULL, last_error = NULL
-         WHERE id = ANY($1)",
+        "UPDATE outbox_events o SET published_at = t.at, claimed_by = NULL, claimed_at = NULL, last_error = NULL
+         FROM UNNEST($1::int8[], $2::timestamptz[]) AS t(id, at)
+         WHERE o.id = t.id",
     )
     .bind(ids)
+    .bind(published)
     .execute(pool)
     .await?;
     Ok(())

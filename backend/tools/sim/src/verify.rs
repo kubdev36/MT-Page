@@ -100,19 +100,25 @@ pub async fn run(args: VerifyArgs) -> anyhow::Result<()> {
     .fetch_one(&pool)
     .await?;
 
-    // 4. Persistence latency: API received -> committed in PG.
+    // 4. Persistence latency: API received (host clock) -> COMMIT (PG clock, exact commit time when
+    //    track_commit_timestamp is on; otherwise falls back to the start of the writing transaction).
+    let skew_ms = crate::stages::clock_skew_ms(&pool).await?;
     let mut persist_ms: Vec<f64> = sqlx::query_scalar(
-        "SELECT extract(epoch FROM persisted_at - received_at)::float8 * 1000 FROM messages WHERE external_message_id LIKE $1",
+        "SELECT extract(epoch FROM coalesce(pg_xact_commit_timestamp(xmin), persisted_at) - received_at)::float8 * 1000 - $2
+         FROM messages WHERE external_message_id LIKE $1",
     )
     .bind(&like)
+    .bind(skew_ms)
     .fetch_all(&pool)
     .await?;
     persist_ms.sort_by(|a, b| a.total_cmp(b));
     // Throughput: messages / (first webhook received -> last message committed).
     let span_s: Option<f64> = sqlx::query_scalar(
-        "SELECT extract(epoch FROM max(persisted_at) - min(received_at))::float8 FROM messages WHERE external_message_id LIKE $1",
+        "SELECT extract(epoch FROM max(coalesce(pg_xact_commit_timestamp(xmin), persisted_at)) - min(received_at))::float8 - $2 / 1000
+         FROM messages WHERE external_message_id LIKE $1",
     )
     .bind(&like)
+    .bind(skew_ms)
     .fetch_one(&pool)
     .await?;
 

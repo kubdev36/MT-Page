@@ -4,7 +4,7 @@ use common::AppConfig;
 use queue::IngestStorage;
 use sqlx::PgPool;
 
-use realtime::Hub;
+use realtime::{Hub, PendingStore};
 
 /// Shared by all request handlers (cheap to clone: everything inside is reference-counted).
 pub struct AppState {
@@ -14,6 +14,8 @@ pub struct AppState {
     /// Template storage; each request clones it (a clone has its own send buffer).
     pub storage: IngestStorage,
     pub hub: Hub,
+    /// Mode C only: Redis pending cache (write on webhook, read merge on REST). None in modes A/B.
+    pub pending: Option<Arc<PendingStore>>,
 }
 
 impl AppState {
