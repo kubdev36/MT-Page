@@ -97,6 +97,59 @@ pub async fn set_insert_notify(pool: &PgPool, enabled: bool) -> Result<bool> {
     Ok(true)
 }
 
+/// Advisory lock key held (per transaction) by the job cleanup, so only one worker process cleans at a time.
+const CLEANUP_LOCK_KEY: i64 = 0x4D54_4D43_4C4E; // "MTMCLN"
+
+/// One cleanup batch: delete up to `limit` jobs that are `Done` for longer than `retention`.
+///
+/// Only `Done`: the message is committed to `messages` before a job becomes Done (modes A/B/C).
+/// Never `Pending`/`Queued`/`Running` (not persisted yet) nor `Failed` (DLQ, may not be in `messages`;
+/// kept for investigation and replay).
+///
+/// Returns `None` if another process holds the cleanup lock (skip this round).
+/// Deleting a Done job also frees its idempotency key: a provider retry after that is enqueued again,
+/// and the second dedup layer (unique `(channel, external_message_id)` on `messages`) stops it.
+pub async fn delete_done_jobs(pool: &PgPool, retention: std::time::Duration, limit: i64) -> Result<Option<u64>> {
+    let mut tx = pool.begin().await?;
+    let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
+        .bind(CLEANUP_LOCK_KEY)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !locked {
+        return Ok(None);
+    }
+    // Oldest first, small batch, SKIP LOCKED: never waits on rows another session is updating.
+    let deleted = sqlx::query(
+        "DELETE FROM apalis.jobs WHERE id IN ( \
+           SELECT id FROM apalis.jobs \
+           WHERE status = 'Done' AND done_at < now() - make_interval(secs => $1) \
+           ORDER BY done_at LIMIT $2 FOR UPDATE SKIP LOCKED)",
+    )
+    .bind(retention.as_secs_f64())
+    .bind(limit)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(Some(deleted))
+}
+
+/// Delete worker rows that stopped heartbeating longer than `retention` ago and that no job
+/// references any more (`jobs.lock_by` has a foreign key to `workers.id`).
+/// Every worker start registers a new id (ADR-001 rule 1), so these pile up otherwise.
+pub async fn delete_dead_workers(pool: &PgPool, retention: std::time::Duration) -> Result<u64> {
+    let deleted = sqlx::query(
+        "DELETE FROM apalis.workers w \
+         WHERE w.last_seen < now() - make_interval(secs => $1) \
+           AND NOT EXISTS (SELECT 1 FROM apalis.jobs j WHERE j.lock_by = w.id)",
+    )
+    .bind(retention.as_secs_f64())
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(deleted)
+}
+
 pub fn ingest_storage(pool: &PgPool, cfg: &AppConfig) -> IngestStorage {
     PostgresStorage::new(pool).with_config(storage_config(cfg))
 }

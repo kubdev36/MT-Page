@@ -9,6 +9,7 @@
 //! so jobs claimed by the dead instance are recovered by the orphan timeout.
 
 mod batch;
+mod cleanup;
 mod dispatcher;
 mod ingest;
 mod wakeup;
@@ -77,6 +78,8 @@ async fn main() -> Result<()> {
 
     // The dispatcher lives for the whole process, independent of worker instance restarts.
     tokio::spawn(dispatcher::run(pool.clone(), redis, deps.outbox_notify.clone(), shutdown_rx.clone()));
+    // Delete old Done jobs and dead worker rows (apalis keeps them forever).
+    tokio::spawn(cleanup::run(pool.clone(), cfg.clone(), shutdown_rx.clone()));
 
     let mut backoff = BACKOFF_START;
     loop {

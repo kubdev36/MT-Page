@@ -96,6 +96,13 @@ pub struct AppConfig {
     pub queue_wakeup: QueueWakeup,
     /// Workers fetch at least this often even without a wake-up (lost hint, Redis down).
     pub queue_poll: Duration,
+    /// Cleanup of `apalis.jobs` (apalis never deletes finished jobs; a day of load = 400k rows, slower ingest).
+    /// Done jobs older than this are deleted. Must exceed how long any channel may retry a webhook.
+    pub jobs_retention: Duration,
+    /// How often the worker runs the cleanup. Zero = disabled.
+    pub jobs_cleanup_interval: Duration,
+    /// Rows per DELETE (short transactions, no long lock on the queue table).
+    pub jobs_cleanup_batch: i64,
     /// Max jobs in flight in one worker process.
     pub worker_concurrency: usize,
 
@@ -150,6 +157,13 @@ impl AppConfig {
             queue_max_attempts: num("QUEUE_MAX_ATTEMPTS", get("QUEUE_MAX_ATTEMPTS", "10"))?,
             queue_wakeup: get("QUEUE_WAKEUP", "redis").parse()?,
             queue_poll: Duration::from_millis(num("QUEUE_POLL_MS", get("QUEUE_POLL_MS", "200"))?),
+            // 7 days.
+            jobs_retention: Duration::from_secs(num("JOBS_RETENTION_SECS", get("JOBS_RETENTION_SECS", "604800"))?),
+            jobs_cleanup_interval: Duration::from_secs(num(
+                "JOBS_CLEANUP_INTERVAL_SECS",
+                get("JOBS_CLEANUP_INTERVAL_SECS", "3600"),
+            )?),
+            jobs_cleanup_batch: num("JOBS_CLEANUP_BATCH", get("JOBS_CLEANUP_BATCH", "5000"))?,
             worker_concurrency: num("WORKER_CONCURRENCY", get("WORKER_CONCURRENCY", "200"))?,
             batch_size: num("BATCH_SIZE", get("BATCH_SIZE", "100"))?,
             flush_interval: Duration::from_millis(num(
@@ -165,6 +179,15 @@ impl AppConfig {
     fn validate(&self) -> Result<()> {
         if self.queue_poll.is_zero() {
             bail!("QUEUE_POLL_MS must be > 0");
+        }
+        if self.jobs_cleanup_batch <= 0 {
+            bail!("JOBS_CLEANUP_BATCH must be > 0");
+        }
+        // Keep a Done job at least as long as the orphan timeout, so retention can never be shorter
+        // than the window in which apalis may still be finishing it.
+        let orphan = self.queue_heartbeat * self.queue_missed_heartbeats as u32;
+        if self.jobs_retention < orphan {
+            bail!("JOBS_RETENTION_SECS must be >= the orphan timeout ({}s)", orphan.as_secs());
         }
         if self.queue_fetch_batch == 0 || self.batch_size == 0 || self.worker_concurrency == 0 {
             bail!("QUEUE_FETCH_BATCH, BATCH_SIZE and WORKER_CONCURRENCY must be > 0");
