@@ -55,12 +55,12 @@ $rows | Format-Table -AutoSize | Out-Host
 if ($Repeat -gt 1) {
     Write-Step "Median of $Repeat runs (min..max)"
     $rows | Group-Object Mode | ForEach-Object {
-        $g = $_.Group; $rate = $g | ForEach-Object { [double]$_."Msg/s" }
+        $g = $_.Group; $msgRates = $g | ForEach-Object { [double]$_."Msg/s" }
         [pscustomobject]@{
             Mode          = $_.Name
             Passed        = "$(@($g | Where-Object Result -eq 'PASS').Count)/$($g.Count)"
-            "Msg/s"       = Get-Median $rate
-            "Msg/s range" = "$(($rate | Measure-Object -Minimum).Minimum)..$(($rate | Measure-Object -Maximum).Maximum)"
+            "Msg/s"       = Get-Median $msgRates
+            "Msg/s range" = "$(($msgRates | Measure-Object -Minimum).Minimum)..$(($msgRates | Measure-Object -Maximum).Maximum)"
             "Drain s"     = Get-Median ($g | ForEach-Object { [double]$_."Drain s" })
             "Commits/msg" = Get-Median ($g | ForEach-Object { [double]$_."Commits/msg" })
         }

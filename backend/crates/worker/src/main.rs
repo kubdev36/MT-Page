@@ -30,7 +30,20 @@ const BACKOFF_MAX: Duration = Duration::from_secs(30);
 #[tokio::main]
 async fn main() -> Result<()> {
     common::telemetry::init("worker");
-    let cfg = AppConfig::load()?;
+    let mut cfg = AppConfig::load()?;
+    // Mode A holds one PG connection per running job for the whole transaction. More jobs than
+    // connections makes them queue for the pool; under hot-conversation contention the pool then
+    // times out, the apalis fetch fails and the instance dies/restarts in a loop (T16: 26 s p50).
+    // Modes B/C are not capped: their jobs wait in the batch channel without a connection.
+    if cfg.processing_mode == ProcessingMode::Baseline && cfg.worker_concurrency > cfg.pg_max_connections as usize {
+        tracing::warn!(
+            stage = "startup",
+            requested = cfg.worker_concurrency,
+            capped_to = cfg.pg_max_connections,
+            "mode baseline: WORKER_CONCURRENCY capped to PG_MAX_CONNECTIONS"
+        );
+        cfg.worker_concurrency = cfg.pg_max_connections as usize;
+    }
 
     // Lazy pool: the process starts even if PG is down; the supervisor retries until it is back.
     let pool = database::connect_lazy(&cfg)?;
