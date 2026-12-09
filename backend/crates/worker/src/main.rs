@@ -1,8 +1,9 @@
-﻿//! MTMPage worker: consumes the `ingest` queue.
+//! MTMPage worker: consumes the `ingest` queue.
 //!
-//! Runs two things in one process:
+//! Runs three things in one process:
 //! - the apalis worker for the `ingest` queue (handler in `ingest.rs`)
 //! - the outbox dispatcher (PG outbox -> Redis Pub/Sub, `dispatcher.rs`)
+//! - the outbound sender (agent replies -> platform, `sender.rs`, ADR-009)
 //!
 //! Supervisor loop: an apalis worker goes `Dead` and exits on the first failed fetch
 //! (e.g. PG restart). We rebuild it after a backoff, always with a NEW name (ADR-001 rule 1),
@@ -12,6 +13,7 @@ mod batch;
 mod cleanup;
 mod dispatcher;
 mod ingest;
+mod sender;
 mod wakeup;
 
 use std::{sync::Arc, time::Duration};
@@ -66,9 +68,24 @@ async fn main() -> Result<()> {
     let wake = wakeup::spawn_source(&cfg, redis.clone(), pool.clone());
 
     // The dispatcher lives for the whole process, independent of worker instance restarts.
+    let outbox_notify_for_sender = outbox_notify.clone();
+    let redis_for_sender = redis.clone();
     tokio::spawn(dispatcher::run(pool.clone(), redis, outbox_notify, shutdown_rx.clone()));
     // Delete old Done jobs and dead worker rows (apalis keeps them forever).
     tokio::spawn(cleanup::run(pool.clone(), cfg.clone(), shutdown_rx.clone()));
+
+    // Agent replies -> platform (ADR-009). Woken by the API over Redis, polls as a fallback.
+    let fault_sleep_after_send = std::env::var("FAULT_SLEEP_AFTER_SEND_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis);
+    if let Some(d) = fault_sleep_after_send {
+        tracing::warn!(stage = "startup", pause_ms = d.as_millis() as u64, "FAULT INJECTION ENABLED: sleep after send (test only)");
+    }
+    let sender = sender::Sender::new(pool.clone(), &cfg, outbox_notify_for_sender, fault_sleep_after_send)?;
+    let outbound_wake = wakeup::spawn_redis_source(redis_for_sender, contracts::OUTBOUND_WAKE_CHANNEL);
+    tokio::spawn(sender.run(outbound_wake, cfg.outbound_poll, shutdown_rx.clone()));
 
     let mut backoff = BACKOFF_START;
     loop {

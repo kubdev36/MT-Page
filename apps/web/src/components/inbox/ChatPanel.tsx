@@ -1,6 +1,9 @@
 import {
   Check,
+  CheckCheck,
+  CircleAlert,
   CircleMinus,
+  Clock,
   CreditCard,
   Ellipsis,
   Image,
@@ -22,13 +25,17 @@ import {
   Sticker,
   Tag,
 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
-import type { ConversationDto, MessageDto } from "@/lib/api";
+import { type ConversationDto, convKey, type DeliveryDto, type MessageDto } from "@/lib/api";
 import { useMessages } from "@/lib/queries";
+import { retryReply, sendReply } from "@/lib/replies";
 import { Avatar } from "./Avatar";
 import { channelLabel, clockTime, dayLabel } from "@/lib/format";
 
+/** Same limit as the API (domain::MAX_REPLY_CHARS). */
+const MAX_REPLY_CHARS = 2000;
 const GROUP_GAP_MS = 5 * 60_000; // consecutive messages within 5 min from the same side form one group
 
 /** Classification tags shown above the composer. Display only: tagging is outside the POC scope. */
@@ -109,7 +116,7 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
                   <span className="rounded-full bg-slate-400/60 px-3 py-0.5 text-[11px] text-white">{dayLabel(m.sentAt)}</span>
                 </div>
               )}
-              <Bubble message={m} customerId={conversation.externalCustomerId} first={firstOfGroup} last={lastOfGroup} />
+              <Bubble message={m} conversation={conversation} first={firstOfGroup} last={lastOfGroup} />
             </Fragment>
           );
         })}
@@ -132,17 +139,8 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
         </div>
       </div>
 
-      {/* Composer: sending replies is outside the POC scope (inbound pipeline only). */}
-      <div className="flex shrink-0 items-start gap-3 bg-white px-3 py-3">
-        <span className="mt-0.5 flex size-7 items-center justify-center rounded-full bg-[#0068ff] text-[8px] font-bold text-white">OA</span>
-        <div className="flex-1 text-sm leading-6 text-slate-400">
-          <div>Trả lời từ {conversation.channelId}</div>
-          <div>POC chỉ nhận tin: gửi trả lời chưa nằm trong phạm vi</div>
-        </div>
-        <button disabled className="mt-2 text-slate-300">
-          <Send className="size-5" />
-        </button>
-      </div>
+      {/* Keyed by conversation: switching conversations clears the draft. */}
+      <Composer key={convKey(conversation)} conversation={conversation} />
       <div className="flex h-11 shrink-0 items-center border-t border-slate-200 bg-slate-50 px-3 text-slate-500">
         <SlidersHorizontal className="size-4" />
         <div className="flex-1" />
@@ -162,30 +160,109 @@ function sameGroup(a: MessageDto, b: MessageDto) {
   return a.direction === b.direction && Math.abs(new Date(b.sentAt).getTime() - new Date(a.sentAt).getTime()) < GROUP_GAP_MS;
 }
 
-function Bubble({ message: m, customerId, first, last }: { message: MessageDto; customerId: string; first: boolean; last: boolean }) {
+function Bubble({
+  message: m,
+  conversation,
+  first,
+  last,
+}: {
+  message: MessageDto;
+  conversation: ConversationDto;
+  first: boolean;
+  last: boolean;
+}) {
+  const qc = useQueryClient();
   const inbound = m.direction === "inbound";
   const pending = m.state === "pending";
+  const delivery = m.delivery;
+  const failed = delivery?.status === "failed";
+  const info = delivery
+    ? `gửi: ${delivery.status} · lần thử ${delivery.attempts}${delivery.error ? ` · ${delivery.error}` : ""}`
+    : m.state;
   return (
     <div className={cn("flex items-end gap-2", inbound ? "justify-start" : "justify-end", first ? "mt-3" : "mt-1")}>
-      {inbound && <div className="w-8 shrink-0">{last && <Avatar id={customerId} size={32} badge={false} />}</div>}
-      <div
-        title={`${clockTime(m.sentAt)} · ${m.state} · trace ${m.traceId}`}
-        className={cn(
-          "max-w-[60%] rounded px-3 py-2 text-[15px] leading-snug shadow-sm",
-          inbound ? "bg-white text-zinc-900" : "bg-[#1e88e5] text-white",
-        )}
-      >
-        <p className="whitespace-pre-wrap break-words">{m.content}</p>
-        {/* Mode C: a pending message (before the DB commit) looks like any other; only the check mark waits
-            for the persisted version, which replaces it in place (same messageKey). */}
-        {last && (
-          <div className={cn("mt-1 flex items-center gap-1 text-[11px]", inbound ? "text-slate-400" : "text-blue-100")}>
-            {clockTime(m.sentAt)}
-            {!pending && <Check className="size-3" aria-label="Đã lưu" />}
-          </div>
+      {inbound && <div className="w-8 shrink-0">{last && <Avatar id={conversation.externalCustomerId} size={32} badge={false} />}</div>}
+      <div className={cn("flex max-w-[60%] flex-col", inbound ? "items-start" : "items-end")}>
+        <div
+          title={`${clockTime(m.sentAt)} · ${info} · trace ${m.traceId}`}
+          className={cn(
+            "rounded px-3 py-2 text-[15px] leading-snug shadow-sm",
+            inbound ? "bg-white text-zinc-900" : "bg-[#1e88e5] text-white",
+            failed && "opacity-70",
+          )}
+        >
+          <p className="whitespace-pre-wrap break-words">{m.content}</p>
+          {/* Inbound (mode C): a pending message looks like any other; only the check mark waits for the
+              persisted version. Agent reply: clock = sending to the platform, double check = delivered. */}
+          {(last || failed) && (
+            <div className={cn("mt-1 flex items-center justify-end gap-1 text-[11px]", inbound ? "text-slate-400" : "text-blue-100")}>
+              {clockTime(m.sentAt)}
+              {inbound ? !pending && <Check className="size-3" aria-label="Đã lưu" /> : <DeliveryMark delivery={delivery} />}
+            </div>
+          )}
+        </div>
+        {failed && (
+          <button
+            onClick={() => retryReply(qc, conversation, m)}
+            title={delivery?.error ?? undefined}
+            className="mt-1 flex items-center gap-1 text-[11px] text-red-600 hover:underline"
+          >
+            <CircleAlert className="size-3" />
+            Gửi lỗi · Thử lại
+          </button>
         )}
       </div>
       {!inbound && <div className="w-8 shrink-0" />}
+    </div>
+  );
+}
+
+function DeliveryMark({ delivery }: { delivery?: DeliveryDto }) {
+  if (!delivery || delivery.status === "failed") return null;
+  if (delivery.status === "sent") return <CheckCheck className="size-3.5" aria-label="Đã gửi" />;
+  return <Clock className="size-3" aria-label="Đang gửi" />;
+}
+
+/** Agent reply box. Enter sends, Shift+Enter adds a line (ignored while an IME is composing Vietnamese). */
+function Composer({ conversation }: { conversation: ConversationDto }) {
+  const qc = useQueryClient();
+  const [text, setText] = useState("");
+  // Mode C: a conversation whose first message is not committed yet has no DB id to reply to.
+  const provisional = conversation.id < 0;
+  const send = () => {
+    const content = text.trim();
+    if (!content || provisional) return;
+    setText("");
+    void sendReply(qc, conversation, content);
+  };
+  return (
+    <div className="flex shrink-0 items-end gap-3 bg-white px-3 py-3">
+      <span className="mb-2 flex size-7 shrink-0 items-center justify-center rounded-full bg-[#0068ff] text-[8px] font-bold text-white">
+        OA
+      </span>
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            send();
+          }
+        }}
+        rows={2}
+        maxLength={MAX_REPLY_CHARS}
+        disabled={provisional}
+        placeholder={provisional ? "Đang tạo hội thoại…" : `Trả lời từ ${channelLabel(conversation.channelId)} (Enter để gửi)`}
+        className="max-h-40 min-h-12 flex-1 resize-none text-sm leading-6 outline-none placeholder:text-slate-400 disabled:bg-white"
+      />
+      <button
+        onClick={send}
+        disabled={provisional || !text.trim()}
+        title="Gửi"
+        className="mb-2 text-[#0068ff] disabled:text-slate-300"
+      >
+        <Send className="size-5" />
+      </button>
     </div>
   );
 }

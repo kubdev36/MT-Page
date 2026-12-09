@@ -113,15 +113,15 @@ async fn read(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<Sc
     }
 }
 
-fn forbidden(error: String) -> HttpResponse {
+pub(crate) fn forbidden(error: String) -> HttpResponse {
     HttpResponse::Forbidden().json(serde_json::json!({ "error": error }))
 }
 
-fn not_found() -> HttpResponse {
+pub(crate) fn not_found() -> HttpResponse {
     HttpResponse::NotFound().json(serde_json::json!({ "error": "conversation not found in your scope" }))
 }
 
-fn db_error(stage: &'static str, e: sqlx::Error) -> HttpResponse {
+pub(crate) fn db_error(stage: &'static str, e: sqlx::Error) -> HttpResponse {
     let transient = database::errors::is_transient(&e);
     tracing::error!(stage, error = %e, transient, "database error");
     let body = serde_json::json!({ "error": "database unavailable", "retryable": transient });

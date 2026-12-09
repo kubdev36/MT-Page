@@ -112,6 +112,18 @@ pub struct AppConfig {
     pub batch_size: usize,
     pub flush_interval: Duration,
     pub batch_max_bytes: usize,
+
+    /// Agent replies (ADR-009). Base URL of the platform send API (mock: `mtm-sim platform`).
+    pub platform_url: String,
+    /// Timeout of one send request. Must stay well below the claim timeout (30 s), otherwise a slow
+    /// request could be claimed again while still in flight.
+    pub platform_timeout: Duration,
+    /// Send attempts before a reply is marked failed (transient errors only; a 4xx fails at once).
+    pub outbound_max_attempts: i32,
+    /// Replies claimed and sent concurrently per round (at most one per conversation).
+    pub outbound_batch: i64,
+    /// The sender looks for due replies at least this often (the API also wakes it over Redis).
+    pub outbound_poll: Duration,
 }
 
 impl AppConfig {
@@ -178,6 +190,14 @@ impl AppConfig {
                 get("FLUSH_INTERVAL_MS", "200"),
             )?),
             batch_max_bytes: num("BATCH_MAX_BYTES", get("BATCH_MAX_BYTES", "1048576"))?,
+            platform_url: get("PLATFORM_URL", "http://127.0.0.1:3002"),
+            platform_timeout: Duration::from_millis(num(
+                "PLATFORM_TIMEOUT_MS",
+                get("PLATFORM_TIMEOUT_MS", "5000"),
+            )?),
+            outbound_max_attempts: num("OUTBOUND_MAX_ATTEMPTS", get("OUTBOUND_MAX_ATTEMPTS", "10"))?,
+            outbound_batch: num("OUTBOUND_BATCH", get("OUTBOUND_BATCH", "64"))?,
+            outbound_poll: Duration::from_millis(num("OUTBOUND_POLL_MS", get("OUTBOUND_POLL_MS", "200"))?),
         };
         cfg.validate()?;
         Ok(cfg)
@@ -189,6 +209,14 @@ impl AppConfig {
         }
         if self.jobs_cleanup_batch <= 0 {
             bail!("JOBS_CLEANUP_BATCH must be > 0");
+        }
+        if self.outbound_max_attempts < 1 || self.outbound_batch < 1 || self.outbound_poll.is_zero() {
+            bail!("OUTBOUND_MAX_ATTEMPTS, OUTBOUND_BATCH and OUTBOUND_POLL_MS must be > 0");
+        }
+        // The sender claims a reply again after 30 s without a result (database::outbound::CLAIM_TIMEOUT_SECS):
+        // one request must always end well before that.
+        if self.platform_timeout.is_zero() || self.platform_timeout > Duration::from_secs(20) {
+            bail!("PLATFORM_TIMEOUT_MS must be between 1 and 20000 (the claim timeout is 30 s)");
         }
         // Keep a Done job at least as long as the orphan timeout, so retention can never be shorter
         // than the window in which apalis may still be finishing it.

@@ -2137,10 +2137,12 @@ dependencies = [
 name = "sim"
 version = "0.1.0"
 dependencies = [
+ "actix-web",
  "anyhow",
  "chrono",
  "clap",
  "common",
+ "contracts",
  "futures",
  "reqwest",
  "serde",
@@ -3175,6 +3177,7 @@ dependencies = [
  "queue",
  "realtime",
  "redis",
+ "reqwest",
  "serde_json",
  "sqlx",
  "tokio",

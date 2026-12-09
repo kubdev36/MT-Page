@@ -90,16 +90,15 @@ pub async fn list_messages(
         return Ok(None);
     }
 
-    let rows: Vec<MessageRow> = sqlx::query_as(
-        "SELECT m.id, m.channel_id, m.conversation_id, c.external_conversation_id, m.external_message_id,
-                m.sender_id, m.direction, m.content, m.sent_at, m.received_at, m.persisted_at, m.trace_id
-         FROM messages m
-         JOIN conversations c ON c.id = m.conversation_id
+    let rows: Vec<MessageRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        message_columns!(),
+        " FROM messages m
          WHERE m.conversation_id = $1
            AND ($2::timestamptz IS NULL OR (m.sent_at, m.id) < ($2, $3))
          ORDER BY m.sent_at DESC, m.id DESC
-         LIMIT $4",
-    )
+         LIMIT $4"
+    ))
     .bind(conversation_id)
     .bind(before.map(|c| c.sent_at))
     .bind(before.map(|c| c.id).unwrap_or(0))

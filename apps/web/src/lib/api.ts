@@ -15,6 +15,18 @@ export type MessageDto = {
   persistedAt: string | null;
   state: "pending" | "persisted" | "failed";
   traceId: string;
+  /** Agent replies only: delivery to the platform. */
+  delivery?: DeliveryDto;
+};
+
+export type DeliveryDto = {
+  status: "sending" | "sent" | "failed";
+  attempts: number;
+  /** +1 on every change; keep the highest seen (events may arrive out of order). -1 = local only, not stored yet. */
+  version: number;
+  error: string | null;
+  deliveredAt: string | null;
+  providerMessageId: string | null;
 };
 
 export type ConversationDto = {
@@ -36,16 +48,37 @@ export type RealtimeEvent =
   | { type: "message.persisted"; eventId: string; channelId: string; message: MessageDto; conversation: ConversationDto }
   // Mode C: job durable, message not yet in PG. Replaced later by message.persisted (same messageKey).
   | { type: "message.pending"; eventId: string; channelId: string; message: MessageDto }
+  // Agent reply delivered / failed / being retried: upsert, keeping the highest delivery.version.
+  | { type: "message.updated"; eventId: string; channelId: string; message: MessageDto }
   | { type: "resync"; reason: string };
 
 export const CHANNELS = (process.env.NEXT_PUBLIC_CHANNELS ?? "oa-test-001,oa-test-002,oa-test-003").split(",");
 export const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? "ws://127.0.0.1:3001/ws";
 
+/** `status` 0 = no answer (network error). */
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+  /** Worth retrying with the same request: no answer, conversation not stored yet (409), server busy. */
+  get retryable() {
+    return this.status === 0 || this.status === 409 || this.status === 502 || this.status === 503 || this.status === 504;
+  }
+}
+
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api${path}`, init);
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, init);
+  } catch (e) {
+    throw new HttpError(0, `network error: ${(e as Error).message}`);
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(`${res.status} ${body.error ?? res.statusText}`);
+    throw new HttpError(res.status, `${res.status} ${body.error ?? res.statusText}`);
   }
   return res.json() as Promise<T>;
 }
@@ -60,6 +93,15 @@ export const api = {
     ),
   markRead: (conversationId: number) =>
     http<ConversationDto>(`/conversations/${conversationId}/read?${scope()}`, { method: "POST" }),
+  /** Agent reply. Idempotent on clientMessageId: retry with the same id after any error. */
+  sendReply: (conversationId: number, clientMessageId: string, content: string) =>
+    http<MessageDto>(`/conversations/${conversationId}/messages?${scope()}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clientMessageId, content }),
+    }),
+  /** Put a failed reply back to sending ("Thử lại"). */
+  retryReply: (messageId: number) => http<MessageDto>(`/messages/${messageId}/retry?${scope()}`, { method: "POST" }),
 };
 
 /** Newest-first conversation order, same rule as the backend (last_message_at DESC, id DESC). */
@@ -96,3 +138,13 @@ export function provisionalId(channelId: string, externalConversationId: string)
 
 /** A message only moves forward: pending < persisted/failed. Never replace a persisted message by a pending one. */
 export const stateRank = (s: MessageDto["state"]) => (s === "pending" ? 1 : 2);
+/**
+ * Should `incoming` replace `current` (same messageKey)? Never move backwards:
+ * pending < persisted; among stored versions of an agent reply, the higher delivery.version wins.
+ */
+export function isNewer(incoming: MessageDto, current: MessageDto): boolean {
+  const rank = stateRank(incoming.state) - stateRank(current.state);
+  if (rank !== 0) return rank > 0;
+  if (incoming.delivery && current.delivery) return incoming.delivery.version >= current.delivery.version;
+  return true;
+}

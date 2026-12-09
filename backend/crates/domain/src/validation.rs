@@ -39,9 +39,39 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
     Ok(())
 }
 
+/// Max characters of an agent reply.
+pub const MAX_REPLY_CHARS: usize = 2000;
+/// Client message ids: 8..=64 of `[A-Za-z0-9_-]` (a UUID fits).
+pub const CLIENT_ID_LEN: std::ops::RangeInclusive<usize> = 8..=64;
+
+/// Validate an agent reply (`POST /conversations/{id}/messages`). `Err` = HTTP 400 reason.
+pub fn validate_reply(client_message_id: &str, content: &str) -> Result<(), String> {
+    if !CLIENT_ID_LEN.contains(&client_message_id.len())
+        || !client_message_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("clientMessageId must be 8-64 characters of A-Z, a-z, 0-9, '-' or '_'".to_string());
+    }
+    if content.trim().is_empty() {
+        return Err("content must not be empty".to_string());
+    }
+    if content.chars().count() > MAX_REPLY_CHARS {
+        return Err(format!("content longer than {MAX_REPLY_CHARS} characters"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reply_validation() {
+        assert!(validate_reply("0b8f2c1e-6f1a-4c55-9d3e-1f2a3b4c5d6e", "Dạ shop còn hàng ạ").is_ok());
+        assert!(validate_reply("short", "x").is_err());
+        assert!(validate_reply("has space in it", "x").is_err());
+        assert!(validate_reply("abcdefgh", "   ").is_err());
+        assert!(validate_reply("abcdefgh", &"x".repeat(MAX_REPLY_CHARS + 1)).is_err());
+    }
 
     fn sample() -> MockWebhookRequest {
         MockWebhookRequest {

@@ -3,7 +3,7 @@
 Các bài test của POC. Mọi script dùng bản build release và công cụ `mtm-sim`.
 
 ```powershell
-.\scripts\start-all.ps1           # build, migrate, chạy API + worker
+.\scripts\start-all.ps1           # build, migrate, chạy API + worker + nền tảng giả
 .\tests\run-all.ps1               # chạy toàn bộ ở chế độ C (mặc định, gồm T12, T13, T14), in bảng PASS/FAIL
 .\tests\run-all.ps1 -Mode batch   # như trên, chế độ B
 # Chế độ A (baseline) đã bỏ; chỉ còn B (batch) và C (write-behind)
@@ -24,6 +24,9 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 | `failure/` | T15 `t15-jobs-cleanup.ps1` | Mọi chế độ. Tác vụ dọn `apalis.jobs` chỉ xóa job Done đủ cũ, xóa theo nhiều lô nhỏ, giữ nguyên job Failed (DLQ) và Pending, không đụng `messages`. Gửi lại đúng các tin cũ sau khi dọn: được nhận như job mới nhưng không sinh tin trùng |
 | `failure/` | T16 `t16-multi-worker.ps1` | Mọi chế độ. 3 worker cùng chạy, 3000 tin gửi 2 lần, xáo trộn, dồn vào 5 hội thoại (tranh chấp tối đa). Kill worker 2 giữa chừng và không bật lại; hai worker còn lại phải xử lý nốt job của nó. Không mất, không trùng, unread và tin cuối đúng; báo cáo số retry và deadlock |
 | `failure/` | T17 `t17-outbox-cleanup.ps1` | Mọi chế độ. Tác vụ dọn outbox chỉ xóa event đã publish đủ cũ, theo nhiều lô nhỏ, giữ event chưa publish và event còn trong hạn, không đụng `messages`. Xóa cả job lẫn event rồi gửi lại đúng các tin cũ (trường hợp xấu nhất): worker xử lý lại nhưng không sinh tin trùng, không sinh lại event. Một run mới sau khi dọn vẫn lưu và publish bình thường |
+| `failure/` | T18 `t18-replies-flaky-platform.ps1` | Trả lời qua nền tảng chập chờn: 20 % yêu cầu lỗi 503, 10 % phản hồi bị mất (nền tảng đã nhận nhưng trả 503). Mỗi tin trả lời gửi 2 lần cùng lúc với cùng mã (bấm 2 lần). Mỗi tin lưu 1 lần, gửi hết, mỗi khách nhận đúng 1 lần, đúng thứ tự từng hội thoại |
+| `failure/` | T19 `t19-replies-crash-after-send.ps1` | Kill worker sau khi nền tảng đã nhận tin nhưng trước khi ghi "đã gửi" (`FAULT_SLEEP_AFTER_SEND_MS`). Sau 30 s worker mới gửi lại với cùng `Idempotency-Key`: không mất, khách không nhận trùng |
+| `failure/` | T20 `t20-replies-platform-down.ps1` | Nền tảng sập: tin nằm "đang gửi", không mất; lên lại thì gửi hết theo thứ tự; tin `#reject` (400) lỗi ngay. Hết lượt thử (`OUTBOUND_MAX_ATTEMPTS=2`) thì "Gửi lỗi"; bấm "Thử lại" (2 lần) thì gửi đúng 1 bản |
 | `load/` | `bench-stages.ps1 [-Modes batch,write-behind]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
 | `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
 | `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): `notify` (cách cũ), `commit_delay`, `redis_wakeup` (mặc định hiện tại), `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG. Nên dọn `apalis.jobs` trước khi đo |

@@ -167,6 +167,7 @@ fn pending_dto(e: &MessageEnvelope) -> MessageDto {
         persisted_at: None,
         state: MessageState::Pending,
         trace_id: e.trace_id.clone(),
+        delivery: None,
     }
 }
 
@@ -209,7 +210,7 @@ fn unavailable(trace_id: &str, message_id: &str, error: String) -> HttpResponse 
 }
 
 /// Use the caller's `X-Trace-Id` when it looks sane, otherwise generate one.
-fn trace_id_from(req: &HttpRequest) -> String {
+pub(crate) fn trace_id_from(req: &HttpRequest) -> String {
     req.headers()
         .get("x-trace-id")
         .and_then(|v| v.to_str().ok())

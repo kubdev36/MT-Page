@@ -6,11 +6,11 @@ import {
   CHANNELS,
   type ConversationDto,
   convKey,
+  isNewer,
   type MessageDto,
   type Page,
   provisionalId,
   type RealtimeEvent,
-  stateRank,
   WS_URL,
 } from "./api";
 
@@ -52,6 +52,8 @@ export function useRealtime() {
         setLastEventAt(Date.now());
         if (ev.type === "message.persisted") applyMessage(qc, ev.message, ev.conversation);
         else if (ev.type === "message.pending") applyPending(qc, ev.message);
+        else if (ev.type === "message.updated" && ev.message.conversationId != null)
+          upsertTimeline(qc, ev.message.conversationId, ev.message);
         else if (ev.type === "resync") resync(qc);
       };
       ws.onclose = () => {
@@ -78,13 +80,16 @@ function resync(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ["messages"] });
 }
 
-/** Insert or replace a message in a loaded timeline, never downgrading persisted -> pending. */
-function upsertTimeline(qc: QueryClient, conversationId: number, message: MessageDto) {
+/**
+ * Insert or replace a message in a loaded timeline, never moving it backwards (persisted -> pending,
+ * or an older delivery version of an agent reply). Also used for the optimistic reply bubble.
+ */
+export function upsertTimeline(qc: QueryClient, conversationId: number, message: MessageDto) {
   qc.setQueryData<InfiniteData<Page<MessageDto>>>(qk.messages(conversationId), (old) => {
     if (!old) return old;
     const current = old.pages.flatMap((p) => p.items).find((m) => m.messageKey === message.messageKey);
     if (current) {
-      if (stateRank(message.state) < stateRank(current.state)) return old; // late pending event: ignore
+      if (!isNewer(message, current)) return old; // late event: ignore
       return {
         ...old,
         pages: old.pages.map((p) => ({

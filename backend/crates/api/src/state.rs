@@ -18,6 +18,8 @@ pub struct AppState {
     pub pending: Option<Arc<PendingStore>>,
     /// `QUEUE_WAKEUP=redis` only: wake workers after each enqueue. None = apalis NOTIFY trigger does it.
     pub waker: Option<QueueWaker>,
+    /// Wakes the worker's outbound sender after a reply is stored (ADR-009). Only a hint: it also polls.
+    pub outbound_waker: QueueWaker,
 }
 
 impl AppState {

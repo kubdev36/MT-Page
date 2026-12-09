@@ -27,10 +27,15 @@ pub struct QueueWaker {
 }
 
 impl QueueWaker {
-    /// Start the publisher task. Never blocks; connects lazily.
+    /// Start the publisher task for the ingest queue. Never blocks; connects lazily.
     pub fn spawn(client: redis::Client) -> Self {
+        Self::spawn_on(client, QUEUE_WAKE_CHANNEL)
+    }
+
+    /// Same, on another channel (agent replies use `OUTBOUND_WAKE_CHANNEL`).
+    pub fn spawn_on(client: redis::Client, channel: &'static str) -> Self {
         let (tx, rx) = mpsc::channel(1);
-        tokio::spawn(run(client, rx));
+        tokio::spawn(run(client, channel, rx));
         Self { tx }
     }
 
@@ -41,14 +46,14 @@ impl QueueWaker {
     }
 }
 
-async fn run(client: redis::Client, mut rx: mpsc::Receiver<()>) {
+async fn run(client: redis::Client, channel: &'static str, mut rx: mpsc::Receiver<()>) {
     let mut conn: Option<ConnectionManager> = None;
     let mut healthy = true;
     while rx.recv().await.is_some() {
-        match publish(&client, &mut conn).await {
+        match publish(&client, channel, &mut conn).await {
             Ok(()) => {
                 if !healthy {
-                    tracing::info!(stage = "queue.wake", "redis wake-up restored");
+                    tracing::info!(stage = "queue.wake", channel, "redis wake-up restored");
                     healthy = true;
                 }
             }
@@ -56,7 +61,7 @@ async fn run(client: redis::Client, mut rx: mpsc::Receiver<()>) {
                 conn = None;
                 if healthy {
                     // Log on transition only: at 500 webhooks/s a per-failure log would flood.
-                    tracing::warn!(stage = "queue.wake", error = %e, "redis wake-up failed, workers fall back to polling");
+                    tracing::warn!(stage = "queue.wake", channel, error = %e, "redis wake-up failed, workers fall back to polling");
                     healthy = false;
                 }
                 tokio::time::sleep(COOLDOWN).await;
@@ -67,7 +72,7 @@ async fn run(client: redis::Client, mut rx: mpsc::Receiver<()>) {
     }
 }
 
-async fn publish(client: &redis::Client, conn: &mut Option<ConnectionManager>) -> Result<(), String> {
+async fn publish(client: &redis::Client, channel: &str, conn: &mut Option<ConnectionManager>) -> Result<(), String> {
     if conn.is_none() {
         let c = tokio::time::timeout(CONNECT_TIMEOUT, ConnectionManager::new(client.clone()))
             .await
@@ -76,7 +81,7 @@ async fn publish(client: &redis::Client, conn: &mut Option<ConnectionManager>) -
         *conn = Some(c);
     }
     let c = conn.as_mut().expect("connected above");
-    let cmd = redis::cmd("PUBLISH").arg(QUEUE_WAKE_CHANNEL).arg("1").to_owned();
+    let cmd = redis::cmd("PUBLISH").arg(channel).arg("1").to_owned();
     tokio::time::timeout(PUBLISH_TIMEOUT, cmd.query_async::<i64>(c))
         .await
         .map_err(|_| "publish timeout".to_string())?

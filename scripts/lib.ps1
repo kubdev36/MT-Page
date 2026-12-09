@@ -64,6 +64,35 @@ function Stop-Backend {
     Get-Process mtm-api, mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 
+# Mock platform that receives agent replies (`mtm-sim platform`, ADR-009). Found by command line,
+# so the `mtm-sim listen/send` processes of a test are never touched.
+$PlatformUrl = "http://127.0.0.1:3002"
+
+function Stop-Platform {
+    Get-CimInstance Win32_Process -Filter "Name = 'mtm-sim.exe'" |
+        Where-Object { $_.CommandLine -match '\splatform(\s|$)' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
+
+# Restart the mock platform; extra args e.g. @("--fail-rate", "0.3"). State (deliveries) starts empty.
+function Start-Platform([string[]]$PlatformArgs = @()) {
+    Stop-Platform
+    Start-Sleep -Milliseconds 300
+    Start-Process -FilePath "$Bin\mtm-sim.exe" -ArgumentList (@("platform") + $PlatformArgs) -WorkingDirectory $Backend `
+        -WindowStyle Hidden -RedirectStandardOutput "$Logs\platform.out.log" -RedirectStandardError "$Logs\platform.err.log" | Out-Null
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+        if ((curl.exe -s -o NUL -w "%{http_code}" "$PlatformUrl/health") -eq "200") { return }
+        Start-Sleep -Milliseconds 200
+    }
+    throw "mock platform not up after 10 s (see $Logs\platform.err.log)"
+}
+
+# Change the platform's behaviour live, e.g. Set-Platform @{ down = $true } or @{ failRate = 0.3 }.
+function Set-Platform([hashtable]$Behaviour) {
+    Invoke-RestMethod -Method Post -Uri "$PlatformUrl/admin/config" -ContentType "application/json" -Body ($Behaviour | ConvertTo-Json) | Out-Null
+}
+
 function Wait-Ready([int]$Seconds = 30) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {

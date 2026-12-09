@@ -1,9 +1,22 @@
 //! PostgreSQL access: pool, business migrations, health check.
 //! Queries use runtime `sqlx::query(...)` with bound parameters (no compile-time DB needed).
 
+/// Columns of [`rows::MessageRow`] for a query over `messages m` (SELECT list or RETURNING), as a
+/// macro so `concat!` keeps every query a `&'static str` (sqlx 0.9 rejects runtime-built SQL).
+macro_rules! message_columns {
+    () => {
+        "m.id, m.channel_id, m.conversation_id,
+         (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id) AS external_conversation_id,
+         m.external_message_id, m.sender_id, m.direction, m.content, m.sent_at, m.received_at,
+         m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,
+         m.delivery_error, m.delivered_at, m.provider_message_id"
+    };
+}
+
 pub mod errors;
 pub mod ingest;
 pub mod ingest_batch;
+pub mod outbound;
 pub mod outbox;
 pub mod read;
 mod rows;

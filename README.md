@@ -1,12 +1,19 @@
 # MTMPage POC
 
-POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đợi, ghi DB theo lô, hiển thị realtime.
+POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đợi, ghi DB theo lô, hiển thị realtime, và gửi trả lời của nhân viên tới nền tảng.
 
-Luồng: webhook → hàng đợi Apalis trong PostgreSQL → worker ghi theo lô (kèm outbox, cùng transaction) → Redis Pub/Sub → WebSocket → giao diện Next.js.
+**Chiều nhận:** webhook → hàng đợi Apalis trong PostgreSQL → worker ghi theo lô (kèm outbox, cùng transaction) → Redis Pub/Sub → WebSocket → giao diện Next.js.
 
 - Không mất tin: webhook chỉ trả 200 sau khi job đã commit vào PostgreSQL.
 - Không trùng tin: chống trùng hai lớp, ở hàng đợi và bằng unique key `(channel, external_message_id)` của `messages`.
 - Hiện tin sớm (chế độ C): tin hiện trên UI qua Redis trước khi ghi xong DB, rồi được thay bằng bản đã lưu.
+
+**Chiều gửi (trả lời):** UI → API lưu tin trả lời + lịch gửi + event trong một transaction → worker gửi tới nền tảng (giả lập bằng `mtm-sim platform`) → trạng thái Đang gửi / Đã gửi / Gửi lỗi về UI qua outbox.
+
+- Không mất tin: chính dòng `messages` là hàng đợi gửi; worker chết thì sau 30 s việc gửi được nhận lại.
+- Không trùng: mã tin do client tạo (bấm 2 lần vẫn 1 tin); mỗi lần gửi mang cùng `Idempotency-Key`, nền tảng giữ một bản.
+- Thử lại tự động khi nền tảng lỗi tạm thời (1, 2, 4 … 30 s, tối đa `OUTBOUND_MAX_ATTEMPTS` lần); lỗi 4xx thì đánh dấu lỗi ngay; nhân viên bấm "Thử lại" để gửi lại tin lỗi.
+- Giữ thứ tự trong từng hội thoại: tin sau chỉ được gửi khi tin trước đã gửi xong hoặc đã lỗi hẳn.
 
 ## Yêu cầu
 
@@ -15,7 +22,7 @@ Docker Desktop, Rust stable (≥ 1.85, edition 2024), PowerShell hoặc bash.
 ## Chạy nhanh
 
 ```powershell
-# 1. Docker (PG 55432, Redis 56379) + build release + migrate + chạy API và worker ở nền
+# 1. Docker (PG 55432, Redis 56379) + build release + migrate + chạy API, worker và nền tảng giả (3002) ở nền
 .\scripts\start-all.ps1
 
 # 2. Giao diện, mở http://localhost:3000
@@ -26,14 +33,29 @@ pnpm web
 cd backend
 .\target\release\mtm-sim.exe send --run demo --count 200 --rate 20 --conversations 10
 .\target\release\mtm-sim.exe verify --run demo
+
+# 4. Trả lời: gõ trong ô nhập của hội thoại (Enter để gửi), hoặc bằng simulator
+.\target\release\mtm-sim.exe reply --run demo --count 20 --demo
+.\target\release\mtm-sim.exe verify-out --run demo
 ```
+
+Đổi hành vi nền tảng giả ngay khi đang chạy (để thấy thử lại, sập, khôi phục):
+
+```powershell
+. .\scripts\lib.ps1
+Set-Platform @{ failRate = 0.3 }        # 30 % yêu cầu lỗi 503
+Set-Platform @{ down = $true }           # nền tảng sập: tin nằm "đang gửi"
+Set-Platform @{ down = $false; failRate = 0 }
+```
+
+Tin trả lời có chứa `#reject` sẽ bị nền tảng giả từ chối (400) để xem trạng thái "Gửi lỗi".
 
 | Script | Việc làm |
 |---|---|
-| `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, chạy API và worker ở nền. Log ghi ở `backend\logs\` |
-| `scripts\stop-all.ps1` | Tắt API và worker |
+| `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, chạy API, worker và nền tảng giả ở nền. Log ghi ở `backend\logs\` |
+| `scripts\stop-all.ps1` | Tắt API, worker và nền tảng giả |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
-| `tests\run-all.ps1 [-Mode batch]` | Chạy T01, T07, T02, T03, T04, T11, T15, T16, T17 ở chế độ C (mặc định, chạy thêm T12, T13, T14) hoặc B. Xem [tests/README.md](tests/README.md) |
+| `tests\run-all.ps1 [-Mode batch]` | Chạy T01, T07, T02, T03, T04, T11, T15–T20 ở chế độ C (mặc định, chạy thêm T12, T13, T14) hoặc B. Xem [tests/README.md](tests/README.md) |
 | `tests\load\bench-stages.ps1` | Đo độ trễ từng chặng và tải PG theo chế độ B và C. Kết quả CSV ở `backend\runs\`. Các script đo khác xem [tests/README.md](tests/README.md) |
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
@@ -46,7 +68,9 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 | `GET /conversations?channels=` | Danh sách hội thoại, mới nhất trước |
 | `GET /conversations/{id}/messages?before=&limit=` | Lịch sử tin, phân trang bằng cursor |
 | `POST /conversations/{id}/read` | Đánh dấu đã đọc |
-| `GET /ws?channels=` | WebSocket: `hello`, `message.persisted`, `resync` |
+| `POST /conversations/{id}/messages` | Trả lời. Body `{"clientMessageId","content"}`. 201 = đã lưu, đang gửi; 200 = mã tin này đã lưu trước đó (bấm 2 lần, client gửi lại); 409 = hội thoại chưa ghi xong DB (chế độ C), thử lại sau; 503 = gửi lại với cùng `clientMessageId` |
+| `POST /messages/{id}/retry` | Gửi lại một tin trả lời bị lỗi ("Thử lại"). Bấm 2 lần không sao |
+| `GET /ws?channels=` | WebSocket: `hello`, `message.pending`, `message.persisted`, `message.updated` (trạng thái gửi), `resync` |
 
 ## Công cụ mtm-sim
 
@@ -56,6 +80,9 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 | `listen --run X [--seconds S] [--expect N] [--disconnect-after N]` | Client WebSocket giống UI: upsert theo key, pending không bao giờ đè persisted, resync qua REST. Ghi `runs/X/ws.csv` |
 | `verify --run X` | Chờ hàng đợi rỗng, so tập ID với DB, kiểm tra outbox, unread, tin cuối, DLQ. Độ trễ lưu tính đến lúc COMMIT thật |
 | `stages --run X` | Tách độ trễ theo chặng: enqueue → chờ hàng đợi → chờ gom lô → ghi DB → outbox → WebSocket |
+| `platform [--fail-rate P] [--lost-response-rate P] [--latency-ms N]` | Nền tảng giả nhận tin trả lời (cổng 3002). Chống trùng theo `Idempotency-Key`. `GET /deliveries` xem khách đã nhận gì; `POST /admin/config` đổi hành vi |
+| `reply --run X --count N [--tag T] [--dup-each K] [--reject-every N] [--demo]` | Gửi tin trả lời qua API như UI, vào các hội thoại của run X; lỗi mạng/503 thì gửi lại cùng mã tin |
+| `verify-out --run X [--tag T] [--expect-failed N]` | Chờ gửi xong, đối chiếu DB với nền tảng: đủ tin, mỗi khách nhận đúng 1 lần, đúng thứ tự từng hội thoại |
 
 Log mặc định là JSON, mỗi dòng một sự kiện. Muốn log dễ đọc khi dev thì đặt `$env:LOG_FORMAT="pretty"`. Mức log đặt qua `RUST_LOG`, ví dụ `RUST_LOG=debug`.
 
@@ -90,6 +117,12 @@ cargo test --workspace -- --include-ignored  # thêm integration test, cần doc
 | `QUEUE_POLL_MS` | `200` | Worker vẫn lấy job ít nhất mỗi khoảng này khi không được đánh thức (mất tín hiệu, Redis chết) |
 | `WORKER_CONCURRENCY` | `200` | Số job xử lý đồng thời trong 1 worker |
 | `BATCH_SIZE` / `FLUSH_INTERVAL_MS` / `BATCH_MAX_BYTES` | 100 / 200 / 1 MiB | Chế độ B và C: một lô được ghi khi đạt giới hạn nào trước. `FLUSH_INTERVAL_MS=0` = flush thích ứng (ghi ngay khi không còn tin chờ) |
+| `PLATFORM_URL` | `http://127.0.0.1:3002` | Nơi worker gửi tin trả lời (`POST /send`). Mặc định là nền tảng giả `mtm-sim platform` |
+| `PLATFORM_TIMEOUT_MS` | `5000` | Thời gian chờ một lần gửi. Tối đa 20000, vì sau 30 s việc gửi bị coi là bỏ dở và được nhận lại |
+| `OUTBOUND_MAX_ATTEMPTS` | `10` | Số lần gửi khi nền tảng lỗi tạm thời (5xx, 408, 429, timeout), cách nhau 1, 2, 4 … 30 s (tổng khoảng 3 phút). Hết lượt thì tin thành "Gửi lỗi". Lỗi 4xx khác: lỗi ngay, không thử lại |
+| `OUTBOUND_BATCH` | `64` | Số tin trả lời gửi song song mỗi lượt (mỗi hội thoại tối đa 1 tin, để giữ thứ tự) |
+| `OUTBOUND_POLL_MS` | `200` | Worker tìm tin cần gửi ít nhất mỗi khoảng này (API còn đánh thức qua Redis ngay khi có tin) |
+| `FAULT_SLEEP_AFTER_SEND_MS` | (trống) | **Chỉ để test T19**: worker ngủ sau khi nền tảng nhận tin, trước khi ghi "đã gửi" |
 
 ## Cấu trúc
 
@@ -99,23 +132,23 @@ POC-MTPAGE/
 │   └── src/
 │       ├── app/                # route, layout, providers
 │       ├── components/inbox/   # TopNav, SideBar, ConversationList, ChatPanel, CustomerPanel
-│       └── lib/                # api (REST + kiểu dữ liệu), realtime (WS), queries, format, utils
+│       └── lib/                # api (REST + kiểu dữ liệu), realtime (WS), replies (gửi trả lời), queries, format, utils
 ├── backend/
 │   ├── Cargo.toml              # Cargo workspace, pin phiên bản dùng chung
 │   ├── migrations/             # Schema nghiệp vụ (sqlx migrate)
 │   ├── crates/
-│   │   ├── api/                # binary mtm-api: webhook, REST, WebSocket, health
-│   │   ├── worker/             # binary mtm-worker: handler ingest, outbox dispatcher, supervisor
-│   │   ├── domain/             # quy tắc nghiệp vụ không IO (validate tin đến)
+│   │   ├── api/                # binary mtm-api: webhook, REST, trả lời, WebSocket, health
+│   │   ├── worker/             # binary mtm-worker: handler ingest, outbox dispatcher, sender (gửi trả lời), supervisor
+│   │   ├── domain/             # quy tắc nghiệp vụ không IO (validate tin đến, tin trả lời)
 │   │   ├── contracts/          # DTO, envelope, event (không IO)
-│   │   ├── database/           # pool PG, ghi tin, đọc hội thoại, outbox
+│   │   ├── database/           # pool PG, ghi tin, đọc hội thoại, outbox, tin trả lời (outbound)
 │   │   ├── queue/              # apalis-postgres + các quy tắc ADR-001
 │   │   ├── realtime/           # Redis Pub/Sub: publisher (worker), subscriber và hub (api)
 │   │   └── common/             # config, logging
-│   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify
+│   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify, nền tảng giả, gửi trả lời
 ├── tests/
 │   ├── load/                   # T01, T07, các script đo hiệu năng
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (chế độ C), T15-T17
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (chế độ C), T15-T17, T18-T20 (trả lời)
 ├── scripts/                    # start-all, stop-all, reset-db
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docker-compose.yml

@@ -1,7 +1,7 @@
 //! Row structs read from SQL, converted into the shared DTOs.
 
 use chrono::{DateTime, Utc};
-use contracts::{ConversationDto, MessageDto, MessageState, message_key};
+use contracts::{ConversationDto, DeliveryDto, DeliveryStatus, MessageDto, MessageState, message_key};
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct ConversationRow {
@@ -32,7 +32,7 @@ impl From<ConversationRow> for ConversationDto {
     }
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct MessageRow {
     pub id: i64,
     pub channel_id: String,
@@ -46,10 +46,29 @@ pub struct MessageRow {
     pub received_at: DateTime<Utc>,
     pub persisted_at: DateTime<Utc>,
     pub trace_id: String,
+    // Outbound delivery (NULL / 0 for inbound messages).
+    pub delivery_status: Option<String>,
+    pub delivery_attempts: i32,
+    pub delivery_version: i32,
+    pub delivery_error: Option<String>,
+    pub delivered_at: Option<DateTime<Utc>>,
+    pub provider_message_id: Option<String>,
 }
 
 impl From<MessageRow> for MessageDto {
     fn from(r: MessageRow) -> Self {
+        let delivery = r.delivery_status.as_deref().map(|s| DeliveryDto {
+            status: match s {
+                "sent" => DeliveryStatus::Sent,
+                "failed" => DeliveryStatus::Failed,
+                _ => DeliveryStatus::Sending,
+            },
+            attempts: r.delivery_attempts,
+            version: r.delivery_version,
+            error: r.delivery_error.clone(),
+            delivered_at: r.delivered_at,
+            provider_message_id: r.provider_message_id.clone(),
+        });
         Self {
             message_key: message_key(&r.channel_id, &r.external_message_id),
             id: Some(r.id),
@@ -65,6 +84,7 @@ impl From<MessageRow> for MessageDto {
             persisted_at: Some(r.persisted_at),
             state: MessageState::Persisted,
             trace_id: r.trace_id,
+            delivery,
         }
     }
 }

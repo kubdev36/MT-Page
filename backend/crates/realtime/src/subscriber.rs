@@ -43,7 +43,8 @@ async fn subscribe_once(client: &redis::Client, hub: &Hub, is_reconnect: bool) -
         match serde_json::from_str::<RealtimeEvent>(&payload) {
             Ok(event) => {
                 if let RealtimeEvent::MessagePersisted { event_id, message, .. }
-                | RealtimeEvent::MessagePending { event_id, message, .. } = &event
+                | RealtimeEvent::MessagePending { event_id, message, .. }
+                | RealtimeEvent::MessageUpdated { event_id, message, .. } = &event
                 {
                     tracing::info!(
                         stage = "ws.fanout", event_id = %event_id, state = ?message.state,

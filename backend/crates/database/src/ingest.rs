@@ -170,6 +170,7 @@ pub(crate) fn persisted_event(
             persisted_at: Some(persisted_at),
             state: MessageState::Persisted,
             trace_id: env.trace_id.clone(),
+            delivery: None,
         },
         conversation,
     };

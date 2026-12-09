@@ -15,7 +15,10 @@ $tests = @(
     "failure\t11-websocket-resync.ps1",
     "failure\t15-jobs-cleanup.ps1",
     "failure\t16-multi-worker.ps1",
-    "failure\t17-outbox-cleanup.ps1"
+    "failure\t17-outbox-cleanup.ps1",
+    "failure\t18-replies-flaky-platform.ps1",
+    "failure\t19-replies-crash-after-send.ps1",
+    "failure\t20-replies-platform-down.ps1"
 )
 if ($Mode -eq "write-behind") {
     $tests += "failure\t12-read-merge-pending.ps1", "failure\t13-redis-subscriber-drop.ps1", "failure\t14-redis-down.ps1"
