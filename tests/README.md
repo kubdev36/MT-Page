@@ -1,12 +1,12 @@
 # Tests
 
-Các bài test của POC, tương ứng bảng test trong [docs/poc-scope.md](../docs/poc-scope.md). Mọi script dùng bản build release và công cụ `mtm-sim`.
+Các bài test của POC. Mọi script dùng bản build release và công cụ `mtm-sim`.
 
 ```powershell
 .\scripts\start-all.ps1           # build, migrate, chạy API + worker
 .\tests\run-all.ps1               # chạy toàn bộ ở chế độ C (mặc định, gồm T12, T13, T14), in bảng PASS/FAIL
 .\tests\run-all.ps1 -Mode batch   # như trên, chế độ B
-# Chế độ A (baseline) đã bỏ (ADR-007); kết quả so sánh A/B vẫn nằm trong docs/benchmark-results.md
+# Chế độ A (baseline) đã bỏ; chỉ còn B (batch) và C (write-behind)
 .\tests\failure\t02-kill-worker.ps1 -Count 5000   # chạy 1 bài, đổi tham số
 ```
 
@@ -27,8 +27,8 @@ Các bài test của POC, tương ứng bảng test trong [docs/poc-scope.md](..
 | `load/` | `bench-stages.ps1 [-Modes batch,write-behind]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
 | `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
 | `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): `notify` (cách cũ), `commit_delay`, `redis_wakeup` (mặc định hiện tại), `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG. Nên dọn `apalis.jobs` trước khi đo |
-| `load/` | `bench-drain.ps1 [-Repeat 3]` | Thông lượng worker A và B (xả hàng đợi 5000 tin) |
-| `load/` | `bench-modes.ps1 [-Rates 100,200] [-Repeat 3]` | Đầu-cuối A và B ở nhiều mức tốc độ |
+| `load/` | `bench-drain.ps1 [-Repeat 3]` | Thông lượng worker B và C (xả hàng đợi 5000 tin) |
+| `load/` | `bench-modes.ps1 [-Rates 100,200] [-Repeat 3]` | Đầu-cuối B và C ở nhiều mức tốc độ |
 | `load/` | `bench-normal.ps1` | Tải Normal 50 tin/s có client WebSocket, so với mục tiêu: webhook p95, UI p95, DB p95 |
 | `load/` | `bench-resources.ps1 [-Rate 150] [-Repeat 3]` | RAM và CPU của `mtm-api`, `mtm-worker` lúc rảnh và lúc có tải, theo từng chế độ. CPU tính theo % một core |
 

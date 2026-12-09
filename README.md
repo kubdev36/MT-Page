@@ -1,13 +1,12 @@
 # MTMPage POC
 
-POC kỹ thuật cho Tech Lead: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đợi, ghi DB theo lô, hiển thị realtime.
+POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đợi, ghi DB theo lô, hiển thị realtime.
 
-- Phạm vi và tiêu chí hoàn thành: [docs/poc-scope.md](docs/poc-scope.md)
-- Đặc tả kỹ thuật: [docs/MTMPage_POC_Engineering_Brief.md](docs/MTMPage_POC_Engineering_Brief.md)
-- Quyết định kỹ thuật: [docs/decisions.md](docs/decisions.md)
-- Tiến độ: [docs/progress.md](docs/progress.md)
-- Xử lý sự cố: [docs/runbook.md](docs/runbook.md)
-- Tài liệu nghiệp vụ (sản phẩm đầy đủ, ngoài phạm vi POC): [docs/README.md](docs/README.md)
+Luồng: webhook → hàng đợi Apalis trong PostgreSQL → worker ghi theo lô (kèm outbox, cùng transaction) → Redis Pub/Sub → WebSocket → giao diện Next.js.
+
+- Không mất tin: webhook chỉ trả 200 sau khi job đã commit vào PostgreSQL.
+- Không trùng tin: chống trùng hai lớp, ở hàng đợi và bằng unique key `(channel, external_message_id)` của `messages`.
+- Hiện tin sớm (chế độ C): tin hiện trên UI qua Redis trước khi ghi xong DB, rồi được thay bằng bản đã lưu.
 
 ## Yêu cầu
 
@@ -35,7 +34,7 @@ cd backend
 | `scripts\stop-all.ps1` | Tắt API và worker |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
 | `tests\run-all.ps1 [-Mode batch]` | Chạy T01, T07, T02, T03, T04, T11, T15, T16, T17 ở chế độ C (mặc định, chạy thêm T12, T13, T14) hoặc B. Xem [tests/README.md](tests/README.md) |
-| `tests\load\bench-drain.ps1` | So sánh thông lượng worker A và B. Kết quả ở [docs/benchmark-results.md](docs/benchmark-results.md) |
+| `tests\load\bench-stages.ps1` | Đo độ trễ từng chặng và tải PG theo chế độ B và C. Kết quả CSV ở `backend\runs\`. Các script đo khác xem [tests/README.md](tests/README.md) |
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
 
@@ -115,14 +114,11 @@ POC-MTPAGE/
 │   │   └── common/             # config, logging
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify
 ├── tests/
-│   ├── load/                   # T01, T07
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (chế độ C)
+│   ├── load/                   # T01, T07, các script đo hiệu năng
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (chế độ C), T15-T17
 ├── scripts/                    # start-all, stop-all, reset-db
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
-├── docs/
 ├── docker-compose.yml
 ├── pnpm-workspace.yaml
 └── README.md
 ```
-
-Các điểm lệch so với Brief và lý do được ghi ở [ADR-002](docs/decisions.md).
