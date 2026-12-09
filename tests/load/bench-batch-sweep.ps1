@@ -63,4 +63,4 @@ $capSum | Format-Table -AutoSize | Out-Host
 $latSum | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Backend "runs\sweep-interval-$stamp.csv")
 $capSum | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Backend "runs\sweep-size-$stamp.csv")
 Write-Host "saved runs\sweep-interval-$stamp.csv, runs\sweep-size-$stamp.csv"
-Restart-Worker "baseline"
+Set-Mode "write-behind" | Out-Null

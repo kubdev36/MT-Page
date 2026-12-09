@@ -6,13 +6,12 @@ use std::{fmt, str::FromStr, time::Duration};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
-/// How the worker writes messages to PostgreSQL (Engineering Brief section 5).
+/// How messages reach PostgreSQL and the UI (Engineering Brief section 5).
+/// Mode A (one transaction per message) was removed after the POC comparison (ADR-007).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProcessingMode {
-    /// A: one message per transaction.
-    Baseline,
-    /// B: micro-batch + bulk insert.
+    /// B: micro-batch + bulk insert; the UI shows a message after its commit.
     Batch,
     /// C: realtime via Redis first, batch write to PG in parallel.
     WriteBehind,
@@ -22,10 +21,10 @@ impl FromStr for ProcessingMode {
     type Err = anyhow::Error;
     fn from_str(s: &str) -> Result<Self> {
         match s {
-            "baseline" => Ok(Self::Baseline),
+            "baseline" => bail!("PROCESSING_MODE=baseline (mode A) was removed, use write-behind or batch (ADR-007)"),
             "batch" => Ok(Self::Batch),
             "write-behind" => Ok(Self::WriteBehind),
-            other => bail!("PROCESSING_MODE must be baseline | batch | write-behind, got '{other}'"),
+            other => bail!("PROCESSING_MODE must be write-behind | batch, got '{other}'"),
         }
     }
 }
@@ -33,7 +32,6 @@ impl FromStr for ProcessingMode {
 impl fmt::Display for ProcessingMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Baseline => "baseline",
             Self::Batch => "batch",
             Self::WriteBehind => "write-behind",
         })
@@ -133,8 +131,8 @@ impl AppConfig {
             database_url: get("DATABASE_URL", "postgres://poc:poc@127.0.0.1:55432/mtmpage"),
             redis_url: get("REDIS_URL", "redis://127.0.0.1:56379"),
             api_bind: get("API_BIND", "127.0.0.1:3001"),
-            // baseline until M3 implements batch mode.
-            processing_mode: get("PROCESSING_MODE", "baseline").parse()?,
+            // C: B persistence + early display from the Redis pending cache (ADR-007).
+            processing_mode: get("PROCESSING_MODE", "write-behind").parse()?,
             mock_channels: get("MOCK_CHANNELS", "oa-test-001,oa-test-002,oa-test-003")
                 .split(',')
                 .map(|s| s.trim().to_string())
@@ -228,7 +226,7 @@ mod tests {
     #[test]
     fn defaults_load_without_env() {
         let cfg = AppConfig::from_lookup(|_| None).expect("defaults must be valid");
-        assert_eq!(cfg.processing_mode, ProcessingMode::Baseline);
+        assert_eq!(cfg.processing_mode, ProcessingMode::WriteBehind);
         assert_eq!(cfg.mock_channels.len(), 3);
         assert_eq!(cfg.pg_acquire_timeout, Duration::from_millis(1000));
         assert_eq!(cfg.api_bind, "127.0.0.1:3001");
@@ -239,6 +237,13 @@ mod tests {
         let err = AppConfig::from_lookup(|k| (k == "PROCESSING_MODE").then(|| "fast".to_string()))
             .unwrap_err();
         assert!(err.to_string().contains("PROCESSING_MODE"));
+    }
+
+    #[test]
+    fn removed_mode_a_is_rejected_with_a_hint() {
+        let err = AppConfig::from_lookup(|k| (k == "PROCESSING_MODE").then(|| "baseline".to_string()))
+            .unwrap_err();
+        assert!(err.to_string().contains("ADR-007"));
     }
 
     #[test]

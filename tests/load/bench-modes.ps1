@@ -1,10 +1,10 @@
-# Benchmark mode A (baseline) vs mode B (batch) at several arrival rates.
+# Benchmark mode B (batch) vs mode C (write-behind) at several arrival rates. Mode A was removed (ADR-007).
 # For each (mode, rate): restart the worker in that mode, send N messages, verify, and record
 # webhook latency, persistence latency, throughput, PostgreSQL write counters, batches.
 #   .\tests\load\bench-modes.ps1                          default 5000 msgs @ 200/500/1000 req/s
 #   .\tests\load\bench-modes.ps1 -Count 10000 -Rates 1000,2000
 #   .\tests\load\bench-modes.ps1 -Rates 100,200 -Repeat 3     (summary = median of the repeats)
-param([int]$Count = 5000, [int[]]$Rates = @(200, 500, 1000), [string[]]$Modes = @("baseline", "batch"), [int]$Conversations = 200, [int]$Repeat = 1)
+param([int]$Count = 5000, [int[]]$Rates = @(200, 500, 1000), [string[]]$Modes = @("batch", "write-behind"), [int]$Conversations = 200, [int]$Repeat = 1)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
 

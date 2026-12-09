@@ -10,7 +10,7 @@
 param([int]$Count = 500, [int]$Batch = 100)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
-$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "baseline" }
+$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "write-behind" }
 $run = New-RunId "t15"
 $probe = "t15-probe"
 

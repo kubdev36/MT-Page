@@ -6,7 +6,7 @@ param([int]$Count = 600, [int]$Rate = 30, [int]$KillAfterSec = 5)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
 $run = New-RunId "t13"
-$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "baseline" }
+$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "write-behind" }
 Write-Step "T13 ${run} (mode=$mode): $Count messages @ $Rate/s, kill the API Redis subscription at ${KillAfterSec}s"
 
 $listener = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, ([int]($Count / $Rate) + 60) {

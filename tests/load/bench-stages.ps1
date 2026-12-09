@@ -3,7 +3,7 @@
 #   PG load: queue (apalis: insert, fetch, ack, heartbeat, NOTIFY), business, outbox, tx control
 #   .\tests\load\bench-stages.ps1                                   A, B at 50 req/s x 30 s, 3 repeats
 #   .\tests\load\bench-stages.ps1 -Modes write-behind -Rate 100 -Repeat 1
-param([string[]]$Modes = @("baseline", "batch"), [int]$Rate = 50, [int]$Seconds = 30, [int]$Repeat = 3)
+param([string[]]$Modes = @("batch", "write-behind"), [int]$Rate = 50, [int]$Seconds = 30, [int]$Repeat = 3)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 . "$PSScriptRoot\loadrun.ps1"
 Wait-Ready
@@ -45,4 +45,4 @@ $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $stageTable | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Backend "runs\stages-$stamp.csv")
 $loadTable | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Backend "runs\pgload-$stamp.csv")
 Write-Host "saved runs\stages-$stamp.csv, runs\pgload-$stamp.csv"
-Restart-Worker "baseline"
+Set-Mode "write-behind" | Out-Null

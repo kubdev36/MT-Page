@@ -34,7 +34,7 @@ cd backend
 | `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, chạy API và worker ở nền. Log ghi ở `backend\logs\` |
 | `scripts\stop-all.ps1` | Tắt API và worker |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
-| `tests\run-all.ps1 [-Mode batch\|write-behind]` | Chạy T01, T07, T02, T03, T04, T11 ở chế độ A, B hoặc C (C chạy thêm T12, T13, T14). Xem [tests/README.md](tests/README.md) |
+| `tests\run-all.ps1 [-Mode batch]` | Chạy T01, T07, T02, T03, T04, T11, T15, T16 ở chế độ C (mặc định, chạy thêm T12, T13, T14) hoặc B. Xem [tests/README.md](tests/README.md) |
 | `tests\load\bench-drain.ps1` | So sánh thông lượng worker A và B. Kết quả ở [docs/benchmark-results.md](docs/benchmark-results.md) |
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
@@ -77,7 +77,7 @@ cargo test --workspace -- --include-ignored  # thêm integration test, cần doc
 | `DATABASE_URL` | `postgres://poc:poc@127.0.0.1:55432/mtmpage` | |
 | `REDIS_URL` | `redis://127.0.0.1:56379` | |
 | `API_BIND` | `127.0.0.1:3001` | |
-| `PROCESSING_MODE` | `baseline` | `baseline` (A) / `batch` (B, micro-batch) / `write-behind` (C: B + hiện tin sớm qua Redis pending, xem ADR-004). Đặt cho **cả API và worker** |
+| `PROCESSING_MODE` | `write-behind` | `write-behind` (C, mặc định: gom lô ghi DB + hiện tin sớm qua Redis pending, ADR-004) / `batch` (B: chỉ gom lô, tin hiện sau khi commit). Chế độ A (`baseline`) đã bỏ (ADR-007). Đặt cho **cả API và worker** |
 | `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các kênh API chấp nhận (phạm vi) |
 | `FAULT_SLEEP_AFTER_COMMIT_MS` | (trống) | **Chỉ để test T03**: worker ngủ sau commit, trước ack |
 | `PG_ACQUIRE_TIMEOUT_MS` | `1000` | Thời gian chờ lấy kết nối PG. Ngắn để PG chết thì trả 503 nhanh |

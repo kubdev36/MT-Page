@@ -10,7 +10,7 @@
 param([int]$Count = 3000, [int]$Rate = 200, [int]$Workers = 3, [int]$Conversations = 5, [int]$KillAfterSec = 8)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
-$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "baseline" }
+$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "write-behind" }
 $run = New-RunId "t16"
 $tags = 1..$Workers | ForEach-Object { "t16-w$_" }
 

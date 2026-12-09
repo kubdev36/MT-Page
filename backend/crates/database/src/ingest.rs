@@ -1,4 +1,5 @@
-//! Mode A (baseline): persist ONE message in ONE transaction.
+//! Persist ONE message in ONE transaction. Used by the batch flusher to isolate a poison message when a
+//! whole batch fails (`batch.split`); was also mode A (removed, ADR-007).
 //!
 //! Idempotent by construction: running the same envelope twice (job redelivery, duplicate webhook)
 //! inserts nothing the second time, does not bump unread, does not create a second outbox event.

@@ -4,7 +4,7 @@
 # Reports drain throughput (msg/s), PostgreSQL commits and row writes during the drain only,
 # and number of statements per mode (pg_stat_statements).
 #   .\tests\load\bench-drain.ps1 -Count 5000 -Repeat 3     (summary = median of the repeats)
-param([int]$Count = 5000, [string[]]$Modes = @("baseline", "batch"), [int]$Rate = 300, [int]$Conversations = 200, [int]$Repeat = 1)
+param([int]$Count = 5000, [string[]]$Modes = @("batch", "write-behind"), [int]$Rate = 300, [int]$Conversations = 200, [int]$Repeat = 1)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
 Invoke-Psql "CREATE EXTENSION IF NOT EXISTS pg_stat_statements" | Out-Null
@@ -69,4 +69,4 @@ if ($Repeat -gt 1) {
 $out = Join-Path $Backend ("runs\drain-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".csv")
 $rows | Export-Csv -NoTypeInformation -Encoding UTF8 $out
 Write-Host "saved $out"
-$env:PROCESSING_MODE = "baseline"
+$env:PROCESSING_MODE = "write-behind"

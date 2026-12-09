@@ -22,7 +22,7 @@ use apalis_postgres::PgPool;
 use common::{AppConfig, ProcessingMode};
 use tokio::sync::{Notify, watch};
 
-use crate::ingest::{IngestDeps, Persist, handle_ingest};
+use crate::ingest::{IngestDeps, handle_ingest};
 
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
@@ -30,43 +30,20 @@ const BACKOFF_MAX: Duration = Duration::from_secs(30);
 #[tokio::main]
 async fn main() -> Result<()> {
     common::telemetry::init("worker");
-    let mut cfg = AppConfig::load()?;
-    // Mode A holds one PG connection per running job for the whole transaction. More jobs than
-    // connections makes them queue for the pool; under hot-conversation contention the pool then
-    // times out, the apalis fetch fails and the instance dies/restarts in a loop (T16: 26 s p50).
-    // Modes B/C are not capped: their jobs wait in the batch channel without a connection.
-    if cfg.processing_mode == ProcessingMode::Baseline && cfg.worker_concurrency > cfg.pg_max_connections as usize {
-        tracing::warn!(
-            stage = "startup",
-            requested = cfg.worker_concurrency,
-            capped_to = cfg.pg_max_connections,
-            "mode baseline: WORKER_CONCURRENCY capped to PG_MAX_CONNECTIONS"
-        );
-        cfg.worker_concurrency = cfg.pg_max_connections as usize;
-    }
+    let cfg = AppConfig::load()?;
 
     // Lazy pool: the process starts even if PG is down; the supervisor retries until it is back.
     let pool = database::connect_lazy(&cfg)?;
     let redis = redis::Client::open(cfg.redis_url.as_str()).context("invalid REDIS_URL")?;
 
     let outbox_notify = Arc::new(Notify::new());
-    let persist = match cfg.processing_mode {
-        ProcessingMode::Baseline => Persist::OneByOne,
-        ProcessingMode::Batch => Persist::Batch(batch::spawn(
-            pool.clone(),
-            batch::BatchLimits::from_config(&cfg),
-            outbox_notify.clone(),
-            None,
-        )),
-        // Mode C = mode B persistence (job Done only after COMMIT) + the API shows messages early
-        // from the Redis pending cache; the worker clears that cache after each commit.
-        ProcessingMode::WriteBehind => Persist::Batch(batch::spawn(
-            pool.clone(),
-            batch::BatchLimits::from_config(&cfg),
-            outbox_notify.clone(),
-            Some(Arc::new(realtime::PendingStore::new(redis.clone()))),
-        )),
+    // Both modes persist with micro-batches (job Done only after COMMIT). Mode C additionally lets
+    // the API show messages early from the Redis pending cache; the worker clears it after each commit.
+    let pending = match cfg.processing_mode {
+        ProcessingMode::Batch => None,
+        ProcessingMode::WriteBehind => Some(Arc::new(realtime::PendingStore::new(redis.clone()))),
     };
+    let batch = batch::spawn(pool.clone(), batch::BatchLimits::from_config(&cfg), outbox_notify.clone(), pending);
     let fault_sleep_after_commit = std::env::var("FAULT_SLEEP_AFTER_COMMIT_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
@@ -75,7 +52,7 @@ async fn main() -> Result<()> {
     if let Some(d) = fault_sleep_after_commit {
         tracing::warn!(stage = "startup", pause_ms = d.as_millis() as u64, "FAULT INJECTION ENABLED: sleep after commit (test only)");
     }
-    let deps = IngestDeps { pool: pool.clone(), persist, outbox_notify, fault_sleep_after_commit };
+    let deps = IngestDeps { batch, fault_sleep_after_commit };
 
     // Ctrl+C flips this flag; the running worker instance and the backoff sleep both watch it.
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -85,12 +62,11 @@ async fn main() -> Result<()> {
             let _ = shutdown_tx.send(true);
         }
     });
-
     // Process-wide wake source (Redis hint or PG LISTEN); survives worker instance restarts.
     let wake = wakeup::spawn_source(&cfg, redis.clone(), pool.clone());
 
     // The dispatcher lives for the whole process, independent of worker instance restarts.
-    tokio::spawn(dispatcher::run(pool.clone(), redis, deps.outbox_notify.clone(), shutdown_rx.clone()));
+    tokio::spawn(dispatcher::run(pool.clone(), redis, outbox_notify, shutdown_rx.clone()));
     // Delete old Done jobs and dead worker rows (apalis keeps them forever).
     tokio::spawn(cleanup::run(pool.clone(), cfg.clone(), shutdown_rx.clone()));
 

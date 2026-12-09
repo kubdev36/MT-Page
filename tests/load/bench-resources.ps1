@@ -6,7 +6,7 @@
 # RAM is the working set (what Task Manager shows as memory) in MB.
 #   .\tests\load\bench-resources.ps1                      150 req/s x 30 s, 3 repeats
 #   .\tests\load\bench-resources.ps1 -Rate 250 -Repeat 1
-param([string[]]$Modes = @("baseline", "batch"), [int]$Rate = 150, [int]$Seconds = 30, [int]$IdleSec = 15,
+param([string[]]$Modes = @("batch", "write-behind"), [int]$Rate = 150, [int]$Seconds = 30, [int]$IdleSec = 15,
       [int]$Repeat = 3, [int]$Conversations = 200)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
@@ -98,4 +98,4 @@ $out = Join-Path $Backend ("runs\resources-" + (Get-Date -Format "yyyyMMdd-HHmms
 New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
 $rows | Export-Csv -NoTypeInformation -Encoding UTF8 $out
 Write-Host "saved $out"
-Restart-Worker "baseline"
+Set-Mode "write-behind" | Out-Null

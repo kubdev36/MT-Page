@@ -1,7 +1,9 @@
 //! `GET /health/live`  - the process is running (no dependency check).
 //! `GET /health/ready` - dependencies this role needs are usable. 200 = ready, 503 = not ready.
 //!
-//! Redis is only required in write-behind mode; in baseline/batch it is reported but not blocking.
+//! Redis is reported but never required, in both modes: a webhook is accepted once its job is committed
+//! in PG. Without Redis, mode C shows messages after the DB commit (fallback) and workers poll for jobs
+//! (T14). Marking the API unready on a Redis outage would make a load balancer stop taking webhooks.
 
 use std::time::Duration;
 
@@ -67,13 +69,12 @@ async fn ready(state: web::Data<AppState>) -> HttpResponse {
         Err(_) => Err("skipped: postgres not reachable".to_string()),
     };
 
-    let redis_required = state.cfg.processing_mode == ProcessingMode::WriteBehind;
     let redis = ping_redis(&state.redis).await;
 
     let checks = Checks {
         postgres: Check::from(pg, true),
         queue_schema: Check::from(queue_schema, true),
-        redis: Check::from(redis, redis_required),
+        redis: Check::from(redis, false),
     };
     let is_ready = [&checks.postgres, &checks.queue_schema, &checks.redis]
         .iter()

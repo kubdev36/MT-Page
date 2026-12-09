@@ -1,12 +1,12 @@
-﻿# Tests
+# Tests
 
 Các bài test của POC, tương ứng bảng test trong [docs/poc-scope.md](../docs/poc-scope.md). Mọi script dùng bản build release và công cụ `mtm-sim`.
 
 ```powershell
 .\scripts\start-all.ps1           # build, migrate, chạy API + worker
-.\tests\run-all.ps1               # chạy toàn bộ ở chế độ A, in bảng PASS/FAIL
+.\tests\run-all.ps1               # chạy toàn bộ ở chế độ C (mặc định, gồm T12, T13, T14), in bảng PASS/FAIL
 .\tests\run-all.ps1 -Mode batch   # như trên, chế độ B
-.\tests\run-all.ps1 -Mode write-behind   # chế độ C, thêm T12, T13, T14
+# Chế độ A (baseline) đã bỏ (ADR-007); kết quả so sánh A/B vẫn nằm trong docs/benchmark-results.md
 .\tests\failure\t02-kill-worker.ps1 -Count 5000   # chạy 1 bài, đổi tham số
 ```
 
@@ -23,7 +23,7 @@ Các bài test của POC, tương ứng bảng test trong [docs/poc-scope.md](..
 | `failure/` | T14 `t14-redis-down.ps1` | Chế độ C. Tắt Redis vài giây giữa lúc có tải: webhook vẫn trả 200 (0 lỗi), tin hiện sau khi commit DB (fallback), không mất tin |
 | `failure/` | T15 `t15-jobs-cleanup.ps1` | Mọi chế độ. Tác vụ dọn `apalis.jobs` chỉ xóa job Done đủ cũ, xóa theo nhiều lô nhỏ, giữ nguyên job Failed (DLQ) và Pending, không đụng `messages`. Gửi lại đúng các tin cũ sau khi dọn: được nhận như job mới nhưng không sinh tin trùng |
 | `failure/` | T16 `t16-multi-worker.ps1` | Mọi chế độ. 3 worker cùng chạy, 3000 tin gửi 2 lần, xáo trộn, dồn vào 5 hội thoại (tranh chấp tối đa). Kill worker 2 giữa chừng và không bật lại; hai worker còn lại phải xử lý nốt job của nó. Không mất, không trùng, unread và tin cuối đúng; báo cáo số retry và deadlock |
-| `load/` | `bench-stages.ps1 [-Modes baseline,batch,write-behind]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
+| `load/` | `bench-stages.ps1 [-Modes batch,write-behind]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
 | `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
 | `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): `notify` (cách cũ), `commit_delay`, `redis_wakeup` (mặc định hiện tại), `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG. Nên dọn `apalis.jobs` trước khi đo |
 | `load/` | `bench-drain.ps1 [-Repeat 3]` | Thông lượng worker A và B (xả hàng đợi 5000 tin) |

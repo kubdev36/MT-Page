@@ -1,8 +1,8 @@
 # Run every POC test in order. Assumes .\scripts\start-all.ps1 was run (API + worker up).
-#   .\tests\run-all.ps1                 mode A (baseline)
-#   .\tests\run-all.ps1 -Mode batch     mode B (micro-batch)
-#   .\tests\run-all.ps1 -Mode write-behind   mode C (+ T12 read merge, T13 subscriber drop, T14 Redis down)
-param([ValidateSet("baseline", "batch", "write-behind")][string]$Mode = "baseline")
+#   .\tests\run-all.ps1                 mode C, default (+ T12 read merge, T13 subscriber drop, T14 Redis down)
+#   .\tests\run-all.ps1 -Mode batch     mode B (micro-batch only, no early display)
+# Mode A (baseline) was removed (ADR-007).
+param([ValidateSet("batch", "write-behind")][string]$Mode = "write-behind")
 . "$PSScriptRoot\..\scripts\lib.ps1"
 
 Set-Mode $Mode

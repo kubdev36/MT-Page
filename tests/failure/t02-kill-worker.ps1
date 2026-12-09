@@ -9,7 +9,7 @@
 param([int]$Count = 2000, [int]$Rate = 100, [int]$KillAfterSec = 6, [int]$DownSec = 4)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 $run = New-RunId "t02"
-$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "baseline" }
+$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "write-behind" }
 Wait-Ready
 
 if ($mode -in @("batch", "write-behind")) {

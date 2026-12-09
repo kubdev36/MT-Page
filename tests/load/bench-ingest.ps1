@@ -86,4 +86,4 @@ $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $rows | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Backend "runs\ingest-$stamp.csv")
 Write-Host "saved runs\ingest-$stamp.csv"
 # Drain what piled up so later tests start from an empty queue.
-Restart-Worker "baseline"
+Set-Mode "write-behind" | Out-Null

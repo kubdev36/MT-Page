@@ -1,7 +1,7 @@
 # Normal load (poc-scope: 50 msg/s) against the reference targets, with one WebSocket client:
 #   webhook p95 < 500 ms, shown in UI (WS) p95 < 500 ms, committed to DB p95 < 1 s.
 #   .\tests\load\bench-normal.ps1                 50 req/s x 30 s, both modes, 3 repeats
-param([int]$Rate = 50, [int]$Seconds = 30, [string[]]$Modes = @("baseline", "batch"), [int]$Repeat = 3, [int]$Conversations = 50)
+param([int]$Rate = 50, [int]$Seconds = 30, [string[]]$Modes = @("batch", "write-behind"), [int]$Repeat = 3, [int]$Conversations = 50)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
 $count = $Rate * $Seconds
@@ -52,4 +52,4 @@ $rows | Group-Object Mode | ForEach-Object {
 $out = Join-Path $Backend ("runs\normal-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".csv")
 $rows | Export-Csv -NoTypeInformation -Encoding UTF8 $out
 Write-Host "saved $out"
-Restart-Worker "baseline"
+Set-Mode "write-behind" | Out-Null

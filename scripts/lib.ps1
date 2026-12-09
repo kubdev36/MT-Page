@@ -36,7 +36,7 @@ function Start-Worker([string]$Tag = "main", [hashtable]$Env = @{}) {
     }
 }
 
-# Restart only the worker in a given processing mode (baseline | batch). The mode is kept in
+# Restart only the worker in a given processing mode (batch | write-behind; for write-behind the API must run it too, see Set-Mode). The mode is kept in
 # $env:PROCESSING_MODE, so workers restarted later by a test (T02, T03) use the same mode.
 function Restart-Worker([string]$Mode) {
     $env:PROCESSING_MODE = $Mode
