@@ -8,3 +8,5 @@ backend/logs/
 backend/runs/
 next-env.d.ts
 *.tsbuildinfo
+
+docs/
