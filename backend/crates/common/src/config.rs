@@ -40,6 +40,37 @@ impl fmt::Display for ProcessingMode {
     }
 }
 
+/// How a worker learns that a new job was enqueued (benchmark-results section 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum QueueWakeup {
+    /// API publishes a hint on Redis after the enqueue commit; the apalis NOTIFY trigger is disabled.
+    /// Removes the global NOTIFY lock every webhook commit had to take.
+    Redis,
+    /// Apalis default: a per-row trigger on `apalis.jobs` calls NOTIFY (global lock at commit).
+    Notify,
+}
+
+impl FromStr for QueueWakeup {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "redis" => Ok(Self::Redis),
+            "notify" => Ok(Self::Notify),
+            other => bail!("QUEUE_WAKEUP must be redis | notify, got '{other}'"),
+        }
+    }
+}
+
+impl fmt::Display for QueueWakeup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Redis => "redis",
+            Self::Notify => "notify",
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AppConfig {
     pub database_url: String,
@@ -61,6 +92,10 @@ pub struct AppConfig {
     /// How many jobs one fetch claims.
     pub queue_fetch_batch: usize,
     pub queue_max_attempts: usize,
+    /// Wake-up path for workers; the API also sets the NOTIFY trigger to match at startup.
+    pub queue_wakeup: QueueWakeup,
+    /// Workers fetch at least this often even without a wake-up (lost hint, Redis down).
+    pub queue_poll: Duration,
     /// Max jobs in flight in one worker process.
     pub worker_concurrency: usize,
 
@@ -113,6 +148,8 @@ impl AppConfig {
             )?,
             queue_fetch_batch: num("QUEUE_FETCH_BATCH", get("QUEUE_FETCH_BATCH", "100"))?,
             queue_max_attempts: num("QUEUE_MAX_ATTEMPTS", get("QUEUE_MAX_ATTEMPTS", "10"))?,
+            queue_wakeup: get("QUEUE_WAKEUP", "redis").parse()?,
+            queue_poll: Duration::from_millis(num("QUEUE_POLL_MS", get("QUEUE_POLL_MS", "200"))?),
             worker_concurrency: num("WORKER_CONCURRENCY", get("WORKER_CONCURRENCY", "200"))?,
             batch_size: num("BATCH_SIZE", get("BATCH_SIZE", "100"))?,
             flush_interval: Duration::from_millis(num(
@@ -126,6 +163,9 @@ impl AppConfig {
     }
 
     fn validate(&self) -> Result<()> {
+        if self.queue_poll.is_zero() {
+            bail!("QUEUE_POLL_MS must be > 0");
+        }
         if self.queue_fetch_batch == 0 || self.batch_size == 0 || self.worker_concurrency == 0 {
             bail!("QUEUE_FETCH_BATCH, BATCH_SIZE and WORKER_CONCURRENCY must be > 0");
         }

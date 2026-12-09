@@ -83,6 +83,8 @@ cargo test --workspace -- --include-ignored  # thêm integration test, cần doc
 | `PG_ACQUIRE_TIMEOUT_MS` | `1000` | Thời gian chờ lấy kết nối PG. Ngắn để PG chết thì trả 503 nhanh |
 | `QUEUE_HEARTBEAT_SECS` × `QUEUE_MISSED_HEARTBEATS` | 2 × 5 | = 10 s, sau thời gian này job của worker chết được thu hồi |
 | `QUEUE_MAX_ATTEMPTS` | `10` | Số lần thử tối đa. Crash cũng bị tính |
+| `QUEUE_WAKEUP` | `redis` | Cách báo worker có job mới. `redis`: API `PUBLISH` sau khi enqueue, trigger NOTIFY của Apalis bị tắt (bỏ khóa toàn cục lúc commit, xem ADR-005). `notify`: trigger của Apalis như cũ. Đặt cho **cả API và worker**; API tự bật/tắt trigger khi khởi động |
+| `QUEUE_POLL_MS` | `200` | Worker vẫn lấy job ít nhất mỗi khoảng này khi không được đánh thức (mất tín hiệu, Redis chết) |
 | `WORKER_CONCURRENCY` | `200` | Số job xử lý đồng thời trong 1 worker |
 | `BATCH_SIZE` / `FLUSH_INTERVAL_MS` / `BATCH_MAX_BYTES` | 100 / 200 / 1 MiB | Chế độ B và C: một lô được ghi khi đạt giới hạn nào trước. `FLUSH_INTERVAL_MS=0` = flush thích ứng (ghi ngay khi không còn tin chờ) |
 

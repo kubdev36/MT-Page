@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use actix_web::{App, HttpServer, dev::Service, web};
 use anyhow::{Context, Result, bail};
-use common::{AppConfig, ProcessingMode};
+use common::{AppConfig, ProcessingMode, QueueWakeup};
 
 use realtime::Hub;
 use crate::state::AppState;
@@ -40,6 +40,27 @@ async fn migrate(cfg: &AppConfig) -> Result<()> {
     Ok(())
 }
 
+/// The API owns the producer side of the queue, so it sets the apalis NOTIFY trigger to match
+/// `QUEUE_WAKEUP`. Retries until PG answers (the API may start while PG is down).
+/// Mismatch is never unsafe: workers always poll every `QUEUE_POLL_MS` as well.
+async fn sync_notify_trigger(pg: sqlx::PgPool, wakeup: QueueWakeup) {
+    let enabled = wakeup == QueueWakeup::Notify;
+    let mut delay = std::time::Duration::from_secs(1);
+    loop {
+        match queue::set_insert_notify(&pg, enabled).await {
+            Ok(changed) => {
+                tracing::info!(stage = "startup", queue_wakeup = %wakeup, notify_trigger = enabled, changed, "queue wake-up configured");
+                return;
+            }
+            Err(e) => {
+                tracing::warn!(stage = "startup", error = %format!("{e:#}"), "cannot configure the notify trigger yet, retrying");
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(std::time::Duration::from_secs(30));
+            }
+        }
+    }
+}
+
 async fn serve(cfg: AppConfig) -> Result<()> {
     let pg = database::connect_lazy(&cfg)?;
     let redis = redis::Client::open(cfg.redis_url.as_str()).context("invalid REDIS_URL")?;
@@ -60,7 +81,9 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     let storage = queue::ingest_storage(&pg, &cfg);
     let pending = (cfg.processing_mode == ProcessingMode::WriteBehind)
         .then(|| Arc::new(realtime::PendingStore::new(redis.clone())));
-    let state = web::Data::new(AppState { pg, redis, cfg: Arc::new(cfg), storage, hub, pending });
+    let waker = (cfg.queue_wakeup == QueueWakeup::Redis).then(|| realtime::QueueWaker::spawn(redis.clone()));
+    tokio::spawn(sync_notify_trigger(pg.clone(), cfg.queue_wakeup));
+    let state = web::Data::new(AppState { pg, redis, cfg: Arc::new(cfg), storage, hub, pending, waker });
 
     HttpServer::new(move || {
         App::new()

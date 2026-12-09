@@ -4,7 +4,7 @@ use common::AppConfig;
 use queue::IngestStorage;
 use sqlx::PgPool;
 
-use realtime::{Hub, PendingStore};
+use realtime::{Hub, PendingStore, QueueWaker};
 
 /// Shared by all request handlers (cheap to clone: everything inside is reference-counted).
 pub struct AppState {
@@ -16,6 +16,8 @@ pub struct AppState {
     pub hub: Hub,
     /// Mode C only: Redis pending cache (write on webhook, read merge on REST). None in modes A/B.
     pub pending: Option<Arc<PendingStore>>,
+    /// `QUEUE_WAKEUP=redis` only: wake workers after each enqueue. None = apalis NOTIFY trigger does it.
+    pub waker: Option<QueueWaker>,
 }
 
 impl AppState {

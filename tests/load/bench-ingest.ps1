@@ -2,13 +2,14 @@
 # For each variant and rate: send $Seconds of webhooks, record accepted / 503 / latency, API CPU and
 # what PostgreSQL sessions were waiting on (pg_stat_activity sampled every 100 ms).
 # Variants (PG settings are restored at the end):
-#   default            as configured
-#   commit_delay       commit_delay=1000us, commit_siblings=5: PG groups concurrent commits in one WAL flush
-#   no_notify          apalis NOTIFY trigger on apalis.jobs disabled (workers would poll instead)
-#   sync_commit_off    synchronous_commit=off: REFERENCE ONLY, a PG crash can lose acknowledged jobs
+#   notify             apalis NOTIFY trigger enabled (QUEUE_WAKEUP=notify, the apalis default; before M5)
+#   commit_delay       notify + commit_delay=1000us, commit_siblings=5: PG groups commits in one WAL flush
+#   redis_wakeup       trigger disabled, API publishes a Redis hint per enqueue (QUEUE_WAKEUP=redis, default)
+#   sync_commit_off    notify + synchronous_commit=off: REFERENCE ONLY, a PG crash can lose acknowledged jobs
+# The API must run with QUEUE_WAKEUP=redis (default) so redis_wakeup includes the PUBLISH cost.
 #   .\tests\load\bench-ingest.ps1
 param([int[]]$Rates = @(200, 300, 400, 600), [int]$Seconds = 10,
-      [string[]]$Variants = @("default", "commit_delay", "no_notify", "sync_commit_off"))
+      [string[]]$Variants = @("notify", "commit_delay", "redis_wakeup", "sync_commit_off"))
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
 Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -23,7 +24,7 @@ function Set-Variant([string]$v) {
     if ($trigger) { Invoke-Psql "ALTER TABLE apalis.jobs ENABLE TRIGGER $trigger" | Out-Null }
     switch ($v) {
         "commit_delay"    { Invoke-Psql "ALTER SYSTEM SET commit_delay = 1000" | Out-Null; Invoke-Psql "ALTER SYSTEM SET commit_siblings = 5" | Out-Null }
-        "no_notify"       { if ($trigger) { Invoke-Psql "ALTER TABLE apalis.jobs DISABLE TRIGGER $trigger" | Out-Null } }
+        "redis_wakeup"    { if ($trigger) { Invoke-Psql "ALTER TABLE apalis.jobs DISABLE TRIGGER $trigger" | Out-Null } }
         "sync_commit_off" { Invoke-Psql "ALTER SYSTEM SET synchronous_commit = off" | Out-Null }
     }
     Invoke-Psql "SELECT pg_reload_conf()" | Out-Null
@@ -74,8 +75,10 @@ $rows = foreach ($v in $Variants) {
         Start-Sleep 2
     }
 }
-Set-Variant "default"
-Write-Host "PG settings restored, notify trigger enabled"
+Set-Variant "notify"
+# Back to what the API expects (it sets the trigger only at startup).
+if ($trigger -and $env:QUEUE_WAKEUP -ne "notify") { Invoke-Psql "ALTER TABLE apalis.jobs DISABLE TRIGGER $trigger" | Out-Null }
+Write-Host "PG settings restored, notify trigger matches QUEUE_WAKEUP=$(if ($env:QUEUE_WAKEUP) { $env:QUEUE_WAKEUP } else { 'redis' })"
 
 Write-Step "Webhook ingestion, worker stopped ($Seconds s per rate). API CPU: % of one core"
 $rows | Format-Table -AutoSize -Wrap | Out-Host

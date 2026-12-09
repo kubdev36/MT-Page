@@ -3,4 +3,4 @@
 pub mod config;
 pub mod telemetry;
 
-pub use config::{AppConfig, ProcessingMode};
+pub use config::{AppConfig, ProcessingMode, QueueWakeup};

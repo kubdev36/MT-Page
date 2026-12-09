@@ -66,6 +66,37 @@ pub fn storage_config(cfg: &AppConfig) -> Config {
         .missed_heartbeats(cfg.queue_missed_heartbeats)
 }
 
+/// Trigger apalis creates on `apalis.jobs`: `AFTER INSERT ... FOR EACH ROW` -> `pg_notify(...)`.
+/// Every transaction that NOTIFYs takes one global lock at commit, so concurrent webhook commits
+/// queue behind each other (`Lock:object`). That capped ingest at ~250/s (benchmark-results section 8).
+pub const NOTIFY_TRIGGER: &str = "notify_workers";
+
+/// Make the NOTIFY trigger match the wake-up mode. Returns true if it had to change.
+/// Checks first: ALTER TABLE takes a short exclusive lock on `apalis.jobs`, skip it when possible.
+pub async fn set_insert_notify(pool: &PgPool, enabled: bool) -> Result<bool> {
+    // tgenabled: 'O' = enabled (origin), 'D' = disabled.
+    let state: Option<String> = sqlx::query_scalar(
+        "SELECT tgenabled::text FROM pg_trigger \
+         WHERE tgrelid = 'apalis.jobs'::regclass AND tgname = 'notify_workers' AND NOT tgisinternal",
+    )
+    .fetch_optional(pool)
+    .await
+    .context("cannot read the apalis notify trigger")?;
+    let Some(state) = state else {
+        anyhow::bail!("trigger {NOTIFY_TRIGGER} not found on apalis.jobs (apalis migrations not applied?)");
+    };
+    if (state != "D") == enabled {
+        return Ok(false);
+    }
+    let sql = if enabled {
+        "ALTER TABLE apalis.jobs ENABLE TRIGGER notify_workers"
+    } else {
+        "ALTER TABLE apalis.jobs DISABLE TRIGGER notify_workers"
+    };
+    sqlx::query(sql).execute(pool).await.context("cannot change the apalis notify trigger")?;
+    Ok(true)
+}
+
 pub fn ingest_storage(pool: &PgPool, cfg: &AppConfig) -> IngestStorage {
     PostgresStorage::new(pool).with_config(storage_config(cfg))
 }

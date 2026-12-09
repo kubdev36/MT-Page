@@ -54,6 +54,10 @@ pub fn message_key(channel_id: &str, external_message_id: &str) -> String {
 /// Pub/Sub is transport only, not durable: clients always resync over REST after reconnect.
 pub const REALTIME_CHANNEL: &str = "mtm:events";
 
+/// Redis Pub/Sub channel the API publishes to after enqueueing (`QUEUE_WAKEUP=redis`), so workers
+/// fetch right away. Only a wake-up hint: the job is already committed in PG and workers also poll.
+pub const QUEUE_WAKE_CHANNEL: &str = "mtm:queue:ingest";
+
 /// Persistence state shown in the UI. Only moves forward: pending -> persisted | failed.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]

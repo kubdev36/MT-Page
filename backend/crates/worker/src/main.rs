@@ -11,6 +11,7 @@
 mod batch;
 mod dispatcher;
 mod ingest;
+mod wakeup;
 
 use std::{sync::Arc, time::Duration};
 
@@ -71,13 +72,16 @@ async fn main() -> Result<()> {
         }
     });
 
+    // Process-wide wake source (Redis hint or PG LISTEN); survives worker instance restarts.
+    let wake = wakeup::spawn_source(&cfg, redis.clone(), pool.clone());
+
     // The dispatcher lives for the whole process, independent of worker instance restarts.
     tokio::spawn(dispatcher::run(pool.clone(), redis, deps.outbox_notify.clone(), shutdown_rx.clone()));
 
     let mut backoff = BACKOFF_START;
     loop {
         let started = std::time::Instant::now();
-        let result = run_instance(&pool, &cfg, deps.clone(), shutdown_rx.clone()).await;
+        let result = run_instance(&pool, &cfg, deps.clone(), wake.clone(), shutdown_rx.clone()).await;
 
         if *shutdown_rx.borrow() {
             tracing::info!(stage = "shutdown", "worker stopped");
@@ -105,16 +109,28 @@ async fn main() -> Result<()> {
 }
 
 /// Build and run one apalis worker instance until it stops or dies.
-async fn run_instance(pool: &PgPool, cfg: &AppConfig, deps: IngestDeps, mut shutdown: watch::Receiver<bool>) -> Result<()> {
+async fn run_instance(
+    pool: &PgPool,
+    cfg: &AppConfig,
+    deps: IngestDeps,
+    wake: Arc<Notify>,
+    mut shutdown: watch::Receiver<bool>,
+) -> Result<()> {
     // Do not register a worker while PG is unreachable: it would die immediately anyway.
     database::ping(pool, Duration::from_secs(2)).await?;
 
     let worker_name = queue::unique_worker_name("ingest");
-    let storage = queue::ingest_storage(pool, cfg).with_pubsub();
+    // Fetch on a wake-up hint or every QUEUE_POLL_MS, whichever comes first (see wakeup.rs).
+    let storage = PollWith::new(
+        queue::ingest_storage(pool, cfg),
+        StreamStrategy::new(wakeup::stream(wake, cfg.queue_poll)),
+    );
     tracing::info!(
         stage = "startup",
         worker_id = %worker_name,
         mode = %cfg.processing_mode,
+        queue_wakeup = %cfg.queue_wakeup,
+        queue_poll_ms = cfg.queue_poll.as_millis() as u64,
         concurrency = cfg.worker_concurrency,
         orphan_timeout_s = (cfg.queue_heartbeat * cfg.queue_missed_heartbeats as u32).as_secs(),
         "worker instance starting"

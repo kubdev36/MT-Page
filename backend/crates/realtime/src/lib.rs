@@ -8,13 +8,16 @@
 
 //!
 //! Mode C adds a pending cache (`pending.rs`): messages accepted (job durable) but not yet in PG.
+//! `waker.rs`: API -> worker "job enqueued" hint on `mtm:queue:ingest` (`QUEUE_WAKEUP=redis`).
 
 mod hub;
 mod pending;
 mod publisher;
 mod subscriber;
+mod waker;
 
 pub use hub::{Hub, HubMessage};
 pub use pending::{PendingAdd, PendingStore};
 pub use publisher::Publisher;
 pub use subscriber::run_redis_subscriber;
+pub use waker::QueueWaker;

@@ -116,6 +116,10 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
                 stage = if duplicate { "queue.enqueue.duplicate" } else { "queue.enqueue.ok" },
                 trace_id = %trace_id, message_id = %message_id, channel_id = %channel_id, duration_ms,
             );
+            // The job is committed: wake a worker (replaces the apalis NOTIFY trigger). Non-blocking.
+            if let (Some(waker), false) = (&state.waker, duplicate) {
+                waker.wake();
+            }
             // Mode C: the job is durable now, so the message may be shown. Never fails the webhook:
             // if Redis is down the UI simply gets the message after the DB commit (outbox).
             if let (Some(store), Some(message), false) = (&state.pending, pending_message, duplicate) {

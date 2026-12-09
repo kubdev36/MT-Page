@@ -1,4 +1,4 @@
-# Tests
+﻿# Tests
 
 Các bài test của POC, tương ứng bảng test trong [docs/poc-scope.md](../docs/poc-scope.md). Mọi script dùng bản build release và công cụ `mtm-sim`.
 
@@ -23,7 +23,7 @@ Các bài test của POC, tương ứng bảng test trong [docs/poc-scope.md](..
 | `failure/` | T14 `t14-redis-down.ps1` | Chế độ C. Tắt Redis vài giây giữa lúc có tải: webhook vẫn trả 200 (0 lỗi), tin hiện sau khi commit DB (fallback), không mất tin |
 | `load/` | `bench-stages.ps1 [-Modes baseline,batch,write-behind]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
 | `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
-| `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): mặc định, `commit_delay`, tắt NOTIFY, `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG |
+| `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): `notify` (cách cũ), `commit_delay`, `redis_wakeup` (mặc định hiện tại), `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG. Nên dọn `apalis.jobs` trước khi đo |
 | `load/` | `bench-drain.ps1 [-Repeat 3]` | Thông lượng worker A và B (xả hàng đợi 5000 tin) |
 | `load/` | `bench-modes.ps1 [-Rates 100,200] [-Repeat 3]` | Đầu-cuối A và B ở nhiều mức tốc độ |
 | `load/` | `bench-normal.ps1` | Tải Normal 50 tin/s có client WebSocket, so với mục tiêu: webhook p95, UI p95, DB p95 |
