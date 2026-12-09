@@ -14,7 +14,8 @@ $tests = @(
     "failure\t04-postgres-down.ps1",
     "failure\t11-websocket-resync.ps1",
     "failure\t15-jobs-cleanup.ps1",
-    "failure\t16-multi-worker.ps1"
+    "failure\t16-multi-worker.ps1",
+    "failure\t17-outbox-cleanup.ps1"
 )
 if ($Mode -eq "write-behind") {
     $tests += "failure\t12-read-merge-pending.ps1", "failure\t13-redis-subscriber-drop.ps1", "failure\t14-redis-down.ps1"

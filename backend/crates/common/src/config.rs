@@ -101,6 +101,10 @@ pub struct AppConfig {
     pub jobs_cleanup_interval: Duration,
     /// Rows per DELETE (short transactions, no long lock on the queue table).
     pub jobs_cleanup_batch: i64,
+    /// Published outbox events older than this are deleted by the same cleanup round (ADR-008).
+    /// Nothing reads a published event again (the UI reloads over REST), so this only bounds how
+    /// far back the delivery log can be inspected. Zero = never delete.
+    pub outbox_retention: Duration,
     /// Max jobs in flight in one worker process.
     pub worker_concurrency: usize,
 
@@ -162,6 +166,11 @@ impl AppConfig {
                 get("JOBS_CLEANUP_INTERVAL_SECS", "3600"),
             )?),
             jobs_cleanup_batch: num("JOBS_CLEANUP_BATCH", get("JOBS_CLEANUP_BATCH", "5000"))?,
+            // 7 days.
+            outbox_retention: Duration::from_secs(num(
+                "OUTBOX_RETENTION_SECS",
+                get("OUTBOX_RETENTION_SECS", "604800"),
+            )?),
             worker_concurrency: num("WORKER_CONCURRENCY", get("WORKER_CONCURRENCY", "200"))?,
             batch_size: num("BATCH_SIZE", get("BATCH_SIZE", "100"))?,
             flush_interval: Duration::from_millis(num(

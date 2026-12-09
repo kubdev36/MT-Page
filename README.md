@@ -34,7 +34,7 @@ cd backend
 | `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, chạy API và worker ở nền. Log ghi ở `backend\logs\` |
 | `scripts\stop-all.ps1` | Tắt API và worker |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
-| `tests\run-all.ps1 [-Mode batch]` | Chạy T01, T07, T02, T03, T04, T11, T15, T16 ở chế độ C (mặc định, chạy thêm T12, T13, T14) hoặc B. Xem [tests/README.md](tests/README.md) |
+| `tests\run-all.ps1 [-Mode batch]` | Chạy T01, T07, T02, T03, T04, T11, T15, T16, T17 ở chế độ C (mặc định, chạy thêm T12, T13, T14) hoặc B. Xem [tests/README.md](tests/README.md) |
 | `tests\load\bench-drain.ps1` | So sánh thông lượng worker A và B. Kết quả ở [docs/benchmark-results.md](docs/benchmark-results.md) |
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
@@ -87,6 +87,7 @@ cargo test --workspace -- --include-ignored  # thêm integration test, cần doc
 | `JOBS_RETENTION_SECS` | `604800` (7 ngày) | Worker xóa job **Done** cũ hơn mức này (Apalis không tự xóa). Không đụng job Pending/Running/Failed. Phải dài hơn thời gian các kênh có thể gửi lại webhook |
 | `JOBS_CLEANUP_INTERVAL_SECS` | `3600` | Chu kỳ dọn; `0` = tắt |
 | `JOBS_CLEANUP_BATCH` | `5000` | Số dòng mỗi lần xóa (transaction ngắn) |
+| `OUTBOX_RETENTION_SECS` | `604800` (7 ngày) | Cùng lượt dọn, worker xóa event outbox **đã publish** cũ hơn mức này (ADR-008). Event chưa publish không bao giờ bị xóa. `0` = giữ mãi |
 | `QUEUE_POLL_MS` | `200` | Worker vẫn lấy job ít nhất mỗi khoảng này khi không được đánh thức (mất tín hiệu, Redis chết) |
 | `WORKER_CONCURRENCY` | `200` | Số job xử lý đồng thời trong 1 worker |
 | `BATCH_SIZE` / `FLUSH_INTERVAL_MS` / `BATCH_MAX_BYTES` | 100 / 200 / 1 MiB | Chế độ B và C: một lô được ghi khi đạt giới hạn nào trước. `FLUSH_INTERVAL_MS=0` = flush thích ứng (ghi ngay khi không còn tin chờ) |

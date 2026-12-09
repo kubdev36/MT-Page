@@ -82,3 +82,43 @@ pub async fn backlog(pool: &PgPool) -> Result<(i64, Option<f64>), sqlx::Error> {
     .fetch_one(pool)
     .await
 }
+
+/// Advisory lock key of the outbox cleanup ("MTMOBX"), so only one worker process cleans at a time.
+const CLEANUP_LOCK_KEY: i64 = 0x4D54_4D4F_4258;
+
+/// Delete up to `limit` events published more than `retention` ago, oldest first, in one short
+/// transaction (ADR-008). Returns `None` when another process holds the cleanup lock.
+///
+/// Why this cannot lose or repeat anything:
+/// - only rows with `published_at` set are touched: an event still waiting for Redis is never deleted;
+/// - an event is created only together with a NEW message row (ingest.rs), and a replayed webhook is
+///   stopped by the `messages` unique key first, so a deleted event is never written again;
+/// - nothing reads a published event back: the UI catches up over REST from `messages`.
+pub async fn delete_published(
+    pool: &PgPool,
+    retention: std::time::Duration,
+    limit: i64,
+) -> Result<Option<u64>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
+        .bind(CLEANUP_LOCK_KEY)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !locked {
+        return Ok(None);
+    }
+    // Uses idx_outbox_published_at; SKIP LOCKED never waits on a row the dispatcher is updating.
+    let deleted = sqlx::query(
+        "DELETE FROM outbox_events WHERE id IN (
+           SELECT id FROM outbox_events
+           WHERE published_at IS NOT NULL AND published_at < now() - make_interval(secs => $1)
+           ORDER BY published_at LIMIT $2 FOR UPDATE SKIP LOCKED)",
+    )
+    .bind(retention.as_secs_f64())
+    .bind(limit)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(Some(deleted))
+}

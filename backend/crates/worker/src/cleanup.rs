@@ -1,11 +1,14 @@
-//! Periodic cleanup of the apalis queue tables. Apalis never deletes finished jobs: after one day
+//! Periodic cleanup of tables that only grow. Apalis never deletes finished jobs: after one day
 //! of tests `apalis.jobs` held 428k rows (614 MB) and webhook ingest got measurably slower
-//! (benchmark-results section 9).
+//! (benchmark-results section 9). The outbox keeps every published event the same way
+//! (920 MB for 567k messages, benchmark-results section 11).
 //!
 //! Every `JOBS_CLEANUP_INTERVAL_SECS`:
 //! 1. delete `Done` jobs older than `JOBS_RETENTION_SECS`, `JOBS_CLEANUP_BATCH` rows per transaction,
 //!    oldest first, until nothing is left (rules and safety argument in `queue::delete_done_jobs`);
-//! 2. delete dead worker rows no job references any more.
+//! 2. delete dead worker rows no job references any more;
+//! 3. delete published outbox events older than `OUTBOX_RETENTION_SECS`, same batching
+//!    (`database::outbox::delete_published`, ADR-008). Unpublished events are never touched.
 //!
 //! Several worker processes may run this: a transaction-level advisory lock lets one clean, the
 //! others skip the round. Errors are logged and retried next round; they never stop the worker.
@@ -31,6 +34,7 @@ pub async fn run(pool: PgPool, cfg: AppConfig, mut shutdown: watch::Receiver<boo
         retention_s = cfg.jobs_retention.as_secs(),
         interval_s = cfg.jobs_cleanup_interval.as_secs(),
         batch = cfg.jobs_cleanup_batch,
+        outbox_retention_s = cfg.outbox_retention.as_secs(),
         "enabled"
     );
     let mut wait = FIRST_DELAY;
@@ -48,31 +52,61 @@ pub async fn run(pool: PgPool, cfg: AppConfig, mut shutdown: watch::Receiver<boo
 
 async fn round(pool: &PgPool, cfg: &AppConfig, shutdown: &watch::Receiver<bool>) -> anyhow::Result<()> {
     let started = Instant::now();
-    let mut jobs = 0u64;
-    let mut batches = 0u32;
-    loop {
-        if *shutdown.borrow() {
-            break;
-        }
-        let Some(deleted) = queue::delete_done_jobs(pool, cfg.jobs_retention, cfg.jobs_cleanup_batch).await? else {
-            tracing::info!(stage = "jobs.cleanup", "another process is cleaning, skip this round");
-            return Ok(());
-        };
-        jobs += deleted;
-        batches += 1;
-        if (deleted as i64) < cfg.jobs_cleanup_batch {
-            break;
-        }
-        tokio::time::sleep(BATCH_PAUSE).await;
-    }
+    let limit = cfg.jobs_cleanup_batch;
+    let Some((jobs, job_batches)) =
+        drain(shutdown, limit, || queue::delete_done_jobs(pool, cfg.jobs_retention, limit)).await?
+    else {
+        tracing::info!(stage = "jobs.cleanup", "another process is cleaning, skip this round");
+        return Ok(());
+    };
     let workers = queue::delete_dead_workers(pool, cfg.jobs_retention).await?;
+    let (outbox, outbox_batches) = if cfg.outbox_retention.is_zero() {
+        (0, 0)
+    } else {
+        drain(shutdown, limit, || async {
+            Ok(database::outbox::delete_published(pool, cfg.outbox_retention, limit).await?)
+        })
+        .await?
+        .unwrap_or((0, 0)) // another process holds the outbox lock: it cleans the outbox this round
+    };
     tracing::info!(
         stage = "jobs.cleanup",
         deleted_jobs = jobs,
         deleted_workers = workers,
-        batches,
+        deleted_outbox = outbox,
+        batches = job_batches + outbox_batches,
         duration_ms = started.elapsed().as_millis() as u64,
         "cleanup round done"
     );
     Ok(())
+}
+
+/// Call `delete_batch` until a batch deletes fewer than `limit` rows (nothing old is left) or the
+/// worker shuts down, pausing between batches. Returns (rows deleted, batches), or `None` when the
+/// first batch found the lock held by another process.
+async fn drain<F, Fut>(
+    shutdown: &watch::Receiver<bool>,
+    limit: i64,
+    mut delete_batch: F,
+) -> anyhow::Result<Option<(u64, u32)>>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<Option<u64>>>,
+{
+    let (mut total, mut batches) = (0u64, 0u32);
+    loop {
+        if *shutdown.borrow() {
+            break;
+        }
+        let Some(deleted) = delete_batch().await? else {
+            return Ok(if batches == 0 { None } else { Some((total, batches)) });
+        };
+        total += deleted;
+        batches += 1;
+        if (deleted as i64) < limit {
+            break;
+        }
+        tokio::time::sleep(BATCH_PAUSE).await;
+    }
+    Ok(Some((total, batches)))
 }
