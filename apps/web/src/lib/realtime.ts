@@ -19,7 +19,18 @@ export type WsStatus = "connecting" | "open" | "reconnecting";
 export const qk = {
   conversations: ["conversations"] as const,
   messages: (id: number) => ["messages", id] as const,
+  unreadCount: ["unread-count"] as const,
 };
+
+/** Refetch the unread counter at most once per second: under load every event would otherwise trigger a request. */
+let unreadTimer: ReturnType<typeof setTimeout> | undefined;
+export function refreshUnreadCount(qc: QueryClient) {
+  if (unreadTimer) return;
+  unreadTimer = setTimeout(() => {
+    unreadTimer = undefined;
+    qc.invalidateQueries({ queryKey: qk.unreadCount });
+  }, 1000);
+}
 
 export type ConversationPages = InfiniteData<Page<ConversationDto>>;
 
@@ -95,6 +106,7 @@ export function useRealtime() {
         setLastEventAt(Date.now());
         if (ev.type === "message.persisted") applyMessage(qc, ev.message, ev.conversation);
         else if (ev.type === "message.pending") applyPending(qc, ev.message);
+        if (ev.type === "message.persisted" || ev.type === "message.pending") refreshUnreadCount(qc);
         else if (ev.type === "message.updated" && ev.message.conversationId != null)
           upsertTimeline(qc, ev.message.conversationId, ev.message);
         else if (ev.type === "resync") resync(qc);
@@ -120,6 +132,7 @@ export function useRealtime() {
 
 function resync(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: qk.conversations });
+  qc.invalidateQueries({ queryKey: qk.unreadCount });
   qc.invalidateQueries({ queryKey: ["messages"] });
 }
 

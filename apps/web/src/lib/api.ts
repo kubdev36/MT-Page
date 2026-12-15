@@ -93,6 +93,7 @@ export const api = {
     http<Page<MessageDto>>(
       `/conversations/${conversationId}/messages?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`,
     ),
+  unreadCount: () => http<{ count: number }>(`/conversations/unread-count?${scope()}`),
   markRead: (conversationId: number) =>
     http<ConversationDto>(`/conversations/${conversationId}/read?${scope()}`, { method: "POST" }),
   /** Agent reply. Idempotent on clientMessageId: retry with the same id after any error. */

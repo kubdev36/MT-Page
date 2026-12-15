@@ -159,7 +159,38 @@ pub async fn list_messages(
     Ok(Some(MessagePage { items: rows.into_iter().map(Into::into).collect(), next_cursor }))
 }
 
+/// Conversations with unread messages in scope (uses `idx_conversations_unread`).
+pub async fn count_unread_conversations(pool: &PgPool, channels: &[String]) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM conversations WHERE channel_id = ANY($1) AND unread_count > 0")
+        .bind(channels)
+        .fetch_one(pool)
+        .await
+}
+
 // ---- Read merge helpers (write-behind) ----
+
+/// How many of these conversations (channel, external id) are stored with unread messages.
+pub async fn count_unread_among(
+    pool: &PgPool,
+    channels: &[String],
+    keys: &[(String, String)],
+) -> Result<i64, sqlx::Error> {
+    if keys.is_empty() {
+        return Ok(0);
+    }
+    let (ch, ext): (Vec<String>, Vec<String>) = keys.iter().cloned().unzip();
+    sqlx::query_scalar(
+        "SELECT count(*) FROM conversations c
+         JOIN UNNEST($2::text[], $3::text[]) AS k(ch, ext)
+           ON c.channel_id = k.ch AND c.external_conversation_id = k.ext
+         WHERE c.channel_id = ANY($1) AND c.unread_count > 0",
+    )
+    .bind(channels)
+    .bind(ch)
+    .bind(ext)
+    .fetch_one(pool)
+    .await
+}
 
 pub async fn conversation_key(
     pool: &PgPool,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessagesSquare } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ChatPanel } from "@/components/inbox/ChatPanel";
@@ -25,9 +25,14 @@ export default function InboxPage() {
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });
+  // The list is paged, so the header counter comes from the server, not from the loaded pages.
+  const unreadCount = useQuery({ queryKey: qk.unreadCount, queryFn: api.unreadCount });
   const markRead = useMutation({
     mutationFn: api.markRead,
-    onSuccess: (conv) => replaceConversation(qc, conv),
+    onSuccess: (conv) => {
+      replaceConversation(qc, conv);
+      qc.invalidateQueries({ queryKey: qk.unreadCount });
+    },
   });
 
   const all = useMemo(() => flattenConversations(conversations.data), [conversations.data]);
@@ -39,7 +44,7 @@ export default function InboxPage() {
     [all, channel, filter],
   );
   const selected = all.find((c) => convKey(c) === selectedKey) ?? null;
-  const unreadConversations = all.filter((c) => c.unreadCount > 0).length;
+  const unreadConversations = unreadCount.data?.count ?? all.filter((c) => c.unreadCount > 0).length;
 
   return (
     <div className="flex h-screen flex-col text-zinc-900">
@@ -58,6 +63,7 @@ export default function InboxPage() {
           onRefresh={() => {
             qc.invalidateQueries({ queryKey: qk.conversations });
             qc.invalidateQueries({ queryKey: ["messages"] });
+            qc.invalidateQueries({ queryKey: qk.unreadCount });
           }}
         />
         <ConversationList

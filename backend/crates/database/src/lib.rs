@@ -47,7 +47,13 @@ pub async fn connect(cfg: &AppConfig) -> Result<PgPool> {
         .with_context(|| format!("cannot connect to {}", cfg.database_url_redacted()))
 }
 
+/// Two concurrent runs deadlock on a `CREATE INDEX CONCURRENTLY` migration: it waits for every open
+/// transaction, including the other runner waiting on sqlx's migration lock. Runs are serialized within
+/// a process (parallel tests); never start two `mtm-api migrate` at once either.
+static MIGRATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub async fn run_migrations(pool: &PgPool) -> Result<()> {
+    let _guard = MIGRATE_LOCK.lock().await;
     MIGRATOR.run(pool).await.context("business migrations failed")?;
     tracing::info!(stage = "migrate", "business migrations applied");
     Ok(())

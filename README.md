@@ -66,6 +66,7 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 |---|---|
 | `POST /webhooks/mock` | Nhận tin giả. 200 = đã vào hàng đợi bền (`duplicate: true` nếu trùng); 400 sai dữ liệu; 403 kênh ngoài phạm vi; 503 PG lỗi, gửi lại |
 | `GET /conversations?channels=&before=&limit=` | Danh sách hội thoại, mới nhất trước, phân trang bằng cursor (mặc định 50, tối đa 200 mỗi trang). Trang đầu có thêm hội thoại chưa ghi xong DB (id âm) |
+| `GET /conversations/unread-count?channels=` | Số hội thoại có tin chưa đọc (gồm cả hội thoại chỉ đang có tin pending), cho bộ đếm trên thanh trên cùng |
 | `GET /conversations/{id}/messages?before=&limit=` | Lịch sử tin, phân trang bằng cursor |
 | `POST /conversations/{id}/read` | Đánh dấu đã đọc |
 | `POST /conversations/{id}/messages` | Trả lời. Body `{"clientMessageId","content"}`. 201 = đã lưu, đang gửi; 200 = mã tin này đã lưu trước đó (bấm 2 lần, client gửi lại); 409 = hội thoại chưa ghi xong DB, thử lại sau; 503 = gửi lại với cùng `clientMessageId` |

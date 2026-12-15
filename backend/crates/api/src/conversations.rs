@@ -8,7 +8,20 @@ const DEFAULT_PAGE: i64 = 50;
 const MAX_PAGE: i64 = 200;
 
 pub fn routes(cfg: &mut web::ServiceConfig) {
-    cfg.service(conversations).service(messages).service(read);
+    cfg.service(conversations).service(unread_count).service(messages).service(read);
+}
+
+/// Inbox header counter. The list is paged, so the client cannot count it from what it has loaded.
+#[get("/conversations/unread-count")]
+async fn unread_count(state: web::Data<AppState>, q: web::Query<ScopeQuery>) -> HttpResponse {
+    let scope = match state.scope(q.channels.as_deref()) {
+        Ok(s) => s,
+        Err(e) => return forbidden(e),
+    };
+    match read_merge::unread_conversations(&state.pg, &state.pending, &scope).await {
+        Ok(count) => HttpResponse::Ok().json(serde_json::json!({ "count": count })),
+        Err(e) => db_error("conversations.unread_count", e),
+    }
 }
 
 #[derive(Deserialize)]

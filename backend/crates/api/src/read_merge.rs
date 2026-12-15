@@ -106,6 +106,24 @@ pub async fn merge_conversations(
     Ok(items)
 }
 
+/// Conversations with unread messages, as the merged list would show them: stored ones with
+/// `unread_count > 0`, plus every conversation with a live pending message (each pending message is
+/// unread), counting a stored conversation in both sets once.
+pub async fn unread_conversations(
+    pool: &PgPool,
+    store: &Arc<PendingStore>,
+    channels: &[String],
+) -> Result<i64, sqlx::Error> {
+    let stored = database::read::count_unread_conversations(pool, channels).await?;
+    let pending: HashSet<ConvKey> = live_pending(pool, store, channels).await?.iter().map(conv_key).collect();
+    if pending.is_empty() {
+        return Ok(stored);
+    }
+    let keys: Vec<ConvKey> = pending.into_iter().collect();
+    let both = database::read::count_unread_among(pool, channels, &keys).await?;
+    Ok(stored + keys.len() as i64 - both)
+}
+
 /// Newest first. Negative id = provisional conversation.
 pub async fn pending_for_conversation(
     pool: &PgPool,

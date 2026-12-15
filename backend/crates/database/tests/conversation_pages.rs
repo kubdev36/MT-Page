@@ -8,7 +8,7 @@ use common::AppConfig;
 use contracts::{ENVELOPE_SCHEMA_VERSION, MessageEnvelope};
 use database::{
     ingest_batch::persist_batch,
-    read::{ConversationCursor, list_conversations},
+    read::{ConversationCursor, count_unread_among, count_unread_conversations, list_conversations, mark_read},
 };
 use sqlx::PgPool;
 
@@ -114,4 +114,32 @@ async fn a_conversation_bumped_while_paging_is_not_served_again() {
 
     let fresh = list_conversations(&pool, &scope, None, 1).await.expect("fresh page 1");
     assert_eq!(fresh.items[0].external_conversation_id, "conv0", "a reload shows it on top");
+}
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn unread_counter_follows_reads() {
+    let pool = pool().await;
+    let ch = channel("unread");
+    let t = Utc::now() - Duration::hours(1);
+    let batch: Vec<_> = (0..3u32).map(|i| env(&ch, i, 0, t + Duration::seconds(i as i64))).collect();
+    persist_batch(&pool, &batch).await.expect("seed");
+    let scope = vec![ch.clone()];
+    assert_eq!(count_unread_conversations(&pool, &scope).await.unwrap(), 3);
+
+    let conv0 = list_conversations(&pool, &scope, None, 10)
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|c| c.external_conversation_id == "conv0")
+        .unwrap();
+    mark_read(&pool, &scope, conv0.id).await.unwrap().expect("in scope");
+    assert_eq!(count_unread_conversations(&pool, &scope).await.unwrap(), 2);
+
+    // conv0 is read now, conv1 unread, conv9 does not exist: only conv1 counts.
+    let keys: Vec<(String, String)> =
+        ["conv0", "conv1", "conv9"].iter().map(|c| (ch.clone(), c.to_string())).collect();
+    assert_eq!(count_unread_among(&pool, &scope, &keys).await.unwrap(), 1);
+    assert_eq!(count_unread_among(&pool, &["other".to_string()], &keys).await.unwrap(), 0, "out of scope");
 }
