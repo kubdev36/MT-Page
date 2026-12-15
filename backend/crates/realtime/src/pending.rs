@@ -1,18 +1,6 @@
-//! Mode C (write-behind) pending cache in Redis.
-//!
-//!   API, after the job is COMMITTED to the queue:   add()      -> HSETNX mtm:pending + PUBLISH message.pending
-//!   worker, after the business data is COMMITTED:   complete() -> SET mtm:done:<key> EX 600 + HDEL mtm:pending
-//!   API, REST read merge:                           list()     -> pending messages to merge with PG
-//!
-//! Race rules (each Redis step is atomic):
-//! - `add` is a Lua script: if the tombstone exists (worker already committed) or the key is already
-//!   pending (duplicate webhook), it does nothing and publishes nothing.
-//! - `complete` writes the tombstone BEFORE removing the entry, in one MULTI, so no `add` can slip in.
-//! - Anything left behind (worker crashed between COMMIT and `complete`, Redis error) is harmless:
-//!   the read merge drops pending keys already in PG and deletes them (`remove`).
-//!
-//! Every call has a short timeout: Redis trouble must never block or fail a webhook or a commit.
-//! The caller falls back to the normal path (realtime after DB commit via the outbox).
+//! Write-behind pending cache (ADR-004). The `mtm:done:<key>` tombstone stops a late `add` from resurrecting
+//! a committed message; leftovers are dropped by the read merge. Short timeouts: Redis trouble never blocks
+//! a webhook or a commit, the outbox path still delivers.
 
 use std::{
     sync::{
@@ -27,8 +15,7 @@ use redis::aio::ConnectionManager;
 
 const OP_TIMEOUT: Duration = Duration::from_millis(300);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
-/// After a failure, calls fail immediately for this long (circuit breaker): when Redis is down,
-/// webhooks must not queue up behind reconnect attempts.
+/// Circuit breaker: when Redis is down, webhooks must not queue up behind reconnect attempts.
 const COOLDOWN: Duration = Duration::from_secs(1);
 
 const ADD_SCRIPT: &str = r"
@@ -38,18 +25,16 @@ redis.call('PUBLISH', ARGV[3], ARGV[4])
 return 1
 ";
 
-/// What `add` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingAdd {
-    /// Stored and published.
     Added,
-    /// Already pending (duplicate) or already committed by the worker (tombstone): nothing done.
+    /// Duplicate, or already committed (tombstone): nothing done.
     Skipped,
 }
 
 pub struct PendingStore {
     client: redis::Client,
-    /// std Mutex: only held to clone/replace the handle, never across an await.
+    /// std Mutex: never held across an await.
     conn: Mutex<Option<ConnectionManager>>,
     /// Only one task tries to (re)connect; the others fail fast meanwhile.
     connecting: AtomicBool,
@@ -119,7 +104,7 @@ impl PendingStore {
         }
     }
 
-    /// Store a pending message and publish `event_json` (a `message.pending` event) atomically.
+    /// Stores and publishes atomically (Lua); no-op if the tombstone exists or the key is already pending.
     pub async fn add(&self, message: &MessageDto, event_json: &str) -> Result<PendingAdd, String> {
         let entry = serde_json::to_string(message).map_err(|e| e.to_string())?;
         let done_key = format!("{DONE_KEY_PREFIX}{}", message.message_key);
@@ -140,7 +125,7 @@ impl PendingStore {
         Ok(if added == 1 { PendingAdd::Added } else { PendingAdd::Skipped })
     }
 
-    /// The worker committed these messages: tombstone first, then drop them from the pending hash.
+    /// Tombstone before HDEL, in one MULTI, so no `add` can slip in between.
     pub async fn complete(&self, message_keys: &[String]) -> Result<(), String> {
         if message_keys.is_empty() {
             return Ok(());
@@ -154,7 +139,6 @@ impl PendingStore {
         self.run(|mut c| async move { pipe.query_async::<()>(&mut c).await }).await
     }
 
-    /// Every pending message of the given channels.
     pub async fn list(&self, channels: &[String]) -> Result<Vec<MessageDto>, String> {
         let values: Vec<String> = self.run(|mut c| async move { redis::cmd("HVALS").arg(PENDING_HASH).query_async(&mut c).await }).await?;
         Ok(values
@@ -164,7 +148,7 @@ impl PendingStore {
             .collect())
     }
 
-    /// Drop stale entries (already in PG), found by the read merge.
+    /// Stale entries (already in PG) found by the read merge.
     pub async fn remove(&self, message_keys: &[String]) -> Result<(), String> {
         if message_keys.is_empty() {
             return Ok(());

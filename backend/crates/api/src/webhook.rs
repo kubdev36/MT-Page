@@ -1,13 +1,7 @@
-//! `POST /webhooks/mock` (local/test only, no signature).
-//!
-//! Contract (Engineering Brief 6.1):
-//! - 200 only after the job is committed to the queue (durable enqueue).
-//! - 200 + `duplicate: true` when the same message was already accepted (idempotency key).
-//! - 400 invalid body, 403 channel not allowed, 413 body too large (actix PayloadConfig).
-//! - 503 when enqueue failed or its outcome is unknown: the sender should retry; a retry is
-//!   safe because the idempotency key makes it a duplicate if the first attempt did commit.
-//!
-//! No business write happens here: the worker does that.
+//! `POST /webhooks/mock` (local/test only, no signature). No business write here.
+//! - 200 only after the job is committed to the queue; `duplicate: true` if already accepted.
+//! - 400 invalid, 403 channel not allowed, 413 body too large.
+//! - 503 enqueue failed or outcome unknown: retry is safe (idempotency key).
 
 use std::time::{Duration, Instant};
 
@@ -20,10 +14,8 @@ use serde::Serialize;
 
 use crate::state::AppState;
 
-/// Max body accepted (enforced by `web::PayloadConfig` in main.rs).
 pub const MAX_BODY_BYTES: usize = 16 * 1024;
-/// Upper bound for the whole enqueue (pool acquire + INSERT + COMMIT).
-/// Zalo expects an answer within 2 s, so stay well below.
+/// Whole enqueue (acquire + INSERT + COMMIT). Zalo expects an answer within 2 s.
 const ENQUEUE_TIMEOUT: Duration = Duration::from_millis(1500);
 
 #[derive(Serialize)]
@@ -63,7 +55,6 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
         })
     };
 
-    // Keep the original JSON as raw_payload; parse the typed view from it.
     let raw: serde_json::Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => return reject(actix_web::http::StatusCode::BAD_REQUEST, format!("invalid JSON: {e}")),
@@ -98,8 +89,8 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
     };
     let message_id = envelope.external_message_id.clone();
     let channel_id = envelope.channel_id.clone();
-    // Mode C: what the UI shows before the worker commits (built now, the envelope moves into the queue).
-    let pending_message = state.pending.as_ref().map(|_| pending_dto(&envelope));
+    // Built now: the envelope moves into the queue.
+    let pending_message = pending_dto(&envelope);
 
     let mut storage = state.storage.clone();
     let result = tokio::time::timeout(
@@ -116,14 +107,12 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
                 stage = if duplicate { "queue.enqueue.duplicate" } else { "queue.enqueue.ok" },
                 trace_id = %trace_id, message_id = %message_id, channel_id = %channel_id, duration_ms,
             );
-            // The job is committed: wake a worker (replaces the apalis NOTIFY trigger). Non-blocking.
             if let (Some(waker), false) = (&state.waker, duplicate) {
                 waker.wake();
             }
-            // Mode C: the job is durable now, so the message may be shown. Never fails the webhook:
-            // if Redis is down the UI simply gets the message after the DB commit (outbox).
-            if let (Some(store), Some(message), false) = (&state.pending, pending_message, duplicate) {
-                add_pending(store, message, &trace_id).await;
+            // Only after the job is durable. Never fails the webhook (Redis down: shown after DB commit).
+            if !duplicate {
+                add_pending(&state.pending, pending_message, &trace_id).await;
             }
             HttpResponse::Ok().json(WebhookResponse {
                 accepted: true,
@@ -142,7 +131,7 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
             unavailable(&trace_id, &message_id, format!("enqueue failed: {e}"))
         }
         Err(_) => {
-            // Outcome unknown: the INSERT may or may not have committed. Retrying is safe (idempotency key).
+            // The INSERT may or may not have committed; a retry is safe (idempotency key).
             tracing::error!(
                 stage = "queue.enqueue.timeout", trace_id = %trace_id, message_id = %message_id, duration_ms,
             );
@@ -209,7 +198,6 @@ fn unavailable(trace_id: &str, message_id: &str, error: String) -> HttpResponse 
     })
 }
 
-/// Use the caller's `X-Trace-Id` when it looks sane, otherwise generate one.
 pub(crate) fn trace_id_from(req: &HttpRequest) -> String {
     req.headers()
         .get("x-trace-id")

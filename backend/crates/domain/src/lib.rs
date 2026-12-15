@@ -1,8 +1,5 @@
-//! Business rules without IO.
-//!
-//! POC scope: inbound message and agent reply validation. The persistence rules ("unread +1 unless already read",
-//! "last message only moves forward by (sent_at, external id)") must stay atomic in SQL, so they live
-//! in `database::ingest`; they are documented here so batch mode (M3) reuses the same definition.
+//! Business rules without IO. The persistence rules (unread +1 unless already read, last message only
+//! moves forward by (sent_at, external id)) must stay atomic in SQL, so they live in `database::ingest`.
 
 pub mod validation;
 

@@ -1,15 +1,5 @@
-//! Outbound sender (ADR-009): delivers agent replies to the platform.
-//!
-//! Loop: wait (Redis hint from the API | every `OUTBOUND_POLL_MS` | shutdown) -> claim the due replies
-//! (oldest still-sending reply of each conversation, `database::outbound::claim_due`) -> send them
-//! concurrently -> record each result with its realtime event -> claim again until nothing is due.
-//!
-//! Result handling:
-//! - 2xx              -> sent (provider message id stored)
-//! - 408, 429, 5xx, timeout, connection error -> retry after 1, 2, 4 ... 30 s, up to OUTBOUND_MAX_ATTEMPTS
-//! - other 4xx        -> failed at once (the platform refused this reply; retrying cannot help)
-//!
-//! A crash at any point loses nothing: the claim expires and another sender resends with the same
+//! Outbound sender (ADR-009). Only the oldest unsent reply of each conversation is claimed (order).
+//! A crash loses nothing: the claim expires and another sender resends with the same
 //! `Idempotency-Key`, so the platform keeps one copy.
 
 use std::{sync::Arc, time::Duration};
@@ -23,7 +13,6 @@ use tokio::sync::{Notify, watch};
 const ERROR_BACKOFF: Duration = Duration::from_secs(1);
 const RETRY_BASE: Duration = Duration::from_secs(1);
 const RETRY_MAX: Duration = Duration::from_secs(30);
-/// Longest error text kept in `delivery_error` (shown to the agent).
 const MAX_ERROR_CHARS: usize = 300;
 
 pub struct Sender {
@@ -33,10 +22,8 @@ pub struct Sender {
     claimer: String,
     max_attempts: i32,
     batch: i64,
-    /// TEST ONLY (T19): sleep after the platform accepted, before recording it, so a test can kill
-    /// the worker in the window "delivered but not recorded".
+    /// TEST ONLY (T19): sleep after the platform accepted, before recording it.
     fault_sleep_after_send: Option<Duration>,
-    /// Wakes the outbox dispatcher after each round, so status changes reach the UI at once.
     outbox_notify: Arc<Notify>,
 }
 
@@ -78,7 +65,7 @@ impl Sender {
                     return;
                 }
             }
-            // Drain: after a reply is sent, the next one of the same conversation becomes due.
+            // After a reply is sent, the next one of the same conversation becomes due.
             loop {
                 if *shutdown.borrow() {
                     break;
@@ -96,7 +83,6 @@ impl Sender {
         }
     }
 
-    /// Claim and send one round. Returns how many replies were claimed.
     async fn round(&self) -> Result<usize, sqlx::Error> {
         let jobs = outbound::claim_due(&self.pool, &self.claimer, self.batch).await?;
         let claimed = jobs.len();
@@ -143,9 +129,7 @@ impl Sender {
         };
         match recorded {
             Ok(true) => {}
-            // Our claim expired and another sender took the reply: it resends with the same key.
             Ok(false) => tracing::warn!(stage = "outbound.claim_lost", message_key = %key, "claim lost, another sender owns the reply"),
-            // The claim expires after 30 s and the reply is sent again (same key: the platform keeps one copy).
             Err(e) => tracing::error!(stage = "outbound.record_failed", message_key = %key, error = %e,
                 "could not record the result, the reply will be retried after the claim timeout"),
         }
@@ -186,13 +170,12 @@ impl Sender {
 }
 
 enum SendError {
-    /// Retrying may succeed (platform down, overloaded, timeout).
+    /// 408, 429, 5xx, timeout, connection error: retry with backoff.
     Transient(String),
-    /// The platform refused this reply; retrying cannot help.
+    /// Other 4xx: the platform refused this reply; retrying cannot help.
     Permanent(String),
 }
 
-/// Delay before attempt `attempts + 1`: 1, 2, 4, 8, 16, 30, 30 ... s.
 fn backoff(attempts: i32) -> Duration {
     let exp = attempts.clamp(1, 16) as u32 - 1;
     (RETRY_BASE * 2u32.pow(exp)).min(RETRY_MAX)

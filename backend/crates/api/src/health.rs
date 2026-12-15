@@ -1,14 +1,9 @@
-//! `GET /health/live`  - the process is running (no dependency check).
-//! `GET /health/ready` - dependencies this role needs are usable. 200 = ready, 503 = not ready.
-//!
-//! Redis is reported but never required, in both modes: a webhook is accepted once its job is committed
-//! in PG. Without Redis, mode C shows messages after the DB commit (fallback) and workers poll for jobs
-//! (T14). Marking the API unready on a Redis outage would make a load balancer stop taking webhooks.
+//! `/health/ready`: 200 = ready, 503 = not. Redis is reported but never required: webhooks only need
+//! PG, and an unready API on a Redis outage would make a load balancer stop taking webhooks.
 
 use std::time::Duration;
 
 use actix_web::{HttpResponse, get, web};
-use common::ProcessingMode;
 use serde::Serialize;
 
 use crate::state::AppState;
@@ -37,7 +32,6 @@ impl Check {
 #[derive(Serialize)]
 struct ReadyReport {
     status: &'static str,
-    mode: ProcessingMode,
     checks: Checks,
 }
 
@@ -59,7 +53,6 @@ async fn ready(state: web::Data<AppState>) -> HttpResponse {
         .await
         .map_err(|e| format!("{e:#}"));
 
-    // The queue lives in PG: if PG is down this check is skipped rather than reported twice.
     let queue_schema = match &pg {
         Ok(()) => match database::table_exists(&state.pg, "apalis.jobs").await {
             Ok(true) => Ok(()),
@@ -82,7 +75,6 @@ async fn ready(state: web::Data<AppState>) -> HttpResponse {
 
     let report = ReadyReport {
         status: if is_ready { "ready" } else { "unready" },
-        mode: state.cfg.processing_mode,
         checks,
     };
     if is_ready {

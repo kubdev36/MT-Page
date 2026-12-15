@@ -10,7 +10,7 @@ $listener = Start-Job -ArgumentList $Bin, $Backend, $run, $Count {
     Set-Location $dir
     & "$bin\mtm-sim.exe" listen --run $run --seconds 120 --expect $count 2>&1
 }
-Start-Sleep 1
+Wait-Listener $listener
 Invoke-Sim @("send", "--run", $run, "--count", $Count, "--rate", $Rate, "--conversations", $Conversations) | Out-Null
 $listen = Receive-Job $listener -Wait -AutoRemoveJob
 $listen | Out-Host

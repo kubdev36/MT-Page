@@ -1,11 +1,6 @@
-# Webhook ingestion bottleneck: API + PostgreSQL only (worker stopped, jobs just pile up).
-# For each variant and rate: send $Seconds of webhooks, record accepted / 503 / latency, API CPU and
-# what PostgreSQL sessions were waiting on (pg_stat_activity sampled every 100 ms).
-# Variants (PG settings are restored at the end):
-#   notify             apalis NOTIFY trigger enabled (QUEUE_WAKEUP=notify, the apalis default; before M5)
-#   commit_delay       notify + commit_delay=1000us, commit_siblings=5: PG groups commits in one WAL flush
-#   redis_wakeup       trigger disabled, API publishes a Redis hint per enqueue (QUEUE_WAKEUP=redis, default)
-#   sync_commit_off    notify + synchronous_commit=off: REFERENCE ONLY, a PG crash can lose acknowledged jobs
+# Webhook ingestion with the worker stopped: per variant and rate, accepted / 503 / latency, API CPU and PG wait
+# events (pg_stat_activity every 100 ms). Variants: notify (apalis NOTIFY trigger), commit_delay (notify + grouped
+# WAL flush), redis_wakeup (trigger off, Redis hint per enqueue), sync_commit_off (REFERENCE ONLY: can lose acked jobs).
 # The API must run with QUEUE_WAKEUP=redis (default) so redis_wakeup includes the PUBLISH cost.
 #   .\tests\load\bench-ingest.ps1
 param([int[]]$Rates = @(200, 300, 400, 600), [int]$Seconds = 10,
@@ -86,4 +81,4 @@ $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $rows | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Backend "runs\ingest-$stamp.csv")
 Write-Host "saved runs\ingest-$stamp.csv"
 # Drain what piled up so later tests start from an empty queue.
-Set-Mode "write-behind" | Out-Null
+Restart-Backend | Out-Null

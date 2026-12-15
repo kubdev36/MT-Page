@@ -1,15 +1,5 @@
-//! mtm-sim: mock webhook simulator + verifier for the POC tests (T01, T07, T02-T04...).
-//!
-//!   mtm-sim send   --count 1000 --rate 100            send messages, record which IDs got HTTP 200
-//!   mtm-sim listen --run <id> --seconds 30           count WebSocket events + realtime latency
-//!   mtm-sim verify --run <id>                        compare accepted IDs with PostgreSQL
-//!   mtm-sim stages --run <id>                        latency of each pipeline stage (enqueue ... websocket)
-//!   mtm-sim platform                                 mock platform receiving agent replies (ADR-009)
-//!   mtm-sim reply --run <id> --count 100             post agent replies through the API
-//!   mtm-sim verify-out --run <id>                    check replies: DB vs what the platform received
-//!
-//! Each run writes `runs/<run>/accepted.txt` (one message id per line, every id that got a 200).
-//! Verification compares SETS of IDs, not just row counts.
+//! mtm-sim: webhook simulator + verifier. Each run writes `runs/<run>/accepted.txt` (every id that
+//! got HTTP 200); verification compares SETS of IDs, not just row counts.
 
 mod listen;
 mod platform;
@@ -62,7 +52,6 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-/// Default run id: `r` + local time, e.g. r20261208-143501.
 pub fn new_run_id() -> String {
     chrono::Local::now().format("r%Y%m%d-%H%M%S").to_string()
 }

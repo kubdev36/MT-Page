@@ -1,14 +1,5 @@
-//! Mode B (micro-batch): persist MANY messages in ONE transaction with a fixed number of statements
-//! (5 per batch instead of 5 per message). Same business rules as `ingest::persist_one`:
-//!
-//! - message stored once per (channel_id, external_message_id): duplicates in the batch or already in
-//!   the DB produce no row, no unread increment, no outbox event;
-//! - unread += number of NEW messages not covered by the read watermark;
-//! - last message only moves forward by (sent_at, external_message_id);
-//! - one outbox event per new message, in the same transaction.
-//!
-//! Deadlocks: customers and conversations are upserted in sorted key order, so two concurrent batches
-//! (two worker processes) lock rows in the same order.
+//! Many messages in one transaction with a fixed number of UNNEST statements; same rules as `ingest::persist_one`.
+//! Customers and conversations are upserted in sorted key order so concurrent batches cannot deadlock.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -21,7 +12,7 @@ use crate::{
     rows::ConversationRow,
 };
 
-/// Result of one batch: one outcome per input envelope, same order as the input.
+/// One outcome per input envelope, same order as the input.
 #[derive(Debug)]
 pub struct BatchOutcome {
     pub outcomes: Vec<PersistOutcome>,
@@ -32,8 +23,7 @@ pub async fn persist_batch(pool: &PgPool, envs: &[MessageEnvelope]) -> Result<Ba
     persist_batch_at(pool, envs, &[]).await
 }
 
-/// Same as [`persist_batch`]; `picked_at[i]` = when the worker picked envelope i (latency breakdown).
-/// Empty slice = not recorded.
+/// `picked_at[i]` = when the worker picked envelope i; empty slice = not recorded.
 pub async fn persist_batch_at(
     pool: &PgPool,
     envs: &[MessageEnvelope],
@@ -44,7 +34,7 @@ pub async fn persist_batch_at(
     }
     let mut tx = pool.begin().await?;
 
-    // 1. Customers (distinct, sorted).
+    // BTreeMap: distinct and sorted (lock order).
     let customers: BTreeMap<(&str, &str), ()> =
         envs.iter().map(|e| ((e.channel_id.as_str(), e.external_customer_id.as_str()), ())).collect();
     let (c_channel, c_ext): (Vec<&str>, Vec<&str>) = customers.keys().copied().unzip();
@@ -61,7 +51,7 @@ pub async fn persist_batch_at(
     .await?;
     let customer_ids: HashMap<(String, String), i64> = rows.into_iter().map(|(id, ch, ext)| ((ch, ext), id)).collect();
 
-    // 2. Conversations (distinct, sorted). The first message of a conversation decides its customer.
+    // The first message of a conversation decides its customer.
     let mut conversations: BTreeMap<(&str, &str), i64> = BTreeMap::new();
     for e in envs {
         let customer = customer_ids[&(e.channel_id.clone(), e.external_customer_id.clone())];
@@ -91,7 +81,7 @@ pub async fn persist_batch_at(
         rows.into_iter().map(|(id, ch, ext)| ((ch, ext), id)).collect();
     let conv_of = |e: &MessageEnvelope| conversation_ids[&(e.channel_id.clone(), e.external_conversation_id.clone())];
 
-    // 3. Messages. In-batch duplicates are dropped here (first occurrence wins); DB duplicates by ON CONFLICT.
+    // In-batch duplicates are dropped here (first occurrence wins); DB duplicates by ON CONFLICT.
     let mut first_index: HashMap<(&str, &str), usize> = HashMap::new();
     for (i, e) in envs.iter().enumerate() {
         first_index.entry((e.channel_id.as_str(), e.external_message_id.as_str())).or_insert(i);
@@ -132,7 +122,6 @@ pub async fn persist_batch_at(
     .fetch_all(&mut *tx)
     .await?;
 
-    // envelope index -> (message id, persisted_at) for messages actually inserted now
     let mut new_rows: HashMap<usize, (i64, DateTime<Utc>)> = HashMap::with_capacity(inserted_rows.len());
     for (id, ch, ext, persisted_at) in inserted_rows {
         if let Some(&i) = first_index.get(&(ch.as_str(), ext.as_str())) {
@@ -141,7 +130,7 @@ pub async fn persist_batch_at(
     }
 
     if !new_rows.is_empty() {
-        // 4. Conversation counters, aggregated per conversation over the NEW messages only.
+        // Aggregated per conversation over the NEW messages only.
         let mut a_conv = Vec::with_capacity(new_rows.len());
         let mut a_msg = Vec::with_capacity(new_rows.len());
         let mut a_sent = Vec::with_capacity(new_rows.len());
@@ -195,7 +184,7 @@ pub async fn persist_batch_at(
         let conversation_dtos: HashMap<i64, ConversationDto> =
             updated.into_iter().map(|r| (r.id, ConversationDto::from(r))).collect();
 
-        // 5. Outbox: one event per new message (each carries the conversation state after the batch).
+        // One outbox event per new message, carrying the conversation state after the batch.
         let mut o_key = Vec::with_capacity(new_rows.len());
         let mut o_conv = Vec::with_capacity(new_rows.len());
         let mut o_msg = Vec::with_capacity(new_rows.len());

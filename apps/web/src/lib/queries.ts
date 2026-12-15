@@ -5,7 +5,6 @@ import { useMemo } from "react";
 import { api, sortMessages } from "./api";
 import { qk } from "./realtime";
 
-/** Message history of one conversation (cursor pages, oldest -> newest once merged). Shared cache entry. */
 export function useMessages(conversationId: number) {
   const q = useInfiniteQuery({
     queryKey: qk.messages(conversationId),

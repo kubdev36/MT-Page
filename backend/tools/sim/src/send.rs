@@ -42,8 +42,6 @@ pub struct SendArgs {
     pub demo: bool,
 }
 
-/// Made-up customer messages for the demo; the k-th message of a conversation uses line k,
-/// so each conversation reads as one short chat. No real customer data.
 const DEMO_TEXTS: &[&str] = &[
     "Shop ơi cho mình hỏi chút",
     "Máy này còn màu xanh không shop?",
@@ -92,7 +90,7 @@ pub async fn run(api: &str, args: SendArgs) -> anyhow::Result<()> {
     let mut outcomes = Vec::with_capacity(total);
 
     for (n, i) in plan.into_iter().enumerate() {
-        // Constant arrival rate: send number n is due at started + n * interval.
+        // Constant arrival rate (open loop): send n is due at started + n * interval.
         let due = started + interval * n as u32;
         while Instant::now() < due {
             tokio::select! {

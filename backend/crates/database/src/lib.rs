@@ -1,8 +1,6 @@
-//! PostgreSQL access: pool, business migrations, health check.
-//! Queries use runtime `sqlx::query(...)` with bound parameters (no compile-time DB needed).
+//! Runtime `sqlx::query(...)` with bound parameters: no database needed at compile time.
 
-/// Columns of [`rows::MessageRow`] for a query over `messages m` (SELECT list or RETURNING), as a
-/// macro so `concat!` keeps every query a `&'static str` (sqlx 0.9 rejects runtime-built SQL).
+/// Columns of [`rows::MessageRow`] over `messages m`; a macro so `concat!` keeps queries `&'static str` (sqlx 0.9).
 macro_rules! message_columns {
     () => {
         "m.id, m.channel_id, m.conversation_id,
@@ -27,11 +25,10 @@ use anyhow::{Context, Result};
 use common::AppConfig;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
-/// Business schema migrations, embedded at compile time from `backend/migrations`.
-/// History table: `public._sqlx_migrations` (Apalis keeps its own in `apalis._sqlx_migrations`).
+/// History in `public._sqlx_migrations`; Apalis keeps its own in `apalis._sqlx_migrations`.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
-/// Create the pool. `connect_lazy` so a process can start (and report "not ready") while PG is down.
+/// Lazy so a process can start (and report "not ready") while PG is down.
 pub fn connect_lazy(cfg: &AppConfig) -> Result<PgPool> {
     PgPoolOptions::new()
         .max_connections(cfg.pg_max_connections)
@@ -40,7 +37,7 @@ pub fn connect_lazy(cfg: &AppConfig) -> Result<PgPool> {
         .with_context(|| format!("invalid DATABASE_URL {}", cfg.database_url_redacted()))
 }
 
-/// Create the pool and fail fast if PG is unreachable (used by `migrate`).
+/// Fails fast if PG is unreachable (used by `migrate`).
 pub async fn connect(cfg: &AppConfig) -> Result<PgPool> {
     PgPoolOptions::new()
         .max_connections(cfg.pg_max_connections)
@@ -56,7 +53,6 @@ pub async fn run_migrations(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// `SELECT 1` with a timeout. Err = PG not usable right now.
 pub async fn ping(pool: &PgPool, timeout: Duration) -> Result<()> {
     tokio::time::timeout(timeout, sqlx::query("SELECT 1").execute(pool))
         .await
@@ -65,7 +61,6 @@ pub async fn ping(pool: &PgPool, timeout: Duration) -> Result<()> {
     Ok(())
 }
 
-/// True if a table exists (e.g. `apalis.jobs` to know queue migrations ran).
 pub async fn table_exists(pool: &PgPool, qualified_name: &str) -> Result<bool> {
     let found: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
         .bind(qualified_name)

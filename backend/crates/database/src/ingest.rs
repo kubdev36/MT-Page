@@ -1,11 +1,6 @@
-//! Persist ONE message in ONE transaction. Used by the batch flusher to isolate a poison message when a
-//! whole batch fails (`batch.split`); was also mode A (removed, ADR-007).
-//!
-//! Idempotent by construction: running the same envelope twice (job redelivery, duplicate webhook)
-//! inserts nothing the second time, does not bump unread, does not create a second outbox event.
-//!
-//! Lock order is always customer -> conversation, so two transactions on the same conversation
-//! wait for each other instead of deadlocking.
+//! One message per transaction; used to isolate a poison message when a whole batch fails (ADR-007).
+//! Idempotent: a replay inserts nothing, bumps no unread, writes no second outbox event.
+//! Lock order is always customer -> conversation, so concurrent transactions wait instead of deadlocking.
 
 use chrono::{DateTime, Utc};
 use contracts::{ConversationDto, MessageDto, MessageEnvelope, MessageState, RealtimeEvent};
@@ -13,12 +8,12 @@ use sqlx::PgPool;
 
 use crate::rows::ConversationRow;
 
-/// Reader scope used for read receipts until real users exist (POC has one mock reader).
+/// The POC has a single mock reader.
 pub const DEFAULT_READER: &str = "default";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PersistOutcome {
-    /// false = the message already existed (duplicate), nothing changed.
+    /// false = duplicate, nothing changed.
     pub inserted: bool,
     pub message_id: Option<i64>,
     pub conversation_id: i64,
@@ -28,7 +23,6 @@ pub async fn persist_one(pool: &PgPool, env: &MessageEnvelope) -> Result<Persist
     persist_one_at(pool, env, None).await
 }
 
-/// Same as [`persist_one`], also recording when the worker picked the job (latency breakdown).
 pub async fn persist_one_at(
     pool: &PgPool,
     env: &MessageEnvelope,
@@ -36,7 +30,7 @@ pub async fn persist_one_at(
 ) -> Result<PersistOutcome, sqlx::Error> {
     let mut tx = pool.begin().await?;
 
-    // 1. Customer. DO UPDATE (not DO NOTHING) so RETURNING always yields the id, even under races.
+    // DO UPDATE (not DO NOTHING) so RETURNING always yields the id, even under races.
     let customer_id: i64 = sqlx::query_scalar(
         "INSERT INTO customers (channel_id, external_customer_id)
          VALUES ($1, $2)
@@ -49,7 +43,6 @@ pub async fn persist_one_at(
     .fetch_one(&mut *tx)
     .await?;
 
-    // 2. Conversation (same pattern).
     let conversation_id: i64 = sqlx::query_scalar(
         "INSERT INTO conversations (channel_id, external_conversation_id, customer_id)
          VALUES ($1, $2, $3)
@@ -63,7 +56,7 @@ pub async fn persist_one_at(
     .fetch_one(&mut *tx)
     .await?;
 
-    // 3. Message. The unique key is the business-level dedup: a duplicate returns no row.
+    // The unique key is the business-level dedup: a duplicate returns no row.
     let inserted: Option<(i64, DateTime<Utc>)> = sqlx::query_as(
         "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,
                                content, sent_at, received_at, source, trace_id, raw_payload, picked_at)
@@ -86,15 +79,13 @@ pub async fn persist_one_at(
     .await?;
 
     let Some((message_id, persisted_at)) = inserted else {
-        // Duplicate: no side effects. Commit only releases the row locks taken above.
+        // Duplicate: no side effects.
         tx.commit().await?;
         return Ok(PersistOutcome { inserted: false, message_id: None, conversation_id });
     };
 
-    // 4. Side effects, only for a message actually inserted.
-    //    - unread +1 unless the reader already read past this message (read watermark)
-    //    - "last message" moves only forward by (sent_at, external_message_id): late messages never move it back
-    //    All SET expressions see the OLD row values, so the CASE conditions are consistent.
+    // Unread +1 unless below the read watermark; last message only moves forward by (sent_at, external_message_id).
+    // All SET expressions see the OLD row values, so the CASE conditions are consistent.
     let conversation: ConversationRow = sqlx::query_as(
         "UPDATE conversations c SET
              unread_count = c.unread_count + CASE WHEN EXISTS (
@@ -124,7 +115,7 @@ pub async fn persist_one_at(
     .fetch_one(&mut *tx)
     .await?;
 
-    // 5. Transactional outbox: the event exists if and only if the message exists.
+    // Transactional outbox: the event exists if and only if the message exists.
     let (event_key, payload) =
         persisted_event(env, message_id, conversation_id, persisted_at, ConversationDto::from(conversation))?;
     sqlx::query(
@@ -143,7 +134,6 @@ pub async fn persist_one_at(
     Ok(PersistOutcome { inserted: true, message_id: Some(message_id), conversation_id })
 }
 
-/// Outbox row for a stored message: `(event_key, payload)`. Same shape in mode A and mode B.
 pub(crate) fn persisted_event(
     env: &MessageEnvelope,
     message_id: i64,

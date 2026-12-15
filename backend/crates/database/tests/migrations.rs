@@ -1,5 +1,4 @@
-//! Needs the POC Postgres: `docker compose up -d --wait`, then
-//! `cargo test -p database -- --include-ignored`.
+//! Needs `docker compose up -d --wait`, then `cargo test -p database -- --include-ignored`.
 
 use common::AppConfig;
 

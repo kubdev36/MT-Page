@@ -1,13 +1,9 @@
-//! Transactional outbox: rows are written in the same transaction as the message (see ingest.rs),
-//! then a dispatcher claims, publishes and marks them.
-//!
-//! Delivery is at-least-once: a crash after publish but before `mark_published` publishes again.
-//! Consumers (the UI) upsert by stable key, so a repeat is harmless.
+//! At-least-once: a crash between publish and `mark_published` publishes again; the UI upserts by stable key.
 
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
-/// A claim older than this is considered abandoned (dispatcher died) and can be claimed again.
+/// Older claims are abandoned (dispatcher died) and re-claimed.
 const CLAIM_TIMEOUT_SECS: f64 = 30.0;
 
 pub struct OutboxRow {
@@ -15,7 +11,7 @@ pub struct OutboxRow {
     pub payload: serde_json::Value,
 }
 
-/// Claim up to `limit` unpublished events, oldest first. Safe with several dispatchers (SKIP LOCKED).
+/// Oldest first; SKIP LOCKED makes it safe with several dispatchers.
 pub async fn claim(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<OutboxRow>, sqlx::Error> {
     let mut rows: Vec<(i64, serde_json::Value)> = sqlx::query_as(
         "UPDATE outbox_events o
@@ -40,8 +36,7 @@ pub async fn claim(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<Outbo
     Ok(rows.into_iter().map(|(id, payload)| OutboxRow { id, payload }).collect())
 }
 
-/// `published[i]` = moment event `ids[i]` was handed to Redis (dispatcher clock), so `published_at`
-/// is the real publish time of each event, not the time of this UPDATE (latency breakdown).
+/// `published[i]` = when `ids[i]` was handed to Redis, not the time of this UPDATE.
 pub async fn mark_published(pool: &PgPool, ids: &[i64], published: &[DateTime<Utc>]) -> Result<(), sqlx::Error> {
     if ids.is_empty() {
         return Ok(());
@@ -58,7 +53,7 @@ pub async fn mark_published(pool: &PgPool, ids: &[i64], published: &[DateTime<Ut
     Ok(())
 }
 
-/// Give claimed events back (publish failed) so the next round retries them.
+/// Publish failed: release the claim so the next round retries.
 pub async fn release(pool: &PgPool, ids: &[i64], error: &str) -> Result<(), sqlx::Error> {
     if ids.is_empty() {
         return Ok(());
@@ -73,7 +68,6 @@ pub async fn release(pool: &PgPool, ids: &[i64], error: &str) -> Result<(), sqlx
     Ok(())
 }
 
-/// Backlog size and age of the oldest unpublished event (seconds), for monitoring/debug.
 pub async fn backlog(pool: &PgPool) -> Result<(i64, Option<f64>), sqlx::Error> {
     sqlx::query_as(
         "SELECT count(*), extract(epoch FROM now() - min(created_at))::float8
@@ -83,17 +77,12 @@ pub async fn backlog(pool: &PgPool) -> Result<(i64, Option<f64>), sqlx::Error> {
     .await
 }
 
-/// Advisory lock key of the outbox cleanup ("MTMOBX"), so only one worker process cleans at a time.
+/// "MTMOBX": only one worker process cleans at a time.
 const CLEANUP_LOCK_KEY: i64 = 0x4D54_4D4F_4258;
 
-/// Delete up to `limit` events published more than `retention` ago, oldest first, in one short
-/// transaction (ADR-008). Returns `None` when another process holds the cleanup lock.
-///
-/// Why this cannot lose or repeat anything:
-/// - only rows with `published_at` set are touched: an event still waiting for Redis is never deleted;
-/// - an event is created only together with a NEW message row (ingest.rs), and a replayed webhook is
-///   stopped by the `messages` unique key first, so a deleted event is never written again;
-/// - nothing reads a published event back: the UI catches up over REST from `messages`.
+/// ADR-008. `None` when another process holds the cleanup lock. Safe: unpublished events are never deleted,
+/// a replayed webhook is stopped by the `messages` unique key before an event is rewritten, and nothing
+/// reads a published event back (the UI catches up from `messages`).
 pub async fn delete_published(
     pool: &PgPool,
     retention: std::time::Duration,

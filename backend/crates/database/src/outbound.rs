@@ -1,20 +1,8 @@
-//! Agent replies (ADR-009): store, schedule, claim, record the delivery result.
-//!
-//! The `messages` row IS the send queue (transactional outbox pattern):
-//! - the API stores the reply with `delivery_status = 'sending'` and its realtime event in ONE
-//!   transaction, so a stored reply is always scheduled for sending and always shown;
-//! - the worker's sender claims due replies (`FOR UPDATE`-style claim, re-checked per row), calls the
-//!   platform, then records sent / retry / failed together with a `message.updated` event.
-//!
-//! Guarantees:
-//! - **No loss:** a claim older than [`CLAIM_TIMEOUT_SECS`] is abandoned (sender died) and claimed again.
-//! - **No duplicate reply in the DB:** `external_message_id` comes from the client's id, so the unique
-//!   key `(channel_id, external_message_id)` turns a double submit into the same row.
-//! - **No duplicate at the platform:** every attempt carries the same `Idempotency-Key` (message key).
-//!   A platform without idempotency could show a reply twice if the sender dies between the platform's
-//!   answer and our commit (at-least-once); the window is one HTTP round trip.
-//! - **Order per conversation:** only the OLDEST reply still sending in a conversation can be claimed;
-//!   the next one waits until it is sent or has failed for good.
+//! Agent replies (ADR-009): the `messages` row is the send queue; each state change commits with its event.
+//! A stale claim is re-claimed (no loss); the client id is the unique key (no duplicate row); every attempt
+//! sends the same `Idempotency-Key`; only the oldest `sending` reply of a conversation is claimable (order).
+//! Caveat: a platform WITHOUT idempotency may deliver a reply twice if the worker dies between the
+//! platform accepting it and `sent` being recorded (at-least-once).
 
 use std::time::Duration;
 
@@ -23,20 +11,19 @@ use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::rows::{ConversationRow, MessageRow};
 
-/// A claim older than this is considered abandoned and the reply can be claimed again.
-/// Must stay well above the platform request timeout (config checks `PLATFORM_TIMEOUT_MS`).
+/// Older claims are abandoned and re-claimed. Must stay well above `PLATFORM_TIMEOUT_MS` (checked by config).
 pub const CLAIM_TIMEOUT_SECS: u64 = 30;
 
 pub enum CreateReply {
     /// Stored now (HTTP 201).
     Created(MessageDto),
-    /// Same client id seen before: the reply already exists, nothing changed (HTTP 200).
+    /// Same client id seen before, nothing changed (HTTP 200).
     Existing(MessageDto),
     /// Conversation unknown or outside the caller's channel scope.
     NotFound,
 }
 
-/// Store an agent reply and schedule it for sending. Idempotent on `client_message_id`.
+/// Idempotent on `client_message_id`.
 pub async fn create_reply(
     pool: &PgPool,
     channels: &[String],
@@ -46,8 +33,7 @@ pub async fn create_reply(
     trace_id: &str,
 ) -> Result<CreateReply, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    // Lock the conversation row first: the same row the ingest batch updates, so a reply and an
-    // inbound batch on one conversation run one after the other (one lock, no lock cycle).
+    // Lock the conversation row first, like ingest does, so a reply and an inbound batch serialize without a lock cycle.
     let channel_id: Option<String> = sqlx::query_scalar(
         "SELECT channel_id FROM conversations WHERE id = $1 AND channel_id = ANY($2) FOR UPDATE",
     )
@@ -83,7 +69,7 @@ pub async fn create_reply(
     .await?;
 
     let Some(message_id) = inserted else {
-        // Double submit / client retry: return the stored reply as it is now.
+        // Double submit / client retry: return the stored reply.
         let existing: MessageRow = sqlx::query_as(concat!(
             "SELECT ",
             message_columns!(),
@@ -136,7 +122,6 @@ pub async fn create_reply(
     Ok(CreateReply::Created(message))
 }
 
-/// One reply claimed for sending.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct OutboundJob {
     pub id: i64,
@@ -157,9 +142,8 @@ impl OutboundJob {
     }
 }
 
-/// Claim up to `limit` due replies: the oldest reply still sending of each conversation, if its retry
-/// time has come and nobody holds a live claim on it. Safe with several worker processes: the claim
-/// conditions are re-checked on the locked row, so a reply is claimed by one sender at a time.
+/// DISTINCT ON picks the oldest `sending` reply per conversation (order). The claim conditions are
+/// re-checked on the locked row, so with several workers a reply has one sender at a time.
 pub async fn claim_due(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<OutboundJob>, sqlx::Error> {
     sqlx::query_as(
         "WITH heads AS (
@@ -193,8 +177,7 @@ pub async fn claim_due(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<O
     .await
 }
 
-/// The platform accepted the reply. `false` = our claim was lost (it timed out and another sender
-/// took the reply); that sender will resend with the same idempotency key, nothing to do here.
+/// `false` = our claim timed out and another sender took the reply; it resends with the same idempotency key.
 pub async fn mark_sent(pool: &PgPool, id: i64, claimer: &str, provider_message_id: &str) -> Result<bool, sqlx::Error> {
     finish(
         pool,
@@ -213,8 +196,7 @@ pub async fn mark_sent(pool: &PgPool, id: i64, claimer: &str, provider_message_i
     .await
 }
 
-/// Transient failure: try again after `delay`. The reply stays `sending` (and keeps its place at the
-/// head of its conversation).
+/// The reply stays `sending`, keeping its place at the head of its conversation.
 pub async fn mark_retry(pool: &PgPool, id: i64, claimer: &str, error: &str, delay: Duration) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row: Option<MessageRow> = sqlx::query_as(concat!(
@@ -233,8 +215,7 @@ pub async fn mark_retry(pool: &PgPool, id: i64, claimer: &str, error: &str, dela
     publish_update(tx, row).await
 }
 
-/// Permanent failure (platform refused, or attempts exhausted). The next reply of the conversation
-/// may go now. An operator or the agent can retry it by hand ([`retry_failed`]).
+/// Permanent failure: unblocks the next reply of the conversation. Retry by hand with [`retry_failed`].
 pub async fn mark_failed(pool: &PgPool, id: i64, claimer: &str, error: &str) -> Result<bool, sqlx::Error> {
     finish(
         pool,
@@ -260,7 +241,7 @@ async fn finish(pool: &PgPool, sql: &'static str, id: i64, claimer: &str, text: 
     publish_update(tx, row).await
 }
 
-/// Commit the delivery change together with its `message.updated` event.
+/// The delivery change and its `message.updated` event commit together.
 async fn publish_update(mut tx: Transaction<'_, Postgres>, row: Option<MessageRow>) -> Result<bool, sqlx::Error> {
     let Some(row) = row else {
         tx.rollback().await?;
@@ -280,14 +261,13 @@ async fn publish_update(mut tx: Transaction<'_, Postgres>, row: Option<MessageRo
 }
 
 pub enum RetryReply {
-    /// Was failed, scheduled again.
     Rescheduled(MessageDto),
-    /// Not failed (sending or sent already): unchanged, so a double click is harmless.
+    /// Not failed: unchanged, so a double click is harmless.
     Unchanged(MessageDto),
     NotFound,
 }
 
-/// Manual retry of a failed reply (button "Thử lại"): back to `sending`, attempts from zero.
+/// Back to `sending`, attempts from zero.
 pub async fn retry_failed(pool: &PgPool, channels: &[String], id: i64) -> Result<RetryReply, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row: Option<MessageRow> = sqlx::query_as(concat!(

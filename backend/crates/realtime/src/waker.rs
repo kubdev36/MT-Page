@@ -1,14 +1,6 @@
-//! API side of `QUEUE_WAKEUP=redis`: tell workers "a job was enqueued" over Redis Pub/Sub.
-//!
-//! Replaces the apalis NOTIFY trigger (global lock at every webhook commit). Only a hint:
-//! - sent AFTER the enqueue commit, so a worker woken by it always finds the job;
-//! - lost hints (Redis down, worker resubscribing) only cost latency: workers also poll every
-//!   `QUEUE_POLL_MS`.
-//!
-//! Coalescing: `wake()` puts at most one hint in a 1-slot channel; one background task publishes.
-//! A burst of 500 webhooks while a PUBLISH is in flight gives one more PUBLISH, not 500.
-//! A hint queued after the task took the previous one is never dropped, so no job waits for the poll
-//! unless Redis itself fails.
+//! `QUEUE_WAKEUP=redis`: replaces the apalis NOTIFY trigger (global lock at commit). Sent after the enqueue
+//! commit; a lost hint only costs latency (workers also poll). A 1-slot channel coalesces a burst into one
+//! PUBLISH, and a hint queued after the task took the previous one is never dropped.
 
 use std::time::Duration;
 
@@ -18,7 +10,7 @@ use tokio::sync::mpsc;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const PUBLISH_TIMEOUT: Duration = Duration::from_millis(300);
-/// After a failure, skip Redis for this long (the worker poll covers the gap).
+/// After a failure, skip Redis this long; the worker poll covers the gap.
 const COOLDOWN: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
@@ -27,12 +19,11 @@ pub struct QueueWaker {
 }
 
 impl QueueWaker {
-    /// Start the publisher task for the ingest queue. Never blocks; connects lazily.
+    /// Never blocks; connects lazily.
     pub fn spawn(client: redis::Client) -> Self {
         Self::spawn_on(client, QUEUE_WAKE_CHANNEL)
     }
 
-    /// Same, on another channel (agent replies use `OUTBOUND_WAKE_CHANNEL`).
     pub fn spawn_on(client: redis::Client, channel: &'static str) -> Self {
         let (tx, rx) = mpsc::channel(1);
         tokio::spawn(run(client, channel, rx));
@@ -60,7 +51,7 @@ async fn run(client: redis::Client, channel: &'static str, mut rx: mpsc::Receive
             Err(e) => {
                 conn = None;
                 if healthy {
-                    // Log on transition only: at 500 webhooks/s a per-failure log would flood.
+                    // Log on transition only: a per-failure log would flood.
                     tracing::warn!(stage = "queue.wake", channel, error = %e, "redis wake-up failed, workers fall back to polling");
                     healthy = false;
                 }

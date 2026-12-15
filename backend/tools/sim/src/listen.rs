@@ -1,14 +1,7 @@
-//! `mtm-sim listen`: a headless client that follows the same rules as the web UI:
-//! keep messages keyed by `messageKey` (upsert, never append), never move a message back from
-//! `persisted` to `pending`, and after every reconnect or `resync` event reload the conversations of
-//! the run over REST (Redis Pub/Sub does not replay).
-//!
-//! T11: `--disconnect-after N --offline-secs S` drops the socket after N events, stays offline
-//! (messages sent meanwhile are missed by realtime), reconnects, resyncs over REST, and at the end
-//! compares the client's messages with the ids that got HTTP 200 (`runs/<run>/accepted.txt`).
-//!
-//! Writes `runs/<run>/ws.csv` (messageKey,state,host time in µs) = first WebSocket delivery of each
-//! state, used by `mtm-sim stages`.
+//! Headless client with the web UI's rules: upsert by `messageKey`, never move `persisted` back to
+//! `pending`, reload over REST after every reconnect or `resync` (Redis Pub/Sub does not replay).
+//! PASS = every accepted id is persisted on the client and no REST listing repeats a key.
+//! Writes `runs/<run>/ws.csv` (messageKey,state,host time in µs of the first WS delivery) for `stages`.
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -53,14 +46,13 @@ fn rank(state: &str) -> u8 {
     }
 }
 
-/// What the client shows, like the UI cache.
 #[derive(Default)]
 struct ClientState {
-    /// messageKey -> current state ("pending" | "persisted"), only moves forward.
+    /// messageKey -> state, only moves forward.
     state: HashMap<String, String>,
     ws_deliveries: usize,
     ws_pending: usize,
-    /// A pending event that arrived after the message was already persisted (ignored, by design).
+    /// Pending event after the message was already persisted (ignored, by design).
     late_pending: usize,
     rest_rows: usize,
     rest_pending_rows: usize,
@@ -95,7 +87,6 @@ pub async fn run(api: &str, args: ListenArgs) -> anyhow::Result<()> {
     let mut state = ClientState::default();
     let mut lat_persisted = Vec::new();
     let mut lat_pending = Vec::new();
-    // (messageKey, state) -> first WS delivery time
     let mut first_ws: HashMap<(String, String), DateTime<Utc>> = HashMap::new();
     let mut disconnected_once = false;
 
@@ -108,7 +99,6 @@ pub async fn run(api: &str, args: ListenArgs) -> anyhow::Result<()> {
             break;
         }
 
-        // T11: drop the connection once, stay offline, reconnect, resync over REST.
         if !disconnected_once && args.disconnect_after.is_some_and(|n| state.ws_deliveries >= n) {
             disconnected_once = true;
             let _ = socket.close(None).await;
@@ -161,8 +151,7 @@ pub async fn run(api: &str, args: ListenArgs) -> anyhow::Result<()> {
         state.upsert(key, kind);
     }
 
-    // Before judging, one last REST read (like a user pressing F5): a client that missed the final
-    // persisted event of a message it saw as pending must still converge.
+    // Before judging, one last REST read (like F5): a missed final persisted event must still converge.
     if state.state.values().any(|s| s == "pending") {
         resync(&http, api, &args, &mut state).await?;
     }
@@ -198,9 +187,8 @@ pub async fn run(api: &str, args: ListenArgs) -> anyhow::Result<()> {
         line("pending latency (webhook received -> WS pending)", &lat_pending);
     }
 
-    // Compare with what the API accepted (written by `send` when it finishes).
     let accepted_path = run_dir(&args.run).join("accepted.txt");
-    // `send` writes the file when its last response arrives, which can be just after our last event.
+    // `send` writes the file after its last response, which can be just after our last event.
     for _ in 0..30 {
         if accepted_path.exists() {
             break;
@@ -241,8 +229,7 @@ fn write_ws_csv(run: &str, first_ws: &HashMap<(String, String), DateTime<Utc>>) 
     Ok(())
 }
 
-/// Reload every conversation of the run over REST (all history pages), like the UI after reconnect.
-/// In mode C the API merges Redis pending messages into these answers (read merge).
+/// Reload every conversation of the run over REST (all pages); includes read-merged pending messages.
 async fn resync(http: &reqwest::Client, api: &str, args: &ListenArgs, state: &mut ClientState) -> anyhow::Result<()> {
     state.resyncs += 1;
     let scope = format!("channels={}", args.channels);

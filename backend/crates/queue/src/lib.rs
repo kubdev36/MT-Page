@@ -1,5 +1,4 @@
-//! Thin layer over apalis-postgres. Holds the rules from ADR-001 so API and worker cannot forget them.
-//! Deliberately not a generic "queue abstraction": the backend is chosen, abstraction can come later.
+//! Thin layer over apalis-postgres holding the ADR-001 rules, so API and worker cannot forget them.
 
 use anyhow::{Context, Result};
 use apalis::prelude::{TaskBuilder, TaskSink, TaskSinkError};
@@ -12,15 +11,13 @@ const IDEMPOTENCY_INDEX: &str = "idx_jobs_idempotency_key";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnqueueOutcome {
-    /// Job committed to `apalis.jobs`. Safe to answer HTTP 200.
+    /// Committed to `apalis.jobs`: safe to answer HTTP 200.
     Accepted,
-    /// A job with the same idempotency key already exists: the message was accepted before.
-    /// Also answer 200, otherwise the provider would retry forever (spike S5).
+    /// Same idempotency key already queued. Also answer 200, otherwise the provider retries forever.
     Duplicate,
 }
 
-/// Enqueue one message durably. Returns only after the INSERT is committed (spike S1).
-/// Idempotency key = stable message key, so the same provider message is queued once.
+/// Returns only after the INSERT is committed. Idempotency key = stable message key: queued once.
 pub async fn enqueue(
     storage: &mut IngestStorage,
     envelope: MessageEnvelope,
@@ -44,20 +41,18 @@ fn is_duplicate_key(err: &TaskSinkError<apalis_postgres::Error>) -> bool {
     }
 }
 
-/// Queue holding one job per received webhook message.
 pub const INGEST_QUEUE: &str = "ingest";
 
-/// Storage type for the ingest queue.
 pub type IngestStorage = PostgresStorage<MessageEnvelope>;
 
-/// Create/upgrade the `apalis` schema (jobs, workers tables). Safe to run repeatedly.
+/// Idempotent.
 pub async fn run_migrations(pool: &PgPool) -> Result<()> {
     PostgresStorage::setup(pool).await.context("apalis migrations failed")?;
     tracing::info!(stage = "migrate", "apalis queue migrations applied");
     Ok(())
 }
 
-/// Storage config. Values are always set explicitly (ADR-001 rule 6: docs and code defaults differ).
+/// Values always set explicitly (ADR-001 rule 6: docs and code defaults differ).
 pub fn storage_config(cfg: &AppConfig) -> Config {
     Config::default()
         .queue(INGEST_QUEUE)
@@ -66,13 +61,11 @@ pub fn storage_config(cfg: &AppConfig) -> Config {
         .missed_heartbeats(cfg.queue_missed_heartbeats)
 }
 
-/// Trigger apalis creates on `apalis.jobs`: `AFTER INSERT ... FOR EACH ROW` -> `pg_notify(...)`.
-/// Every transaction that NOTIFYs takes one global lock at commit, so concurrent webhook commits
-/// queue behind each other (`Lock:object`). That capped ingest at ~250/s (benchmark-results section 8).
+/// Apalis `AFTER INSERT` trigger on `apalis.jobs` calling `pg_notify`. A NOTIFY takes one global lock at
+/// commit, so concurrent webhook commits serialize behind it (`Lock:object`).
 pub const NOTIFY_TRIGGER: &str = "notify_workers";
 
-/// Make the NOTIFY trigger match the wake-up mode. Returns true if it had to change.
-/// Checks first: ALTER TABLE takes a short exclusive lock on `apalis.jobs`, skip it when possible.
+/// Returns true if it had to change. Checks first: ALTER TABLE takes an exclusive lock on `apalis.jobs`.
 pub async fn set_insert_notify(pool: &PgPool, enabled: bool) -> Result<bool> {
     // tgenabled: 'O' = enabled (origin), 'D' = disabled.
     let state: Option<String> = sqlx::query_scalar(
@@ -97,18 +90,12 @@ pub async fn set_insert_notify(pool: &PgPool, enabled: bool) -> Result<bool> {
     Ok(true)
 }
 
-/// Advisory lock key held (per transaction) by the job cleanup, so only one worker process cleans at a time.
+/// Only one worker process cleans at a time.
 const CLEANUP_LOCK_KEY: i64 = 0x4D54_4D43_4C4E; // "MTMCLN"
 
-/// One cleanup batch: delete up to `limit` jobs that are `Done` for longer than `retention`.
-///
-/// Only `Done`: the message is committed to `messages` before a job becomes Done (modes A/B/C).
-/// Never `Pending`/`Queued`/`Running` (not persisted yet) nor `Failed` (DLQ, may not be in `messages`;
-/// kept for investigation and replay).
-///
-/// Returns `None` if another process holds the cleanup lock (skip this round).
-/// Deleting a Done job also frees its idempotency key: a provider retry after that is enqueued again,
-/// and the second dedup layer (unique `(channel, external_message_id)` on `messages`) stops it.
+/// Only `Done` jobs: their message is already committed. `Failed` (DLQ) is kept for replay.
+/// `None` if another process holds the cleanup lock. A provider retry after deletion is enqueued again
+/// and stopped by the unique `(channel_id, external_message_id)` on `messages`.
 pub async fn delete_done_jobs(pool: &PgPool, retention: std::time::Duration, limit: i64) -> Result<Option<u64>> {
     let mut tx = pool.begin().await?;
     let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
@@ -118,7 +105,7 @@ pub async fn delete_done_jobs(pool: &PgPool, retention: std::time::Duration, lim
     if !locked {
         return Ok(None);
     }
-    // Oldest first, small batch, SKIP LOCKED: never waits on rows another session is updating.
+    // SKIP LOCKED: never waits on rows another session is updating.
     let deleted = sqlx::query(
         "DELETE FROM apalis.jobs WHERE id IN ( \
            SELECT id FROM apalis.jobs \
@@ -134,9 +121,7 @@ pub async fn delete_done_jobs(pool: &PgPool, retention: std::time::Duration, lim
     Ok(Some(deleted))
 }
 
-/// Delete worker rows that stopped heartbeating longer than `retention` ago and that no job
-/// references any more (`jobs.lock_by` has a foreign key to `workers.id`).
-/// Every worker start registers a new id (ADR-001 rule 1), so these pile up otherwise.
+/// Only workers no job references (`jobs.lock_by` FK). Every start registers a new id (ADR-001 rule 1).
 pub async fn delete_dead_workers(pool: &PgPool, retention: std::time::Duration) -> Result<u64> {
     let deleted = sqlx::query(
         "DELETE FROM apalis.workers w \
@@ -154,11 +139,8 @@ pub fn ingest_storage(pool: &PgPool, cfg: &AppConfig) -> IngestStorage {
     PostgresStorage::new(pool).with_config(storage_config(cfg))
 }
 
-/// Unique worker name per process start (ADR-001 rule 1).
-///
-/// Apalis recovers a dead worker's jobs only when that worker id stops heartbeating.
-/// Restarting with the SAME id refreshes the heartbeat and leaves old jobs stuck in `Running` (spike S4b).
-/// The ULID suffix makes every start a new id.
+/// New id per start (ADR-001 rule 1): apalis recovers a dead worker's jobs only when its id stops
+/// heartbeating, so reusing the id would leave old jobs stuck in `Running`.
 pub fn unique_worker_name(role: &str) -> String {
     let host = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))

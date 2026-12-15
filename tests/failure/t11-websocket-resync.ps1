@@ -1,7 +1,6 @@
 # T11: a client loses its WebSocket mid-stream, messages keep arriving while it is offline,
 # it reconnects and resyncs over REST -> it holds every accepted message, without duplicates.
-# The client (mtm-sim listen) applies the same rules as the web UI: upsert by messageKey,
-# REST resync after reconnect.
+# mtm-sim listen applies the web UI rules: upsert by messageKey, REST resync after reconnect.
 param([int]$Count = 300, [int]$Rate = 30, [int]$DisconnectAfter = 60, [int]$OfflineSec = 4)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 $run = New-RunId "t11"
@@ -14,7 +13,7 @@ $client = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $DisconnectAfter
     & "$bin\mtm-sim.exe" listen --run $run --seconds 90 --expect $count --disconnect-after $after --offline-secs $offline 2>&1
     "EXIT=$LASTEXITCODE"
 }
-Start-Sleep 1
+Wait-Listener $client
 Invoke-Sim @("send", "--run", $run, "--count", $Count, "--rate", $Rate, "--conversations", 5) | Out-Null
 $out = Receive-Job $client -Wait -AutoRemoveJob
 $out | Out-Host

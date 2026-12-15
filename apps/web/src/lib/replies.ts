@@ -7,13 +7,8 @@ import { upsertTimeline } from "./realtime";
 const CLIENT_RETRIES = 4;
 
 /**
- * Send an agent reply (ADR-009):
- *  1. show it at once (local bubble, delivery "sending", version -1);
- *  2. POST it with a clientMessageId generated ONCE here; on a network error / 409 / 503, post again
- *     with the SAME id, so the server stores it once whatever happens;
- *  3. the server answer (and later `message.updated` events) replace the bubble in place (same messageKey).
- * If the server cannot be reached at all, the bubble turns "failed" locally; "Thử lại" posts it again
- * with the same id.
+ * Shows a local bubble at once, then POSTs with a clientMessageId generated ONCE: every retry (network error,
+ * 409, 503, or "Thử lại") reuses the SAME id, so the server stores the reply once whatever happens.
  */
 export async function sendReply(
   qc: QueryClient,
@@ -42,7 +37,7 @@ export async function sendReply(
   }
 }
 
-/** "Thử lại" on a failed reply: not stored yet -> post again (same id); stored -> ask the server to resend. */
+/** Not stored yet -> post again with the same id; stored -> ask the server to resend. */
 export async function retryReply(qc: QueryClient, conversation: ConversationDto, m: MessageDto) {
   if (m.id == null) {
     await sendReply(qc, conversation, m.content, m.externalMessageId.replace(/^out-/, ""));
@@ -51,7 +46,7 @@ export async function retryReply(qc: QueryClient, conversation: ConversationDto,
   try {
     upsertTimeline(qc, conversation.id, await api.retryReply(m.id));
   } catch {
-    // Nothing changed on the server; the button stays, the agent can press it again.
+    // Nothing changed on the server; the retry button stays.
   }
 }
 

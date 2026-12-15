@@ -1,7 +1,6 @@
 import { cn } from "@/lib/utils";
 import { avatarColor, initials } from "@/lib/format";
 
-/** Customer avatar; optional channel badge in the top-left corner (Zalo OA style). */
 export function Avatar({ id, size = 40, badge = true }: { id: string; size?: number; badge?: boolean }) {
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>

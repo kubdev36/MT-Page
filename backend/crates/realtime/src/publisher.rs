@@ -1,4 +1,4 @@
-//! Worker side: publish serialized events to Redis. Connects lazily, reconnects after any error.
+//! Connects lazily, reconnects after any error.
 
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ impl Publisher {
         Self { client, conn: None }
     }
 
-    /// Make sure a connection exists (bounded by a timeout so a dead Redis fails fast).
+    /// Bounded by a timeout so a dead Redis fails fast.
     pub async fn connect(&mut self) -> Result<(), String> {
         if self.conn.is_some() {
             return Ok(());
@@ -32,7 +32,7 @@ impl Publisher {
         }
     }
 
-    /// PUBLISH one JSON payload; returns how many subscribers (API processes) received it.
+    /// Returns how many subscribers (API processes) received it.
     pub async fn publish(&mut self, payload: &str) -> Result<i64, String> {
         self.connect().await?;
         let Some(conn) = self.conn.as_mut() else {
@@ -46,7 +46,6 @@ impl Publisher {
             .map_err(|e| e.to_string())
     }
 
-    /// Drop the connection so the next call reconnects.
     pub fn reset(&mut self) {
         self.conn = None;
     }

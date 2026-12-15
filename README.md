@@ -6,7 +6,7 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 
 - Không mất tin: webhook chỉ trả 200 sau khi job đã commit vào PostgreSQL.
 - Không trùng tin: chống trùng hai lớp, ở hàng đợi và bằng unique key `(channel, external_message_id)` của `messages`.
-- Hiện tin sớm (chế độ C): tin hiện trên UI qua Redis trước khi ghi xong DB, rồi được thay bằng bản đã lưu.
+- Hiện tin sớm (write-behind): tin hiện trên UI qua Redis trước khi ghi xong DB, rồi được thay bằng bản đã lưu. Redis chết thì tin vẫn hiện, chỉ chậm hơn (sau khi ghi DB).
 
 **Chiều gửi (trả lời):** UI → API lưu tin trả lời + lịch gửi + event trong một transaction → worker gửi tới nền tảng (giả lập bằng `mtm-sim platform`) → trạng thái Đang gửi / Đã gửi / Gửi lỗi về UI qua outbox.
 
@@ -55,8 +55,8 @@ Tin trả lời có chứa `#reject` sẽ bị nền tảng giả từ chối (4
 | `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, chạy API, worker và nền tảng giả ở nền. Log ghi ở `backend\logs\` |
 | `scripts\stop-all.ps1` | Tắt API, worker và nền tảng giả |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
-| `tests\run-all.ps1 [-Mode batch]` | Chạy T01, T07, T02, T03, T04, T11, T15–T20 ở chế độ C (mặc định, chạy thêm T12, T13, T14) hoặc B. Xem [tests/README.md](tests/README.md) |
-| `tests\load\bench-stages.ps1` | Đo độ trễ từng chặng và tải PG theo chế độ B và C. Kết quả CSV ở `backend\runs\`. Các script đo khác xem [tests/README.md](tests/README.md) |
+| `tests\run-all.ps1` | Chạy toàn bộ T01–T20. Xem [tests/README.md](tests/README.md) |
+| `tests\load\bench-stages.ps1` | Đo độ trễ từng chặng và tải PG. Kết quả CSV ở `backend\runs\`. Các script đo khác xem [tests/README.md](tests/README.md) |
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
 
@@ -68,7 +68,7 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 | `GET /conversations?channels=` | Danh sách hội thoại, mới nhất trước |
 | `GET /conversations/{id}/messages?before=&limit=` | Lịch sử tin, phân trang bằng cursor |
 | `POST /conversations/{id}/read` | Đánh dấu đã đọc |
-| `POST /conversations/{id}/messages` | Trả lời. Body `{"clientMessageId","content"}`. 201 = đã lưu, đang gửi; 200 = mã tin này đã lưu trước đó (bấm 2 lần, client gửi lại); 409 = hội thoại chưa ghi xong DB (chế độ C), thử lại sau; 503 = gửi lại với cùng `clientMessageId` |
+| `POST /conversations/{id}/messages` | Trả lời. Body `{"clientMessageId","content"}`. 201 = đã lưu, đang gửi; 200 = mã tin này đã lưu trước đó (bấm 2 lần, client gửi lại); 409 = hội thoại chưa ghi xong DB, thử lại sau; 503 = gửi lại với cùng `clientMessageId` |
 | `POST /messages/{id}/retry` | Gửi lại một tin trả lời bị lỗi ("Thử lại"). Bấm 2 lần không sao |
 | `GET /ws?channels=` | WebSocket: `hello`, `message.pending`, `message.persisted`, `message.updated` (trạng thái gửi), `resync` |
 
@@ -103,7 +103,6 @@ cargo test --workspace -- --include-ignored  # thêm integration test, cần doc
 | `DATABASE_URL` | `postgres://poc:poc@127.0.0.1:55432/mtmpage` | |
 | `REDIS_URL` | `redis://127.0.0.1:56379` | |
 | `API_BIND` | `127.0.0.1:3001` | |
-| `PROCESSING_MODE` | `write-behind` | `write-behind` (C, mặc định: gom lô ghi DB + hiện tin sớm qua Redis pending, ADR-004) / `batch` (B: chỉ gom lô, tin hiện sau khi commit). Chế độ A (`baseline`) đã bỏ (ADR-007). Đặt cho **cả API và worker** |
 | `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các kênh API chấp nhận (phạm vi) |
 | `FAULT_SLEEP_AFTER_COMMIT_MS` | (trống) | **Chỉ để test T03**: worker ngủ sau commit, trước ack |
 | `PG_ACQUIRE_TIMEOUT_MS` | `1000` | Thời gian chờ lấy kết nối PG. Ngắn để PG chết thì trả 503 nhanh |
@@ -116,7 +115,7 @@ cargo test --workspace -- --include-ignored  # thêm integration test, cần doc
 | `OUTBOX_RETENTION_SECS` | `604800` (7 ngày) | Cùng lượt dọn, worker xóa event outbox **đã publish** cũ hơn mức này (ADR-008). Event chưa publish không bao giờ bị xóa. `0` = giữ mãi |
 | `QUEUE_POLL_MS` | `200` | Worker vẫn lấy job ít nhất mỗi khoảng này khi không được đánh thức (mất tín hiệu, Redis chết) |
 | `WORKER_CONCURRENCY` | `200` | Số job xử lý đồng thời trong 1 worker |
-| `BATCH_SIZE` / `FLUSH_INTERVAL_MS` / `BATCH_MAX_BYTES` | 100 / 200 / 1 MiB | Chế độ B và C: một lô được ghi khi đạt giới hạn nào trước. `FLUSH_INTERVAL_MS=0` = flush thích ứng (ghi ngay khi không còn tin chờ) |
+| `BATCH_SIZE` / `FLUSH_INTERVAL_MS` / `BATCH_MAX_BYTES` | 100 / 200 / 1 MiB | Một lô được ghi khi đạt giới hạn nào trước. `FLUSH_INTERVAL_MS=0` = flush thích ứng (ghi ngay khi không còn tin chờ) |
 | `PLATFORM_URL` | `http://127.0.0.1:3002` | Nơi worker gửi tin trả lời (`POST /send`). Mặc định là nền tảng giả `mtm-sim platform` |
 | `PLATFORM_TIMEOUT_MS` | `5000` | Thời gian chờ một lần gửi. Tối đa 20000, vì sau 30 s việc gửi bị coi là bỏ dở và được nhận lại |
 | `OUTBOUND_MAX_ATTEMPTS` | `10` | Số lần gửi khi nền tảng lỗi tạm thời (5xx, 408, 429, timeout), cách nhau 1, 2, 4 … 30 s (tổng khoảng 3 phút). Hết lượt thì tin thành "Gửi lỗi". Lỗi 4xx khác: lỗi ngay, không thử lại |
@@ -148,7 +147,7 @@ POC-MTPAGE/
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify, nền tảng giả, gửi trả lời
 ├── tests/
 │   ├── load/                   # T01, T07, các script đo hiệu năng
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (chế độ C), T15-T17, T18-T20 (trả lời)
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời)
 ├── scripts/                    # start-all, stop-all, reset-db
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docker-compose.yml

@@ -1,8 +1,5 @@
-//! `GET /ws?channels=a,b` - WebSocket (plain WebSocket protocol, not Socket.IO).
-//!
-//! Server -> client: JSON text frames, `{"type": "hello" | "message.persisted" | "resync", ...}`.
-//! The client must treat the socket as a hint, not as the source of truth:
-//! on connect/reconnect and on `resync` it reloads over REST, and it upserts messages by `messageKey`.
+//! `GET /ws?channels=a,b`. The socket is a hint, not the source of truth: clients reload over REST
+//! on (re)connect and `resync`, and upsert by `messageKey`.
 
 use std::time::Duration;
 
@@ -74,7 +71,7 @@ async fn ws(
                         }
                     }
                     Some(Ok(Message::Close(_))) | None => break "client closed",
-                    Some(Ok(_)) => {} // client->server messages are not used yet
+                    Some(Ok(_)) => {}
                     Some(Err(_)) => break "protocol error",
                 },
                 _ = ping.tick() => {

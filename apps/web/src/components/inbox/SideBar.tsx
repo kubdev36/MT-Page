@@ -19,7 +19,6 @@ import { cn } from "@/lib/utils";
 
 export type QuickFilter = "all" | "unread";
 
-/** Dark icon column. Refresh, "Tất cả" and "Chưa đọc" work; the rest are placeholders outside the POC scope. */
 export function SideBar({
   filter,
   onFilter,

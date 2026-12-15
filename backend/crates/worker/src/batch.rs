@@ -1,14 +1,6 @@
-//! Mode B flusher: collects envelopes from job handlers and writes them in micro-batches.
-//!
-//!   job handler --(bounded mpsc: envelope + oneshot reply)--> flusher
-//!   flusher: wait for the 1st item, then collect until BATCH_SIZE items, BATCH_MAX_BYTES,
-//!            or FLUSH_INTERVAL after the 1st item -> one transaction -> reply to every handler
-//!   job handler returns Ok ONLY after its reply says "committed"  => job Done only after COMMIT
-//!
-//! The channel is bounded (backpressure): when the flusher is behind, handlers wait on `send`,
-//! so apalis stops pulling new jobs instead of piling them up in RAM.
-//! Nothing is acknowledged while it only lives in this channel: a crash loses the channel, the jobs
-//! are not Done, apalis re-runs them (orphan recovery), and the batch insert is idempotent.
+//! Micro-batch flusher. A handler returns Ok only after its batch COMMITs => job Done only after COMMIT.
+//! Nothing is acknowledged while only in this channel: a crash loses it, the jobs are re-run
+//! (orphan recovery), and the batch insert is idempotent.
 
 use std::time::{Duration, Instant};
 
@@ -26,7 +18,6 @@ use crate::ingest::DB_RETRY_DELAYS;
 
 pub type Reply = Result<Committed, String>;
 
-/// What a handler learns about its message once the batch is done.
 #[derive(Debug, Clone)]
 pub struct Committed {
     pub outcome: PersistOutcome,
@@ -36,7 +27,6 @@ pub struct Committed {
 
 pub struct BatchItem {
     pub envelope: MessageEnvelope,
-    /// When the job handler started (stored in `messages.picked_at` for the latency breakdown).
     pub picked_at: DateTime<Utc>,
     pub reply: oneshot::Sender<Reply>,
 }
@@ -54,15 +44,13 @@ impl BatchLimits {
     }
 }
 
-/// Start the flusher; returns the sender handlers use. Lives for the whole process.
-/// `pending` = Some in mode C: committed messages are removed from the Redis pending cache.
 pub fn spawn(
     pool: PgPool,
     limits: BatchLimits,
     outbox_notify: Arc<Notify>,
-    pending: Option<Arc<PendingStore>>,
+    pending: Arc<PendingStore>,
 ) -> mpsc::Sender<BatchItem> {
-    // Room for a few batches; beyond that handlers wait (backpressure).
+    // Bounded = backpressure: when full, handlers wait and apalis stops pulling jobs into RAM.
     let (tx, rx) = mpsc::channel(limits.size * 4);
     tokio::spawn(run(rx, pool, limits, outbox_notify, pending));
     tx
@@ -73,7 +61,7 @@ async fn run(
     pool: PgPool,
     limits: BatchLimits,
     outbox_notify: Arc<Notify>,
-    pending: Option<Arc<PendingStore>>,
+    pending: Arc<PendingStore>,
 ) {
     tracing::info!(
         stage = "batch.start",
@@ -82,7 +70,6 @@ async fn run(
         batch_max_bytes = limits.max_bytes,
     );
     loop {
-        // Block until there is something to do; None = every sender dropped (shutdown).
         let Some(first) = rx.recv().await else {
             tracing::info!(stage = "batch.stop");
             return;
@@ -92,9 +79,7 @@ async fn run(
         let mut bytes = approx_size(&first.envelope);
         let mut items = vec![first];
         let mut reason = "interval";
-        // Adaptive mode (FLUSH_INTERVAL_MS=0): never wait. Take whatever is already queued and
-        // write it now. Under load, items pile up while the previous batch commits, so batches still
-        // grow; at low load each message is written immediately (mode A latency).
+        // FLUSH_INTERVAL_MS=0: never wait, take what is queued; batches still grow under load.
         let adaptive = limits.interval.is_zero();
         if adaptive {
             reason = "drained";
@@ -127,7 +112,7 @@ async fn run(
         if items.len() >= limits.size {
             reason = "size";
         }
-        flush(&pool, items, opened.elapsed(), reason, bytes, pending.as_deref()).await;
+        flush(&pool, items, opened.elapsed(), reason, bytes, &pending).await;
         outbox_notify.notify_one();
     }
 }
@@ -138,7 +123,7 @@ async fn flush(
     wait: Duration,
     reason: &str,
     bytes: usize,
-    pending: Option<&PendingStore>,
+    pending: &PendingStore,
 ) {
     let batch_id = ulid::Ulid::generate().to_string();
     let size = items.len();
@@ -176,16 +161,14 @@ async fn flush(
                 duplicates = size - r.inserted, flush_reason = reason, bytes,
                 wait_ms = wait.as_millis() as u64, duration_ms = started.elapsed().as_millis() as u64,
             );
-            // Mode C: every message of the batch is in PG now (inserted or duplicate).
             let keys: Vec<String> = envelopes.iter().map(MessageEnvelope::message_key).collect();
             complete_pending(pending, &keys, &batch_id).await;
             for (reply, outcome) in replies.into_iter().zip(r.outcomes) {
-                // Err = the handler is gone (worker instance died): its job will be re-run, harmless.
+                // Err = handler gone (instance died): its job is re-run, harmless.
                 let _ = reply.send(Ok(Committed { outcome, batch_id: batch_id.clone(), batch_size: size }));
             }
         }
         Err(e) if database::errors::is_transient(&e) => {
-            // DB unavailable: fail every job; apalis retries them later.
             tracing::error!(
                 stage = "batch.failed", batch_id = %batch_id, batch_size = size,
                 sqlstate = ?database::errors::sqlstate(&e), error = %e,
@@ -195,8 +178,7 @@ async fn flush(
             }
         }
         Err(e) => {
-            // Non-transient (e.g. one bad row): isolate it. Write one by one so only the bad
-            // message fails its job and the rest of the batch still commits.
+            // Non-transient (poison row): write one by one so only the bad message fails its job.
             tracing::warn!(
                 stage = "batch.split", batch_id = %batch_id, batch_size = size,
                 sqlstate = ?database::errors::sqlstate(&e), error = %e, "batch failed, retrying messages one by one",
@@ -215,16 +197,14 @@ async fn flush(
     }
 }
 
-/// Best effort: a failure leaves stale pending entries, which the API read merge drops (they are in PG).
-async fn complete_pending(pending: Option<&PendingStore>, keys: &[String], batch_id: &str) {
-    let Some(store) = pending else { return };
+/// Best effort: stale pending entries are dropped by the API read merge (they are in PG).
+async fn complete_pending(store: &PendingStore, keys: &[String], batch_id: &str) {
     match store.complete(keys).await {
         Ok(()) => tracing::info!(stage = "pending.completed", batch_id = %batch_id, count = keys.len()),
         Err(e) => tracing::warn!(stage = "pending.complete_failed", batch_id = %batch_id, count = keys.len(), error = %e),
     }
 }
 
-/// Rough payload size used for the byte limit (content + raw JSON).
 fn approx_size(e: &MessageEnvelope) -> usize {
     e.content.len() + e.raw_payload.to_string().len() + 256
 }

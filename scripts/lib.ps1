@@ -1,5 +1,4 @@
-# Shared helpers, dot-sourced by scripts/*.ps1 and tests/**/*.ps1:  . "$PSScriptRoot\..\scripts\lib.ps1"
-# Uses release binaries: latency numbers from debug builds are meaningless.
+# Shared helpers, dot-sourced by scripts and tests. Release binaries only: debug-build latency is meaningless.
 
 # Not "Stop": in Windows PowerShell 5.1 any stderr line of a native tool (docker/cargo progress output)
 # becomes a terminating error when output is redirected. Native failures are checked via $LASTEXITCODE.
@@ -10,6 +9,8 @@ $Bin     = Join-Path $Backend "target\release"
 $Logs    = Join-Path $Backend "logs"
 $ApiUrl  = "http://127.0.0.1:3001"
 $env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
+# A PROCESSING_MODE left in this shell by an older script makes the API and worker refuse to start.
+Remove-Item env:PROCESSING_MODE -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $Logs | Out-Null
 
 function Write-Step($text) { Write-Host "`n==> $text" -ForegroundColor Cyan }
@@ -25,7 +26,6 @@ function Start-Api {
         -RedirectStandardOutput "$Logs\api.out.log" -RedirectStandardError "$Logs\api.err.log" -PassThru
 }
 
-# $Tag separates log files when a test restarts the worker (worker.<tag>.out.log).
 function Start-Worker([string]$Tag = "main", [hashtable]$Env = @{}) {
     foreach ($k in $Env.Keys) { Set-Item "env:$k" $Env[$k] }
     try {
@@ -36,36 +36,29 @@ function Start-Worker([string]$Tag = "main", [hashtable]$Env = @{}) {
     }
 }
 
-# Restart only the worker in a given processing mode (batch | write-behind; for write-behind the API must run it too, see Set-Mode). The mode is kept in
-# $env:PROCESSING_MODE, so workers restarted later by a test (T02, T03) use the same mode.
-function Restart-Worker([string]$Mode) {
-    $env:PROCESSING_MODE = $Mode
+function Restart-Worker {
     Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
-    Start-Worker "main-$Mode" | Out-Null
+    Start-Worker "main" | Out-Null
     Start-Sleep 2
-    Write-Host "worker restarted in mode=$Mode"
+    Write-Host "worker restarted"
 }
 
-# Restart API + worker in a processing mode. Needed for write-behind (C): the API writes the pending
-# cache and merges it into REST answers, so it must know the mode too (Restart-Worker alone is not enough).
-function Set-Mode([string]$Mode) {
-    $env:PROCESSING_MODE = $Mode
+function Restart-Backend {
     Stop-Backend
     Start-Sleep -Milliseconds 500
     Start-Api | Out-Null
     Wait-Ready
-    Start-Worker "main-$Mode" | Out-Null
+    Start-Worker "main" | Out-Null
     Start-Sleep 2
-    Write-Host "api + worker restarted in mode=$Mode"
+    Write-Host "api + worker restarted"
 }
 
 function Stop-Backend {
     Get-Process mtm-api, mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 
-# Mock platform that receives agent replies (`mtm-sim platform`, ADR-009). Found by command line,
-# so the `mtm-sim listen/send` processes of a test are never touched.
+# Mock platform for agent replies. Stopped by command line so a test's `mtm-sim listen/send` survive.
 $PlatformUrl = "http://127.0.0.1:3002"
 
 function Stop-Platform {
@@ -74,7 +67,7 @@ function Stop-Platform {
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 
-# Restart the mock platform; extra args e.g. @("--fail-rate", "0.3"). State (deliveries) starts empty.
+# e.g. Start-Platform @("--fail-rate", "0.3"). Recorded deliveries start empty.
 function Start-Platform([string[]]$PlatformArgs = @()) {
     Stop-Platform
     Start-Sleep -Milliseconds 300
@@ -88,7 +81,7 @@ function Start-Platform([string[]]$PlatformArgs = @()) {
     throw "mock platform not up after 10 s (see $Logs\platform.err.log)"
 }
 
-# Change the platform's behaviour live, e.g. Set-Platform @{ down = $true } or @{ failRate = 0.3 }.
+# Live change, e.g. Set-Platform @{ down = $true } or @{ failRate = 0.3 }.
 function Set-Platform([hashtable]$Behaviour) {
     Invoke-RestMethod -Method Post -Uri "$PlatformUrl/admin/config" -ContentType "application/json" -Body ($Behaviour | ConvertTo-Json) | Out-Null
 }
@@ -103,7 +96,7 @@ function Wait-Ready([int]$Seconds = 30) {
     throw "API not ready after $Seconds s (see $Logs\api.out.log)"
 }
 
-# Runs mtm-sim from backend/ (so runs/<id>/ lands in backend/runs). Returns $true when exit code is 0.
+# Runs from backend/ so runs/<id>/ lands in backend/runs.
 function Invoke-Sim([string[]]$SimArgs) {
     Push-Location $Backend
     try { & "$Bin\mtm-sim.exe" @SimArgs | Out-Host; return ($LASTEXITCODE -eq 0) } finally { Pop-Location }
@@ -115,7 +108,6 @@ function Invoke-Psql([string]$Sql) {
     docker exec mtmpage_poc_pg psql -U poc -d mtmpage -tAc $Sql
 }
 
-# Median of the numbers (NaN ignored); benchmarks report the median of -Repeat runs.
 function Get-Median([double[]]$Values) {
     $s = @($Values | Where-Object { -not [double]::IsNaN($_) } | Sort-Object)
     if ($s.Count -eq 0) { return [double]::NaN }
@@ -123,7 +115,19 @@ function Get-Median([double[]]$Values) {
     return ($s[$s.Count / 2 - 1] + $s[$s.Count / 2]) / 2
 }
 
-# Prints the verdict and ends the calling test script with exit code 0 (PASS) or 1 (FAIL).
+# Block until a background `mtm-sim listen` job has its WebSocket open. A fixed sleep is not enough:
+# Start-Job alone takes ~1.5 s, and messages sent before the socket is open are never seen by it.
+function Wait-Listener($Job, [int]$TimeoutSec = 30) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        if (@(Receive-Job $Job -Keep) -match "^listening on") { return }
+        if ($Job.State -ne "Running") { break }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "WebSocket listener not ready after ${TimeoutSec}s (job state: $($Job.State))"
+}
+
+# Ends the calling test script: exit 0 (PASS) or 1 (FAIL).
 function Write-Result([string]$Test, [bool]$Pass) {
     if ($Pass) { Write-Host "`n$Test PASS" -ForegroundColor Green } else { Write-Host "`n$Test FAIL" -ForegroundColor Red }
     exit [int](-not $Pass)

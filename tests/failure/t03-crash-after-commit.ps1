@@ -15,9 +15,8 @@ Invoke-Sim @("send", "--run", $run, "--count", $Count, "--rate", 50, "--conversa
 Start-Sleep 1
 $state = Invoke-Psql "SELECT (SELECT count(*) FROM messages WHERE external_message_id LIKE '$run-%') || ' committed, jobs: ' || (SELECT string_agg(status || '=' || c, ' ') FROM (SELECT status, count(*) c FROM apalis.jobs WHERE idempotency_key LIKE '%:$run-%' GROUP BY status) x)"
 Write-Host "before kill: $state"
-# Every message committed by the faulty worker is unacked (it sleeps after commit), so each of those
-# jobs must run again as a no-op. How many got that far depends on worker concurrency (mode A caps it
-# to the PG pool), so compare with this number, not with $Count.
+# Each message committed by the faulty worker is unacked and must re-run as a no-op. How many got that far
+# depends on concurrency and batch timing, so compare with this number, not with $Count.
 $committedBeforeKill = [int]("$(Invoke-Psql "SELECT count(*) FROM messages WHERE external_message_id LIKE '$run-%'")".Trim())
 Stop-Process -Id $faulty.Id -Force
 Write-Host "faulty worker killed (committed but not acked)"

@@ -83,7 +83,7 @@ pub async fn run(args: StagesArgs) -> anyhow::Result<()> {
         push("6 websocket (published -> client)", published.zip(ws_persisted).map(|(p, w)| w - p));
         push("= total DB (received -> COMMIT)", committed.map(|c| c - r));
         push("= total UI persisted (received -> client)", ws_persisted.map(|w| w - r));
-        push("= total UI pending (received -> client, mode C)", ws_pending.map(|w| w - r));
+        push("= total UI pending (received -> client)", ws_pending.map(|w| w - r));
         push("= total UI first shown (pending or persisted)", match (ws_pending, ws_persisted) {
             (Some(a), Some(b)) => Some(a.min(b) - r),
             (a, b) => a.or(b).map(|w| w - r),

@@ -1,13 +1,9 @@
-# T20: the platform is down, refuses some replies, and the agent retries by hand (ADR-009).
-# A. Platform down while agents reply: replies stay "sending", nothing is delivered and nothing is
-#    lost; when it is back everything goes out in order. Replies containing "#reject" are refused (400)
-#    and end "failed" without retrying.
-# B. With OUTBOUND_MAX_ATTEMPTS=2 and the platform down, replies end "failed". After the platform is
-#    back, the agent presses "Thử lại" (POST /messages/{id}/retry, twice = double click): all sent once.
+# T20 A: platform down -> replies stay "sending", none lost, all sent in order once it is back; "#reject" ones (400) end "failed" without retry.
+# T20 B: OUTBOUND_MAX_ATTEMPTS=2 and platform down -> replies end "failed"; a manual retry (POST /messages/{id}/retry,
+# twice = double click) after recovery sends each exactly once.
 param([int]$Count = 40, [int]$Conversations = 4)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
-$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "write-behind" }
 $run = New-RunId "t20"
 $rejects = [math]::Floor($Count / 10)
 
@@ -55,7 +51,7 @@ foreach ($id in $ids) {
     }
 }
 $okB2 = Invoke-Sim @("verify-out", "--run", $run, "--tag", $tagB, "--wait", 60)
-Restart-Worker $mode
+Restart-Worker
 
 $checks = [ordered]@{
     "conversations created, replies accepted while down"          = ($ok0 -and $okA1 -and $okB1)

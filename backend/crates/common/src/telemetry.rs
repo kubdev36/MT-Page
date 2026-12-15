@@ -1,12 +1,8 @@
-//! Structured logging.
-//!
-//! - Default: one JSON object per line, easy to grep/filter by `trace_id`, `message_id`, `job_id`...
-//! - `LOG_FORMAT=pretty`: human-readable output for local debugging.
-//! - Level via `RUST_LOG` (e.g. `RUST_LOG=info,sqlx=warn`).
+//! JSON logs by default, `LOG_FORMAT=pretty` for humans, level via `RUST_LOG`.
 
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
-/// Install the global subscriber. Call once, at the start of `main`.
+/// Call once, at the start of `main`.
 pub fn init(service: &'static str) {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn,apalis=info,actix_server=warn"));

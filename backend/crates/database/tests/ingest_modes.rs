@@ -1,6 +1,6 @@
-//! Mode A and mode B must apply the same business rules. Needs the POC Postgres:
-//! `docker compose up -d --wait`, then `cargo test -p database -- --include-ignored`.
-//! Every test uses its own random ids, so it can run against a database that already has data.
+//! `persist_one` and `persist_batch` must apply the same business rules.
+//! Needs `docker compose up -d --wait`, then `cargo test -p database -- --include-ignored`.
+//! Random ids per test, so it runs against a database that already has data.
 
 use chrono::{DateTime, Duration, Utc};
 use common::AppConfig;
@@ -34,7 +34,7 @@ fn env(run: &str, n: u32, sent_at: DateTime<Utc>) -> MessageEnvelope {
     }
 }
 
-/// (unread_count, last_message_external_id, outbox events) of the test conversation.
+/// (unread_count, last_message_external_id, outbox events)
 async fn state(pool: &PgPool, run: &str) -> (i32, Option<String>, i64) {
     sqlx::query_as(
         "SELECT c.unread_count, c.last_message_external_id,
@@ -66,7 +66,7 @@ async fn batch_dedups_inside_the_batch_and_against_the_db() {
     assert_eq!(r.inserted, 2);
     assert!(r.outcomes[0].inserted && !r.outcomes[1].inserted && r.outcomes[2].inserted);
 
-    // Replay of the whole batch (job redelivery): nothing changes.
+    // Job redelivery: nothing changes.
     let r = persist_batch(&pool, &[env(&run, 1, t), env(&run, 2, t + Duration::seconds(1))]).await.expect("replay");
     assert_eq!(r.inserted, 0);
 

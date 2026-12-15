@@ -1,20 +1,13 @@
-# T16: several worker processes at once (horizontal scaling) under maximum contention.
-# - $Workers worker processes in the current mode, all on the same queue.
-# - $Count messages, each sent twice (duplicate webhooks), shuffled, over only $Conversations
-#   conversations: concurrent batches keep hitting the same conversation rows.
-# - Worker #2 is killed at $KillAfterSec and NOT restarted: the others must recover its jobs
-#   (orphan timeout = heartbeat x missed = 10 s).
-# Pass: verify OK (no loss, no duplicate, unread sum, newest last message, outbox, no DLQ),
-#       every worker processed jobs, the killed worker really held jobs when it died.
-# Deadlocks / retries are reported; they are allowed only if they resolved (no DLQ, verify OK).
+# T16: $Workers workers on one queue; $Count messages sent twice, shuffled, over only $Conversations conversations
+# (max row contention); worker #2 is killed and not restarted, the others recover its jobs (heartbeat x missed = 10 s).
+# PASS: verify OK, every worker processed jobs, the killed one held jobs. Deadlocks/retries allowed only if resolved.
 param([int]$Count = 3000, [int]$Rate = 200, [int]$Workers = 3, [int]$Conversations = 5, [int]$KillAfterSec = 8)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
-$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "write-behind" }
 $run = New-RunId "t16"
 $tags = 1..$Workers | ForEach-Object { "t16-w$_" }
 
-Write-Step "T16 ${run} (mode=$mode): $Workers workers, $Count messages x2 shuffled over $Conversations conversations, kill w2 at ${KillAfterSec}s"
+Write-Step "T16 ${run}: $Workers workers, $Count messages x2 shuffled over $Conversations conversations, kill w2 at ${KillAfterSec}s"
 Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 $procs = @{}
@@ -28,9 +21,9 @@ $sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate, $Conversa
 }
 Start-Sleep $KillAfterSec
 
-# Kill worker 2 and record what it held: jobs it locked that are still Running.
+# Record what worker 2 held (locked, still Running) so the kill proves something.
 $victim = "t16-w2"
-# Every apalis instance id the process used (the supervisor rebuilds a dead instance under a new id).
+# All instance ids: the supervisor rebuilds a dead instance under a new id.
 $victimIds = @(Select-String -Path "$Logs\worker.$victim.out.log" -Pattern '"worker instance starting"' |
     ForEach-Object { ($_.Line | ConvertFrom-Json).worker_id })
 Stop-Process -Id $procs[$victim].Id -Force
@@ -41,7 +34,6 @@ Write-Host "killed $victim ($($victimIds.Count) instance id(s)); it held $heldAt
 Receive-Job $sender -Wait -AutoRemoveJob | Out-Host
 $ok = Invoke-Sim @("verify", "--run", $run, "--wait", 120)
 
-# Per-worker work and contention signals.
 $stats = foreach ($t in $tags) {
     $log = "$Logs\worker.$t.out.log"
     [pscustomobject]@{
@@ -56,9 +48,8 @@ $stats | Format-Table -AutoSize | Out-Host
 $recovered = [int]("$(Invoke-Psql "SELECT count(*) FROM apalis.jobs WHERE idempotency_key LIKE '%:$run-%' AND attempts > 1")".Trim())
 Write-Host "jobs of the run that needed more than one attempt (recovered or retried): $recovered"
 
-# Back to one normal worker.
 Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
-Restart-Worker $mode
+Restart-Worker
 
 $checks = [ordered]@{
     "verify: no loss, no duplicate, unread, newest last message, outbox, no DLQ" = $ok

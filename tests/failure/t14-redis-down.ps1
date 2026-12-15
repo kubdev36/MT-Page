@@ -1,11 +1,6 @@
-# T14 (mode C): Redis is stopped for a few seconds during load.
-# Expected:
-#  - webhooks keep answering 200: the queue is in PostgreSQL; the pending write fails fast and is
-#    skipped (fallback: the message appears after the DB commit instead of before);
-#  - the worker keeps committing; the outbox keeps events until Redis is back, then publishes them;
-#  - the API re-subscribes and sends `resync`; clients reload over REST.
-# PASS: 0 webhook errors, every accepted message in PG and in the client, fallback really used,
-#       /health/ready stays 200 while Redis is down.
+# T14: Redis stopped for a few seconds during load. The queue is in PG, so webhooks keep answering 200 (the
+# pending write is skipped: messages show after commit); the outbox holds events until Redis is back, then `resync`.
+# PASS: 0 webhook errors, every accepted message in PG and in the client, fallback really used, /health/ready stays 200.
 param([int]$Count = 900, [int]$Rate = 30, [int]$StopAfterSec = 5, [int]$DownSec = 6)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
@@ -17,7 +12,7 @@ $listener = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, ([int]($Count 
     Set-Location $dir
     & "$bin\mtm-sim.exe" listen --run $run --expect $count --seconds $secs 2>&1
 }
-Start-Sleep 1
+Wait-Listener $listener
 $sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate {
     param($bin, $dir, $run, $count, $rate)
     Set-Location $dir

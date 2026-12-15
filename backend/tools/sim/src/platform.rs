@@ -1,17 +1,6 @@
-//! `mtm-sim platform`: mock messaging platform for agent replies (ADR-009). In-memory, local only.
-//!
-//!   POST /send            deliver a reply. Header `Idempotency-Key` (required): the same key is
-//!                         delivered once; a repeat returns the same providerMessageId.
-//!   GET  /deliveries      what customers "received", in delivery order, plus counters
-//!   POST /admin/config    change behaviour live: {"failRate":0.3,"lostResponseRate":0.1,"latencyMs":50,"down":true}
-//!   POST /admin/reset     forget everything
-//!
-//! Failure modes it can inject:
-//! - down              every request -> 503, nothing delivered
-//! - failRate          503 BEFORE delivering (the reply did not go out)
-//! - lostResponseRate  delivers, then answers 503 as if the response was lost: the sender retries and
-//!                     the idempotency key is what prevents a second copy
-//! - content containing `#reject` -> 400 (permanent refusal, the sender must not retry)
+//! Mock messaging platform for agent replies (ADR-009), in memory. The same `Idempotency-Key` is
+//! delivered once; a repeat returns the same providerMessageId. Content with `#reject` -> 400.
+//! `POST /admin/config` changes behaviour at runtime: `down` (every send 503), `failRate`, `lostResponseRate`.
 
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
@@ -91,7 +80,6 @@ struct Inner {
 }
 
 impl Inner {
-    /// xorshift64: good enough to pick which requests fail.
     fn roll(&mut self) -> f64 {
         let mut x = self.rng;
         x ^= x << 13;
@@ -123,7 +111,7 @@ pub async fn run(args: PlatformArgs) -> anyhow::Result<()> {
         args.bind, args.fail_rate, args.lost_response_rate, args.latency_ms
     );
     let bind = args.bind.clone();
-    // actix-web needs its own system; run it on a dedicated thread.
+    // actix-web needs its own system, on a dedicated thread.
     tokio::task::spawn_blocking(move || {
         actix_web::rt::System::new().block_on(async move {
             HttpServer::new(move || {
@@ -207,7 +195,6 @@ async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendReque
 
 #[derive(Deserialize)]
 struct DeliveriesQuery {
-    /// Only keys containing this text (e.g. a run id).
     contains: Option<String>,
 }
 

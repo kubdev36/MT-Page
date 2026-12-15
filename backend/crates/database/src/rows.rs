@@ -1,5 +1,3 @@
-//! Row structs read from SQL, converted into the shared DTOs.
-
 use chrono::{DateTime, Utc};
 use contracts::{ConversationDto, DeliveryDto, DeliveryStatus, MessageDto, MessageState, message_key};
 
@@ -46,7 +44,7 @@ pub struct MessageRow {
     pub received_at: DateTime<Utc>,
     pub persisted_at: DateTime<Utc>,
     pub trace_id: String,
-    // Outbound delivery (NULL / 0 for inbound messages).
+    // NULL / 0 for inbound messages.
     pub delivery_status: Option<String>,
     pub delivery_attempts: i32,
     pub delivery_version: i32,

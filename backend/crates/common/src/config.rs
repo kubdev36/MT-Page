@@ -1,51 +1,16 @@
-//! Configuration from environment variables (optionally a `.env` file).
-//! Every value has a local default so `cargo run` works right after `docker compose up`.
-
 use std::{fmt, str::FromStr, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
-/// How messages reach PostgreSQL and the UI (Engineering Brief section 5).
-/// Mode A (one transaction per message) was removed after the POC comparison (ADR-007).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProcessingMode {
-    /// B: micro-batch + bulk insert; the UI shows a message after its commit.
-    Batch,
-    /// C: realtime via Redis first, batch write to PG in parallel.
-    WriteBehind,
-}
-
-impl FromStr for ProcessingMode {
-    type Err = anyhow::Error;
-    fn from_str(s: &str) -> Result<Self> {
-        match s {
-            "baseline" => bail!("PROCESSING_MODE=baseline (mode A) was removed, use write-behind or batch (ADR-007)"),
-            "batch" => Ok(Self::Batch),
-            "write-behind" => Ok(Self::WriteBehind),
-            other => bail!("PROCESSING_MODE must be write-behind | batch, got '{other}'"),
-        }
-    }
-}
-
-impl fmt::Display for ProcessingMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Batch => "batch",
-            Self::WriteBehind => "write-behind",
-        })
-    }
-}
-
-/// How a worker learns that a new job was enqueued (benchmark-results section 8).
+/// How a worker learns that a new job was enqueued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum QueueWakeup {
-    /// API publishes a hint on Redis after the enqueue commit; the apalis NOTIFY trigger is disabled.
-    /// Removes the global NOTIFY lock every webhook commit had to take.
+    /// Redis hint after the enqueue commit; the apalis NOTIFY trigger is disabled to avoid
+    /// the global NOTIFY lock on every webhook commit.
     Redis,
-    /// Apalis default: a per-row trigger on `apalis.jobs` calls NOTIFY (global lock at commit).
+    /// Apalis default: per-row NOTIFY trigger on `apalis.jobs` (global lock at commit).
     Notify,
 }
 
@@ -74,66 +39,51 @@ pub struct AppConfig {
     pub database_url: String,
     pub redis_url: String,
     pub api_bind: String,
-    pub processing_mode: ProcessingMode,
-    /// Channels the mock webhook accepts and the UI may subscribe to (channel scope).
     pub mock_channels: Vec<String>,
 
-    /// Max PG connections per process.
     pub pg_max_connections: u32,
-    /// How long a request waits for a free PG connection before failing.
-    /// Short on purpose: when PG is down the webhook must answer 503 fast (ADR-001 rule 7).
+    /// Short on purpose: when PG is down the webhook must answer 503 fast (ADR-001).
     pub pg_acquire_timeout: Duration,
 
-    /// Apalis worker heartbeat; orphan timeout = heartbeat * missed (ADR-001 rule 6).
+    /// Orphan timeout = heartbeat * missed (ADR-001).
     pub queue_heartbeat: Duration,
     pub queue_missed_heartbeats: usize,
-    /// How many jobs one fetch claims.
     pub queue_fetch_batch: usize,
     pub queue_max_attempts: usize,
-    /// Wake-up path for workers; the API also sets the NOTIFY trigger to match at startup.
+    /// The API also sets the NOTIFY trigger to match at startup.
     pub queue_wakeup: QueueWakeup,
-    /// Workers fetch at least this often even without a wake-up (lost hint, Redis down).
+    /// Fallback poll when a wake-up hint is lost or Redis is down.
     pub queue_poll: Duration,
-    /// Cleanup of `apalis.jobs` (apalis never deletes finished jobs; a day of load = 400k rows, slower ingest).
     /// Done jobs older than this are deleted. Must exceed how long any channel may retry a webhook.
     pub jobs_retention: Duration,
-    /// How often the worker runs the cleanup. Zero = disabled.
+    /// Zero = disabled.
     pub jobs_cleanup_interval: Duration,
-    /// Rows per DELETE (short transactions, no long lock on the queue table).
     pub jobs_cleanup_batch: i64,
-    /// Published outbox events older than this are deleted by the same cleanup round (ADR-008).
-    /// Nothing reads a published event again (the UI reloads over REST), so this only bounds how
-    /// far back the delivery log can be inspected. Zero = never delete.
+    /// Published outbox events older than this are deleted (ADR-008). Zero = never delete.
     pub outbox_retention: Duration,
-    /// Max jobs in flight in one worker process.
     pub worker_concurrency: usize,
 
-    /// Micro-batch limits (mode B/C).
+    /// Micro-batch limits: a batch is written when the first one is reached.
     pub batch_size: usize,
     pub flush_interval: Duration,
     pub batch_max_bytes: usize,
 
-    /// Agent replies (ADR-009). Base URL of the platform send API (mock: `mtm-sim platform`).
+    /// Agent replies (ADR-009).
     pub platform_url: String,
-    /// Timeout of one send request. Must stay well below the claim timeout (30 s), otherwise a slow
-    /// request could be claimed again while still in flight.
+    /// Must stay well below the claim timeout (30 s), or an in-flight request could be claimed again.
     pub platform_timeout: Duration,
-    /// Send attempts before a reply is marked failed (transient errors only; a 4xx fails at once).
+    /// Transient errors only; a 4xx fails at once.
     pub outbound_max_attempts: i32,
-    /// Replies claimed and sent concurrently per round (at most one per conversation).
     pub outbound_batch: i64,
-    /// The sender looks for due replies at least this often (the API also wakes it over Redis).
     pub outbound_poll: Duration,
 }
 
 impl AppConfig {
-    /// Load `.env` if present, then read the environment.
     pub fn load() -> Result<Self> {
         let _ = dotenvy::dotenv();
         Self::from_lookup(|k| std::env::var(k).ok())
     }
 
-    /// Testable core: `lookup` returns the raw value of a variable.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let get = |key: &str, default: &str| lookup(key).unwrap_or_else(|| default.to_string());
         fn num<T: FromStr>(key: &str, raw: String) -> Result<T>
@@ -143,12 +93,15 @@ impl AppConfig {
             raw.parse::<T>().with_context(|| format!("{key}='{raw}' is not a valid number"))
         }
 
+        // Only write-behind remains (ADR-010): fail loudly rather than silently ignore an old setting.
+        if let Some(mode) = lookup("PROCESSING_MODE").filter(|m| m != "write-behind") {
+            bail!("PROCESSING_MODE='{mode}' is no longer supported: the only mode is write-behind (ADR-010); unset it");
+        }
+
         let cfg = Self {
             database_url: get("DATABASE_URL", "postgres://poc:poc@127.0.0.1:55432/mtmpage"),
             redis_url: get("REDIS_URL", "redis://127.0.0.1:56379"),
             api_bind: get("API_BIND", "127.0.0.1:3001"),
-            // C: B persistence + early display from the Redis pending cache (ADR-007).
-            processing_mode: get("PROCESSING_MODE", "write-behind").parse()?,
             mock_channels: get("MOCK_CHANNELS", "oa-test-001,oa-test-002,oa-test-003")
                 .split(',')
                 .map(|s| s.trim().to_string())
@@ -171,14 +124,12 @@ impl AppConfig {
             queue_max_attempts: num("QUEUE_MAX_ATTEMPTS", get("QUEUE_MAX_ATTEMPTS", "10"))?,
             queue_wakeup: get("QUEUE_WAKEUP", "redis").parse()?,
             queue_poll: Duration::from_millis(num("QUEUE_POLL_MS", get("QUEUE_POLL_MS", "200"))?),
-            // 7 days.
             jobs_retention: Duration::from_secs(num("JOBS_RETENTION_SECS", get("JOBS_RETENTION_SECS", "604800"))?),
             jobs_cleanup_interval: Duration::from_secs(num(
                 "JOBS_CLEANUP_INTERVAL_SECS",
                 get("JOBS_CLEANUP_INTERVAL_SECS", "3600"),
             )?),
             jobs_cleanup_batch: num("JOBS_CLEANUP_BATCH", get("JOBS_CLEANUP_BATCH", "5000"))?,
-            // 7 days.
             outbox_retention: Duration::from_secs(num(
                 "OUTBOX_RETENTION_SECS",
                 get("OUTBOX_RETENTION_SECS", "604800"),
@@ -213,13 +164,11 @@ impl AppConfig {
         if self.outbound_max_attempts < 1 || self.outbound_batch < 1 || self.outbound_poll.is_zero() {
             bail!("OUTBOUND_MAX_ATTEMPTS, OUTBOUND_BATCH and OUTBOUND_POLL_MS must be > 0");
         }
-        // The sender claims a reply again after 30 s without a result (database::outbound::CLAIM_TIMEOUT_SECS):
-        // one request must always end well before that.
+        // A reply is re-claimed after 30 s (database::outbound::CLAIM_TIMEOUT_SECS); a request must end well before.
         if self.platform_timeout.is_zero() || self.platform_timeout > Duration::from_secs(20) {
             bail!("PLATFORM_TIMEOUT_MS must be between 1 and 20000 (the claim timeout is 30 s)");
         }
-        // Keep a Done job at least as long as the orphan timeout, so retention can never be shorter
-        // than the window in which apalis may still be finishing it.
+        // Retention must cover the orphan window in which apalis may still be finishing a job.
         let orphan = self.queue_heartbeat * self.queue_missed_heartbeats as u32;
         if self.jobs_retention < orphan {
             bail!("JOBS_RETENTION_SECS must be >= the orphan timeout ({}s)", orphan.as_secs());
@@ -236,7 +185,6 @@ impl AppConfig {
         Ok(())
     }
 
-    /// Database URL with the password hidden, safe to log.
     pub fn database_url_redacted(&self) -> String {
         redact_url(&self.database_url)
     }
@@ -263,24 +211,24 @@ mod tests {
     #[test]
     fn defaults_load_without_env() {
         let cfg = AppConfig::from_lookup(|_| None).expect("defaults must be valid");
-        assert_eq!(cfg.processing_mode, ProcessingMode::WriteBehind);
         assert_eq!(cfg.mock_channels.len(), 3);
         assert_eq!(cfg.pg_acquire_timeout, Duration::from_millis(1000));
         assert_eq!(cfg.api_bind, "127.0.0.1:3001");
     }
 
     #[test]
-    fn rejects_unknown_mode() {
-        let err = AppConfig::from_lookup(|k| (k == "PROCESSING_MODE").then(|| "fast".to_string()))
-            .unwrap_err();
-        assert!(err.to_string().contains("PROCESSING_MODE"));
+    fn removed_modes_are_rejected_with_a_hint() {
+        for mode in ["batch", "baseline", "fast"] {
+            let err = AppConfig::from_lookup(|k| (k == "PROCESSING_MODE").then(|| mode.to_string()))
+                .unwrap_err();
+            assert!(err.to_string().contains("ADR-010"), "{mode}: {err}");
+        }
     }
 
     #[test]
-    fn removed_mode_a_is_rejected_with_a_hint() {
-        let err = AppConfig::from_lookup(|k| (k == "PROCESSING_MODE").then(|| "baseline".to_string()))
-            .unwrap_err();
-        assert!(err.to_string().contains("ADR-007"));
+    fn write_behind_is_still_accepted() {
+        AppConfig::from_lookup(|k| (k == "PROCESSING_MODE").then(|| "write-behind".to_string()))
+            .expect("the remaining mode must still load");
     }
 
     #[test]

@@ -22,11 +22,9 @@ export const qk = {
 };
 
 /**
- * Realtime is a hint, REST is the truth:
- *  - every event is upserted by key (conversation channel+external id / message.messageKey), so duplicates are harmless;
- *  - a message only moves forward (pending -> persisted): events may arrive in any order;
- *  - after any reconnect or a `resync` event we refetch everything over REST,
- *    because Redis Pub/Sub does not replay what we missed while disconnected.
+ * Realtime is a hint, REST is the truth: events are upserted by key (duplicates are harmless) and never move
+ * a message backwards (any order is fine); after a reconnect or `resync` we refetch over REST, because Redis
+ * Pub/Sub does not replay what was missed.
  */
 export function useRealtime() {
   const qc = useQueryClient();
@@ -80,16 +78,13 @@ function resync(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ["messages"] });
 }
 
-/**
- * Insert or replace a message in a loaded timeline, never moving it backwards (persisted -> pending,
- * or an older delivery version of an agent reply). Also used for the optimistic reply bubble.
- */
+/** Upsert into a loaded timeline, never moving a message backwards (see isNewer). */
 export function upsertTimeline(qc: QueryClient, conversationId: number, message: MessageDto) {
   qc.setQueryData<InfiniteData<Page<MessageDto>>>(qk.messages(conversationId), (old) => {
     if (!old) return old;
     const current = old.pages.flatMap((p) => p.items).find((m) => m.messageKey === message.messageKey);
     if (current) {
-      if (!isNewer(message, current)) return old; // late event: ignore
+      if (!isNewer(message, current)) return old;
       return {
         ...old,
         pages: old.pages.map((p) => ({
@@ -104,8 +99,7 @@ export function upsertTimeline(qc: QueryClient, conversationId: number, message:
 }
 
 function applyMessage(qc: QueryClient, message: MessageDto, conversation: ConversationDto) {
-  // Conversation list: replace by key (server state is authoritative, it already has unread/last message).
-  // Also drops a provisional (negative id) entry of the same conversation (mode C).
+  // Replace by channel + external id (server state is authoritative); this also drops the provisional entry.
   const key = convKey(conversation);
   qc.setQueryData<Page<ConversationDto>>(qk.conversations, (old) => {
     if (!old) return old;
@@ -118,7 +112,7 @@ function applyMessage(qc: QueryClient, message: MessageDto, conversation: Conver
   upsertTimeline(qc, conversation.id, message);
 }
 
-/** Mode C: show the message now; its persisted event replaces it (same messageKey) after the DB commit. */
+/** Show the message now; its persisted event replaces it (same messageKey) after the DB commit. */
 function applyPending(qc: QueryClient, message: MessageDto) {
   const key = convKey(message);
   let conversationId = provisionalId(message.channelId, message.externalConversationId);

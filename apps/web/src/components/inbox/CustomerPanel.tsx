@@ -13,7 +13,6 @@ const TABS: [TabKey, string][] = [
   ["tech", "Kỹ thuật"],
 ];
 
-/** Right panel. "Kỹ thuật" is POC-only: shows the pipeline data behind the newest message for the demo. */
 export function CustomerPanel({ conversation: c }: { conversation: ConversationDto }) {
   const [tab, setTab] = useState<TabKey>("customer");
   return (

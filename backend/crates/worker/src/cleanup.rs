@@ -1,17 +1,6 @@
-//! Periodic cleanup of tables that only grow. Apalis never deletes finished jobs: after one day
-//! of tests `apalis.jobs` held 428k rows (614 MB) and webhook ingest got measurably slower
-//! (benchmark-results section 9). The outbox keeps every published event the same way
-//! (920 MB for 567k messages, benchmark-results section 11).
-//!
-//! Every `JOBS_CLEANUP_INTERVAL_SECS`:
-//! 1. delete `Done` jobs older than `JOBS_RETENTION_SECS`, `JOBS_CLEANUP_BATCH` rows per transaction,
-//!    oldest first, until nothing is left (rules and safety argument in `queue::delete_done_jobs`);
-//! 2. delete dead worker rows no job references any more;
-//! 3. delete published outbox events older than `OUTBOX_RETENTION_SECS`, same batching
-//!    (`database::outbox::delete_published`, ADR-008). Unpublished events are never touched.
-//!
-//! Several worker processes may run this: a transaction-level advisory lock lets one clean, the
-//! others skip the round. Errors are logged and retried next round; they never stop the worker.
+//! Periodic cleanup of old Done jobs, dead worker rows and published outbox events (ADR-008);
+//! apalis never deletes finished jobs. Unpublished events are never touched.
+//! An advisory lock lets one worker process clean per round; the others skip it.
 
 use std::time::{Duration, Instant};
 
@@ -19,7 +8,6 @@ use common::AppConfig;
 use sqlx::PgPool;
 use tokio::sync::watch;
 
-/// First round shortly after start, not immediately: startup is busy enough (recovery, backlog).
 const FIRST_DELAY: Duration = Duration::from_secs(5);
 /// Pause between batches so the cleanup never competes hard with ingest.
 const BATCH_PAUSE: Duration = Duration::from_millis(50);
@@ -81,9 +69,7 @@ async fn round(pool: &PgPool, cfg: &AppConfig, shutdown: &watch::Receiver<bool>)
     Ok(())
 }
 
-/// Call `delete_batch` until a batch deletes fewer than `limit` rows (nothing old is left) or the
-/// worker shuts down, pausing between batches. Returns (rows deleted, batches), or `None` when the
-/// first batch found the lock held by another process.
+/// Returns (rows deleted, batches), or `None` when the first batch found the lock held by another process.
 async fn drain<F, Fut>(
     shutdown: &watch::Receiver<bool>,
     limit: i64,

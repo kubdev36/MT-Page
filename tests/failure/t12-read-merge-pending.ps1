@@ -1,15 +1,8 @@
-# T12 (mode C): read merge between PostgreSQL and the Redis pending cache.
-# With the worker stopped, accepted messages exist only as durable queue jobs + Redis pending entries
-# (not in the business tables). A client that loads the page (F5) must already see them over REST,
-# state=pending, including conversations that are not in PG yet (provisional negative id).
-# After the worker starts: every message persisted, REST shows no pending, nothing of the run is left
-# in the Redis pending hash.
+# T12: with the worker stopped, accepted messages exist only as queue jobs + Redis pending entries; REST must
+# already return them as state=pending, including conversations not in PG yet (provisional negative id).
+# PASS when, after the worker starts, all are persisted, REST shows no pending and the Redis pending hash is empty for the run.
 param([int]$Count = 200, [int]$Conversations = 10)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
-if ($env:PROCESSING_MODE -ne "write-behind") {
-    Write-Host "T12 needs mode write-behind: .\tests\run-all.ps1 -Mode write-behind" -ForegroundColor Yellow
-    Write-Result "T12" $false
-}
 Wait-Ready
 $run = New-RunId "t12"
 

@@ -1,11 +1,6 @@
-//! Agent replies (ADR-009): `mtm-sim reply` sends replies like the inbox UI does, `mtm-sim verify-out`
-//! checks them against PostgreSQL and the mock platform.
-//!
-//! reply: replies go to the conversations of an earlier `send --run <run>`, round-robin. Within one
-//! conversation they are posted one after the other (like one agent typing), conversations in
-//! parallel. Each reply has a fixed clientMessageId `<tag>-r<i>`; `--dup-each K` posts it K more
-//! times at once (double click), and 503 / network errors are retried with the SAME id.
-//! Writes `runs/<run>/replies-<tag>.txt`: `clientMessageId,conversationId,order` per accepted reply.
+//! Agent replies (ADR-009). `reply` posts sequentially within a conversation (conversations in
+//! parallel), retrying with the SAME clientMessageId; writes `runs/<run>/replies-<tag>.txt`.
+//! `verify-out` checks PostgreSQL against the mock platform.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -19,7 +14,6 @@ use sqlx::PgPool;
 
 use crate::run_dir;
 
-/// Polite agent answers for the demo (made up, no real data).
 const REPLY_TEXTS: &[&str] = &[
     "Dạ shop chào anh/chị ạ",
     "Dạ máy còn hàng màu xanh ạ",
@@ -113,7 +107,6 @@ pub async fn reply(api: &str, args: ReplyArgs) -> anyhow::Result<()> {
             let mut tally = Tally::default();
             let mut accepted = Vec::new();
             for p in list {
-                // The first post and its duplicates go out together (double click).
                 let posts = (0..=dup_each).map(|_| post_with_retry(&client, &api, &p));
                 let results = futures::future::join_all(posts).await;
                 let mut ok = false;
@@ -249,7 +242,7 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
         })
         .collect();
 
-    // 1. Wait until nothing of the batch is still sending and every event is published.
+    // Judge only once nothing of the batch is still sending and every event is published.
     let started = Instant::now();
     let (sending, unpublished) = loop {
         let (sending, unpublished): (i64, i64) = sqlx::query_as(
@@ -267,7 +260,6 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
     };
     println!("drained after {:.1}s (sending={sending}, unpublished events={unpublished})", started.elapsed().as_secs_f64());
 
-    // 2. Database side.
     let rows: Vec<OutRow> = sqlx::query_as(
         "SELECT external_message_id, channel_id, conversation_id, delivery_status, delivery_attempts, provider_message_id
          FROM messages WHERE external_message_id LIKE $1 ORDER BY conversation_id, sent_at, id",
@@ -297,7 +289,6 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
     .fetch_one(&pool)
     .await?;
 
-    // 3. Platform side: what customers received.
     let url = format!("{}/deliveries?contains=out-{tag}-r", args.platform.trim_end_matches('/'));
     let platform: serde_json::Value = reqwest::get(&url).await.context("platform /deliveries")?.json().await?;
     let items = platform["items"].as_array().cloned().unwrap_or_default();

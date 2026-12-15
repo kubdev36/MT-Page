@@ -5,7 +5,6 @@ param([string]$TraceId, [string]$MessageId)
 . "$PSScriptRoot\lib.ps1"
 if (-not $TraceId -and -not $MessageId) { Write-Host "usage: trace.ps1 <trace_id> | -MessageId <external message id>"; exit 1 }
 
-# Find the trace id from the message id if needed (webhook log has both).
 if (-not $TraceId) {
     $hit = Get-Content "$Logs\api.out.log" | Select-String "`"message_id`":`"$MessageId`"" | Select-Object -First 1
     if (-not $hit) { Write-Host "message $MessageId not found in api log"; exit 1 }

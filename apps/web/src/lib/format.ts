@@ -1,5 +1,3 @@
-// Display helpers for the inbox (vi-VN).
-
 const PALETTE = ["bg-sky-500", "bg-emerald-500", "bg-amber-500", "bg-rose-500", "bg-violet-500", "bg-teal-500", "bg-orange-500", "bg-indigo-500"];
 
 function hash(s: string) {
@@ -8,7 +6,6 @@ function hash(s: string) {
   return h;
 }
 
-/** Stable avatar colour per customer id. */
 export function avatarColor(id: string) {
   return PALETTE[hash(id) % PALETTE.length];
 }
@@ -21,12 +18,10 @@ export function initials(name: string) {
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? last[0] : "")).toUpperCase();
 }
 
-/** Mock channels stand in for Zalo OA pages in the POC. */
 export function channelLabel(channelId: string) {
   return `Zalo OA giả lập · ${channelId}`;
 }
 
-/** "vừa xong", "5 phút trước", "2 giờ trước", "3 ngày trước". */
 export function relativeTime(iso: string | null, now = Date.now()) {
   if (!iso) return "";
   const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));

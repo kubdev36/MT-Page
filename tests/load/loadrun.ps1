@@ -1,8 +1,6 @@
-# Shared helper for the measurement scripts (dot-source after scripts\lib.ps1):
-#   Invoke-LoadRun -Mode batch -Rate 50 -Count 1500 [-WorkerEnv @{ BATCH_SIZE = "200" }]
-# One run = restart the worker with the given settings, reset PG statistics, start a WebSocket client,
-# send at a constant rate, wait until queue + outbox are drained, snapshot the PG load per category
-# (before verify/stages add their own queries), then verify and compute the stage breakdown.
+# Benchmark helper, dot-source after scripts\lib.ps1:
+#   Invoke-LoadRun -Rate 50 -Count 1500 [-WorkerEnv @{ BATCH_SIZE = "200" }]
+# The PG load is snapshotted once drained, before verify/stages add their own queries.
 # Our own monitoring queries carry the comment /* bench */ and are excluded from the PG load.
 
 function Reset-PgLoad {
@@ -13,7 +11,6 @@ function Reset-PgLoad {
     [pscustomobject]@{ Commits = [long]$p[0]; Rows = [long]$p[1]; Wal = [decimal]$p[2] }
 }
 
-# PG work since Reset-PgLoad, per category of statement (pg_stat_statements) + database totals.
 function Get-PgLoad($Before, [int]$Messages) {
     Start-Sleep 2   # PG flushes per-backend stats at most once per second
     $sql = @"
@@ -65,14 +62,13 @@ function ConvertFrom-Stages([string]$Text) {
     }
 }
 
-function Invoke-LoadRun([string]$Mode, [int]$Rate, [int]$Count, [hashtable]$WorkerEnv = @{}, [int]$Conversations = 50, [string]$Tag = "") {
-    $env:PROCESSING_MODE = $Mode
-    # API restarted too: in mode C it writes the pending cache (and a fresh api.out.log for the stages).
+function Invoke-LoadRun([int]$Rate, [int]$Count, [hashtable]$WorkerEnv = @{}, [int]$Conversations = 50, [string]$Tag = "") {
+    # API restarted too: a fresh api.out.log for the stages.
     Stop-Backend
     Start-Sleep -Milliseconds 500
     Start-Api | Out-Null
     Wait-Ready
-    $label = if ($Tag) { $Tag } else { $Mode }
+    $label = if ($Tag) { $Tag } else { "default" }
     Start-Worker "lr-$label" $WorkerEnv | Out-Null
     Start-Sleep 3
     $run = New-RunId "lr-$label"
@@ -84,7 +80,7 @@ function Invoke-LoadRun([string]$Mode, [int]$Rate, [int]$Count, [hashtable]$Work
         Set-Location $dir
         & "$bin\mtm-sim.exe" listen --run $run --expect $count --seconds $secs 2>&1
     }
-    Start-Sleep 1
+    Wait-Listener $listener
     Push-Location $Backend
     $send = (& "$Bin\mtm-sim.exe" send --run $run --count $Count --rate $Rate --conversations $Conversations --concurrency 128 2>&1 | ForEach-Object { "$_" }) -join "`n"
     Pop-Location
@@ -100,7 +96,7 @@ function Invoke-LoadRun([string]$Mode, [int]$Rate, [int]$Count, [hashtable]$Work
     if (-not $ok) { Write-Host $verify; Write-Host $listen }
     $hook = [regex]::Match($send, "webhook latency \(200\) p50=([\d.]+)ms p95=([\d.]+)ms")
     [pscustomobject]@{
-        Label = $label; Mode = $Mode; Rate = $Rate; Run = $run; Result = if ($ok) { "PASS" } else { "FAIL" }
+        Label = $label; Rate = $Rate; Run = $run; Result = if ($ok) { "PASS" } else { "FAIL" }
         HookP95 = if ($hook.Success) { [double]$hook.Groups[2].Value } else { [double]::NaN }
         Stages = $stages; StagesText = $stagesText; Load = $load
     }

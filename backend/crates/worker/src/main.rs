@@ -1,13 +1,5 @@
-//! MTMPage worker: consumes the `ingest` queue.
-//!
-//! Runs three things in one process:
-//! - the apalis worker for the `ingest` queue (handler in `ingest.rs`)
-//! - the outbox dispatcher (PG outbox -> Redis Pub/Sub, `dispatcher.rs`)
-//! - the outbound sender (agent replies -> platform, `sender.rs`, ADR-009)
-//!
-//! Supervisor loop: an apalis worker goes `Dead` and exits on the first failed fetch
-//! (e.g. PG restart). We rebuild it after a backoff, always with a NEW name (ADR-001 rule 1),
-//! so jobs claimed by the dead instance are recovered by the orphan timeout.
+//! Supervisor: an apalis worker goes `Dead` on the first failed fetch (e.g. PG restart). We rebuild
+//! it after a backoff with a NEW name (ADR-001 rule 1), so its claimed jobs are recovered by the orphan timeout.
 
 mod batch;
 mod cleanup;
@@ -21,7 +13,7 @@ use std::{sync::Arc, time::Duration};
 use anyhow::{Context, Result};
 use apalis::prelude::*;
 use apalis_postgres::PgPool;
-use common::{AppConfig, ProcessingMode};
+use common::AppConfig;
 use tokio::sync::{Notify, watch};
 
 use crate::ingest::{IngestDeps, handle_ingest};
@@ -34,17 +26,13 @@ async fn main() -> Result<()> {
     common::telemetry::init("worker");
     let cfg = AppConfig::load()?;
 
-    // Lazy pool: the process starts even if PG is down; the supervisor retries until it is back.
+    // Lazy: the process starts even if PG is down; the supervisor retries until it is back.
     let pool = database::connect_lazy(&cfg)?;
     let redis = redis::Client::open(cfg.redis_url.as_str()).context("invalid REDIS_URL")?;
 
     let outbox_notify = Arc::new(Notify::new());
-    // Both modes persist with micro-batches (job Done only after COMMIT). Mode C additionally lets
-    // the API show messages early from the Redis pending cache; the worker clears it after each commit.
-    let pending = match cfg.processing_mode {
-        ProcessingMode::Batch => None,
-        ProcessingMode::WriteBehind => Some(Arc::new(realtime::PendingStore::new(redis.clone()))),
-    };
+    // Write-behind (ADR-004, ADR-010): the pending cache is cleared only after each COMMIT.
+    let pending = Arc::new(realtime::PendingStore::new(redis.clone()));
     let batch = batch::spawn(pool.clone(), batch::BatchLimits::from_config(&cfg), outbox_notify.clone(), pending);
     let fault_sleep_after_commit = std::env::var("FAULT_SLEEP_AFTER_COMMIT_MS")
         .ok()
@@ -56,7 +44,6 @@ async fn main() -> Result<()> {
     }
     let deps = IngestDeps { batch, fault_sleep_after_commit };
 
-    // Ctrl+C flips this flag; the running worker instance and the backoff sleep both watch it.
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
@@ -64,17 +51,15 @@ async fn main() -> Result<()> {
             let _ = shutdown_tx.send(true);
         }
     });
-    // Process-wide wake source (Redis hint or PG LISTEN); survives worker instance restarts.
+    // Process-wide, survives worker instance restarts.
     let wake = wakeup::spawn_source(&cfg, redis.clone(), pool.clone());
 
-    // The dispatcher lives for the whole process, independent of worker instance restarts.
     let outbox_notify_for_sender = outbox_notify.clone();
     let redis_for_sender = redis.clone();
     tokio::spawn(dispatcher::run(pool.clone(), redis, outbox_notify, shutdown_rx.clone()));
-    // Delete old Done jobs and dead worker rows (apalis keeps them forever).
     tokio::spawn(cleanup::run(pool.clone(), cfg.clone(), shutdown_rx.clone()));
 
-    // Agent replies -> platform (ADR-009). Woken by the API over Redis, polls as a fallback.
+    // Agent replies (ADR-009): woken over Redis, polls as a fallback when a hint is lost.
     let fault_sleep_after_send = std::env::var("FAULT_SLEEP_AFTER_SEND_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
@@ -100,7 +85,6 @@ async fn main() -> Result<()> {
             Ok(()) => tracing::warn!(stage = "supervisor", "worker instance exited without error"),
             Err(e) => tracing::error!(stage = "supervisor", error = %format!("{e:#}"), "worker instance died"),
         }
-        // An instance that ran for a while was healthy: restart quickly next time.
         if started.elapsed() > BACKOFF_MAX {
             backoff = BACKOFF_START;
         }
@@ -117,7 +101,6 @@ async fn main() -> Result<()> {
     }
 }
 
-/// Build and run one apalis worker instance until it stops or dies.
 async fn run_instance(
     pool: &PgPool,
     cfg: &AppConfig,
@@ -129,7 +112,6 @@ async fn run_instance(
     database::ping(pool, Duration::from_secs(2)).await?;
 
     let worker_name = queue::unique_worker_name("ingest");
-    // Fetch on a wake-up hint or every QUEUE_POLL_MS, whichever comes first (see wakeup.rs).
     let storage = PollWith::new(
         queue::ingest_storage(pool, cfg),
         StreamStrategy::new(wakeup::stream(wake, cfg.queue_poll)),
@@ -137,7 +119,6 @@ async fn run_instance(
     tracing::info!(
         stage = "startup",
         worker_id = %worker_name,
-        mode = %cfg.processing_mode,
         queue_wakeup = %cfg.queue_wakeup,
         queue_poll_ms = cfg.queue_poll.as_millis() as u64,
         concurrency = cfg.worker_concurrency,
@@ -155,8 +136,7 @@ async fn run_instance(
         .on_event(log_worker_event)
         .build(handle_ingest);
 
-    // Graceful stop: stop claiming; apalis re-enqueues claimed-but-unstarted jobs on close.
-    // Jobs of a killed process are recovered by the orphan timeout instead.
+    // Graceful stop re-enqueues claimed-but-unstarted jobs; a killed process relies on the orphan timeout.
     let stop_ctx = ctx.clone();
     let stopper = tokio::spawn(async move {
         if shutdown.wait_for(|stop| *stop).await.is_ok() {

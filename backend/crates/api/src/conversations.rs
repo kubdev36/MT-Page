@@ -1,6 +1,3 @@
-//! REST read side: list conversations, history page, mock read.
-//! Used by the UI on load, after F5 and after every WebSocket reconnect (resync).
-
 use actix_web::{HttpResponse, get, post, web};
 use database::read::{MessageCursor, list_conversations, list_messages, mark_read};
 use serde::{Deserialize, Serialize};
@@ -43,13 +40,9 @@ async fn conversations(state: web::Data<AppState>, q: web::Query<ScopeQuery>) ->
         Ok(items) => items,
         Err(e) => return db_error("conversations.list", e),
     };
-    // Mode C: merge Redis pending messages (read merge).
-    let items = match &state.pending {
-        Some(store) => match read_merge::merge_conversations(&state.pg, store, &scope, items).await {
-            Ok(items) => items,
-            Err(e) => return db_error("conversations.read_merge", e),
-        },
-        None => items,
+    let items = match read_merge::merge_conversations(&state.pg, &state.pending, &scope, items).await {
+        Ok(items) => items,
+        Err(e) => return db_error("conversations.read_merge", e),
     };
     HttpResponse::Ok().json(Page { items, next_cursor: None })
 }
@@ -74,11 +67,9 @@ async fn messages(
     let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     let id = path.into_inner();
 
-    // Mode C: a negative id is a provisional conversation (only pending messages, not in PG yet).
-    // After it is committed this returns an empty page; the client switches to the real conversation.
+    // Negative id = provisional conversation; empty once committed (the client switches to the real one).
     if id < 0 {
-        let Some(store) = &state.pending else { return not_found() };
-        return match read_merge::pending_for_conversation(&state.pg, store, &scope, id).await {
+        return match read_merge::pending_for_conversation(&state.pg, &state.pending, &scope, id).await {
             Ok(items) => HttpResponse::Ok().json(Page { items, next_cursor: None }),
             Err(e) => db_error("messages.read_merge", e),
         };
@@ -89,13 +80,13 @@ async fn messages(
         Ok(None) => return not_found(),
         Err(e) => return db_error("messages.list", e),
     };
-    // Mode C: pending messages are the newest, so they belong to the first page only.
-    let items = match (&state.pending, before) {
-        (Some(store), None) => match read_merge::pending_for_conversation(&state.pg, store, &scope, id).await {
+    // Pending messages are the newest, so they belong to the first page only.
+    let items = match before {
+        None => match read_merge::pending_for_conversation(&state.pg, &state.pending, &scope, id).await {
             Ok(pending) => read_merge::merge_page(page.items, pending),
             Err(e) => return db_error("messages.read_merge", e),
         },
-        _ => page.items,
+        Some(_) => page.items,
     };
     HttpResponse::Ok().json(Page { items, next_cursor: page.next_cursor })
 }

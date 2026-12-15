@@ -1,18 +1,9 @@
-# T17: outbox cleanup (worker/src/cleanup.rs, database::outbox::delete_published, ADR-008) deletes
-# only published events older than the retention, and nothing is lost or delivered twice.
-# 1. Send $Count messages, let them persist and publish.
-# 2. Add probe events the cleanup must NOT touch: an old UNPUBLISHED event (claimed far in the future,
-#    so the dispatcher never sends it) and an event published "later" than the retention window.
-# 3. Restart the worker with OUTBOX_RETENTION_SECS=10 and JOBS_RETENTION_SECS=10, small batches, a fast
-#    interval; wait until the run's events AND jobs are gone.
-# 4. Check: messages untouched, probes kept, several batches used.
-# 5. Replay the same messages. Their jobs are gone too, so the queue accepts them as new and the worker
-#    processes them again (worst case): the messages unique key must stop them, no event comes back.
-# 6. Send a fresh run: it is stored and published normally after the cleanup.
+# T17: outbox cleanup deletes only published events older than the retention: an old unpublished probe (claimed
+# in the future so it is never sent) and a recent one stay, messages are untouched, several batches are used.
+# Replaying the same messages (jobs gone too) adds no message and no event; a fresh run afterwards still publishes.
 param([int]$Count = 500, [int]$Batch = 100)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
-$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "write-behind" }
 $run = New-RunId "t17"
 $probe = "t17-probe"
 
@@ -22,7 +13,7 @@ function Get-RunEvents([string]$R) {
     [int](Invoke-Psql "SELECT count(*) FROM outbox_events o JOIN messages m ON m.id = o.message_id WHERE m.external_message_id LIKE '$R-%'")
 }
 
-Write-Step "T17 ${run} (mode=$mode): send $Count messages, let them persist and publish"
+Write-Step "T17 ${run}: send $Count messages, let them persist and publish"
 $ok1 = Invoke-Sim @("send", "--run", $run, "--count", $Count, "--rate", 200, "--conversations", 10)
 $ok1 = $ok1 -and (Invoke-Sim @("verify", "--run", $run, "--wait", 60))
 $msgsBefore = Get-RunMessages $run
@@ -62,7 +53,7 @@ $replay = (& "$Bin\mtm-sim.exe" send --run $run --count $Count --rate 200 --conv
 Pop-Location
 Write-Host $replay
 $newOnReplay = [int]([regex]::Match($replay, "200 new=(\d+)").Groups[1].Value)
-# Wait until the worker has finished every replayed job (Done), then count.
+# Count only after every replayed job is Done, or a late duplicate could go unseen.
 $deadline = (Get-Date).AddSeconds(60)
 do { Start-Sleep 2; $openJobs = Get-RunJobs "AND status <> 'Done'" } while ($openJobs -gt 0 -and (Get-Date) -lt $deadline)
 $doneReplay = Get-RunJobs "AND status = 'Done'"
@@ -76,7 +67,7 @@ $ok2 = Invoke-Sim @("send", "--run", $run2, "--count", 200, "--rate", 200, "--co
 $ok2 = $ok2 -and (Invoke-Sim @("verify", "--run", $run2, "--wait", 60))
 
 Invoke-Psql "DELETE FROM outbox_events WHERE event_type = '$probe'" | Out-Null
-Restart-Worker $mode
+Restart-Worker
 
 $checks = [ordered]@{
     "messages persisted and published before cleanup"        = ($ok1 -and $msgsBefore -eq $Count -and $eventsBefore -eq $Count)

@@ -1,23 +1,16 @@
-# T15: cleanup of apalis.jobs (worker/src/cleanup.rs) deletes only what is safe to delete.
-# 1. Send $Count messages, let them persist (their jobs become Done).
-# 2. Add probe rows the cleanup must NOT touch: an old Failed job (DLQ) and an old Pending job
-#    (job_type t15-probe, so no worker ever fetches them).
-# 3. Restart the worker with a short retention, small batches and a fast interval; wait until the
-#    run's Done jobs are gone.
-# 4. Check: messages untouched, probe rows still there, several batches were used.
-# 5. Replay: send the SAME messages again. Their idempotency keys left with the deleted jobs, so they
-#    are enqueued again; the unique key on messages must stop them: still $Count rows, no duplicate.
+# T15: apalis.jobs cleanup deletes only old Done jobs: an old Failed (DLQ) and an old Pending probe job stay,
+# messages are untouched, several batches are used. Replaying the same messages (their idempotency keys left with
+# the deleted jobs) must still leave $Count rows: the messages unique key stops duplicates.
 param([int]$Count = 500, [int]$Batch = 100)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
-$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "write-behind" }
 $run = New-RunId "t15"
 $probe = "t15-probe"
 
 function Get-RunJobs([string]$Status) { [int](Invoke-Psql "SELECT count(*) FROM apalis.jobs WHERE status = '$Status' AND idempotency_key LIKE '%:$run-%'") }
 function Get-RunMessages { [int](Invoke-Psql "SELECT count(*) FROM messages WHERE external_message_id LIKE '$run-%'") }
 
-Write-Step "T15 ${run} (mode=$mode): send $Count messages and let them persist"
+Write-Step "T15 ${run}: send $Count messages and let them persist"
 $ok1 = Invoke-Sim @("send", "--run", $run, "--count", $Count, "--rate", 200, "--conversations", 10)
 $ok1 = $ok1 -and (Invoke-Sim @("verify", "--run", $run, "--wait", 60))
 $doneBefore = Get-RunJobs "Done"
@@ -54,14 +47,14 @@ $replay = (& "$Bin\mtm-sim.exe" send --run $run --count $Count --rate 200 --conv
 Pop-Location
 Write-Host $replay
 $newOnReplay = [int]([regex]::Match($replay, "200 new=(\d+)").Groups[1].Value)
-# A 503 under load (mode A at 200 req/s) is allowed: the provider would retry. What matters is that no
+# A 503 under load is allowed: the provider would retry. What matters is that no
 # replay was answered as a queue duplicate, i.e. every idempotency key was freed with its job.
 $dupOnReplay = [int]([regex]::Match($replay, "200 duplicate=(\d+)").Groups[1].Value)
 $ok2 = Invoke-Sim @("verify", "--run", $run, "--wait", 60)
 $msgsReplay = Get-RunMessages
 
 Invoke-Psql "DELETE FROM apalis.jobs WHERE job_type = '$probe'" | Out-Null
-Restart-Worker $mode
+Restart-Worker
 
 $checks = [ordered]@{
     "messages persisted before cleanup"                          = ($ok1 -and $doneBefore -eq $Count -and $msgsBefore -eq $Count)

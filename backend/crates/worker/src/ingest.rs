@@ -1,10 +1,5 @@
-//! Job handler for the `ingest` queue.
-//!
-//! Contract with apalis: return `Ok` ONLY after the PostgreSQL transaction committed.
-//! Returning `Ok` earlier would mark the job Done while the message may not be stored.
-//!
-//! The handler hands its message to the micro-batch flusher (`batch.rs`) and waits until the
-//! batch holding it has committed. Mode A (one transaction per message) was removed (ADR-007).
+//! Job handler for the `ingest` queue. Returns `Ok` ONLY after the batch holding the message
+//! committed; returning earlier would mark the job Done while the message may not be stored (ADR-007).
 
 use std::time::{Duration, Instant};
 
@@ -18,13 +13,10 @@ use crate::batch::BatchItem;
 pub const DB_RETRY_DELAYS: [Duration; 3] =
     [Duration::from_millis(100), Duration::from_millis(400), Duration::from_millis(1600)];
 
-/// Dependencies handed to every job through `WorkerBuilder::data`.
 #[derive(Clone)]
 pub struct IngestDeps {
-    /// Sender to the flusher task.
     pub batch: mpsc::Sender<BatchItem>,
-    /// TEST ONLY (fault injection for T03): sleep after COMMIT, before returning Ok.
-    /// Lets a test kill the worker in the window "committed but job not completed".
+    /// TEST ONLY (T03): sleep after COMMIT, before returning Ok, so a test can kill the worker there.
     pub fault_sleep_after_commit: Option<Duration>,
 }
 
@@ -71,7 +63,6 @@ pub async fn handle_ingest(
         tracing::warn!(stage = "fault.after_commit", job_id = %task_id, pause_ms = pause.as_millis() as u64, "FAULT INJECTION: pausing before job completion");
         tokio::time::sleep(pause).await;
     }
-    // Handler is done; apalis acks asynchronously right after (job -> Done in apalis.jobs).
     tracing::info!(stage = "job.done", job_id = %task_id, trace_id = %trace_id, message_key = %message_key);
     Ok(())
 }

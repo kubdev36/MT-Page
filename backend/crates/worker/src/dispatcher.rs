@@ -1,8 +1,5 @@
-//! Outbox dispatcher: `outbox_events` (PG, durable) -> Redis Pub/Sub `mtm:events` (realtime transport).
-//!
-//! Loop: wait for a commit notification (or 500 ms) -> claim a batch -> PUBLISH each -> mark published.
-//! If Redis is down, claimed rows are released and retried later; nothing is lost because the rows
-//! stay in PG, and the UI can always reload over REST.
+//! Outbox dispatcher: PG `outbox_events` -> Redis Pub/Sub. If Redis is down, claimed rows are
+//! released and retried later; nothing is lost because the rows stay in PG.
 
 use std::{sync::Arc, time::Duration};
 
@@ -29,7 +26,6 @@ pub async fn run(pool: PgPool, redis: redis::Client, notify: Arc<Notify>, mut sh
                 return;
             }
         }
-        // Drain everything available before waiting again.
         loop {
             match dispatch_batch(&pool, &mut publisher, &claimer).await {
                 Ok(0) => break,
@@ -44,7 +40,6 @@ pub async fn run(pool: PgPool, redis: redis::Client, notify: Arc<Notify>, mut sh
     }
 }
 
-/// Returns how many events were claimed (0 = nothing to do).
 async fn dispatch_batch(pool: &PgPool, publisher: &mut Publisher, claimer: &str) -> anyhow::Result<usize> {
     let rows = outbox::claim(pool, claimer, CLAIM_BATCH).await?;
     if rows.is_empty() {
@@ -87,7 +82,7 @@ async fn dispatch_batch(pool: &PgPool, publisher: &mut Publisher, claimer: &str)
     outbox::mark_published(pool, &published, &published_at).await?;
     if !failed.is_empty() {
         outbox::release(pool, &failed, &last_error).await?;
-        publisher.reset(); // force a fresh connection next round
+        publisher.reset();
         anyhow::bail!("{} events not published: {last_error}", failed.len());
     }
     Ok(claimed)

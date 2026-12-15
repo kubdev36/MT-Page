@@ -11,7 +11,6 @@ const MENU = [
   { label: "Báo cáo", dropdown: true },
 ];
 
-/** Blue top bar: modules (only "Hội thoại" is in the POC), channel picker, realtime status. */
 export function TopNav({
   unread,
   channels,

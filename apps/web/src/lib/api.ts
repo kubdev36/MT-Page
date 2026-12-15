@@ -15,7 +15,6 @@ export type MessageDto = {
   persistedAt: string | null;
   state: "pending" | "persisted" | "failed";
   traceId: string;
-  /** Agent replies only: delivery to the platform. */
   delivery?: DeliveryDto;
 };
 
@@ -46,9 +45,9 @@ export type Page<T> = { items: T[]; nextCursor: string | null };
 export type RealtimeEvent =
   | { type: "hello"; wsId: string; channels: string[] }
   | { type: "message.persisted"; eventId: string; channelId: string; message: MessageDto; conversation: ConversationDto }
-  // Mode C: job durable, message not yet in PG. Replaced later by message.persisted (same messageKey).
+  // Job durable, not yet in PG; replaced by message.persisted with the same messageKey.
   | { type: "message.pending"; eventId: string; channelId: string; message: MessageDto }
-  // Agent reply delivered / failed / being retried: upsert, keeping the highest delivery.version.
+  // Agent reply status change: upsert, keeping the highest delivery.version.
   | { type: "message.updated"; eventId: string; channelId: string; message: MessageDto }
   | { type: "resync"; reason: string };
 
@@ -100,11 +99,10 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ clientMessageId, content }),
     }),
-  /** Put a failed reply back to sending ("Thử lại"). */
   retryReply: (messageId: number) => http<MessageDto>(`/messages/${messageId}/retry?${scope()}`, { method: "POST" }),
 };
 
-/** Newest-first conversation order, same rule as the backend (last_message_at DESC, id DESC). */
+/** Same order as the backend: last_message_at DESC, id DESC. */
 export function sortConversations(list: ConversationDto[]): ConversationDto[] {
   return [...list].sort((a, b) => {
     const t = (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? "");
@@ -112,7 +110,7 @@ export function sortConversations(list: ConversationDto[]): ConversationDto[] {
   });
 }
 
-/** Timeline order: oldest first for display; ties broken by external id like the backend. */
+/** Oldest first; ties broken by external id like the backend. */
 export function sortMessages(list: MessageDto[]): MessageDto[] {
   return [...list].sort((a, b) => {
     const t = new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime();
@@ -120,13 +118,10 @@ export function sortMessages(list: MessageDto[]): MessageDto[] {
   });
 }
 
-/** Conversation identity that survives the provisional -> stored switch (mode C). */
+/** Conversation identity that survives the provisional -> stored switch. */
 export const convKey = (c: { channelId: string; externalConversationId: string }) => `${c.channelId}:${c.externalConversationId}`;
 
-/**
- * Id of a conversation that only exists as pending messages (mode C), same formula as the backend
- * (contracts::provisional_conversation_id): FNV-1a 64 of "channel:externalConversationId", negative, < 2^52.
- */
+/** Must match the backend's contracts::provisional_conversation_id (FNV-1a 64, negative, < 2^52). */
 export function provisionalId(channelId: string, externalConversationId: string): number {
   let h = 0xcbf29ce484222325n;
   for (const b of new TextEncoder().encode(`${channelId}:${externalConversationId}`)) {
@@ -136,12 +131,9 @@ export function provisionalId(channelId: string, externalConversationId: string)
   return -1 - Number(h % (1n << 52n));
 }
 
-/** A message only moves forward: pending < persisted/failed. Never replace a persisted message by a pending one. */
+/** pending < persisted/failed: a persisted message is never replaced by a pending one. */
 export const stateRank = (s: MessageDto["state"]) => (s === "pending" ? 1 : 2);
-/**
- * Should `incoming` replace `current` (same messageKey)? Never move backwards:
- * pending < persisted; among stored versions of an agent reply, the higher delivery.version wins.
- */
+/** Never move backwards: higher state wins, then the higher delivery.version of an agent reply. */
 export function isNewer(incoming: MessageDto, current: MessageDto): boolean {
   const rank = stateRank(incoming.state) - stateRank(current.state);
   if (rank !== 0) return rank > 0;

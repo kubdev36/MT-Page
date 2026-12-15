@@ -14,8 +14,7 @@ import { qk, useRealtime } from "@/lib/realtime";
 export default function InboxPage() {
   const qc = useQueryClient();
   const { status, lastEventAt } = useRealtime();
-  // Selected by channel + external id, not by DB id: in mode C a conversation starts with a provisional
-  // negative id and gets its real id once committed; the selection must survive that switch.
+  // Keyed by channel + external id, not DB id, so the selection survives the provisional -> stored id switch.
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [channel, setChannel] = useState("all");
   const [filter, setFilter] = useState<QuickFilter>("all");
@@ -37,7 +36,6 @@ export default function InboxPage() {
       ),
     [all, channel, filter],
   );
-  // Read the selected conversation from the live list so realtime updates show in every panel.
   const selected = all.find((c) => convKey(c) === selectedKey) ?? null;
   const unreadConversations = all.filter((c) => c.unreadCount > 0).length;
 
@@ -67,7 +65,7 @@ export default function InboxPage() {
           selected={selected?.id ?? null}
           onSelect={(c) => {
             setSelectedKey(convKey(c));
-            // A provisional conversation (negative id) is not in PG yet: nothing to mark as read.
+            // Provisional (negative id): not in PG yet, nothing to mark as read.
             if (c.unreadCount > 0 && c.id > 0) markRead.mutate(c.id);
           }}
         />

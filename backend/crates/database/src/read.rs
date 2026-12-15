@@ -1,5 +1,4 @@
-﻿//! Read side for the REST API (history, resync after F5/reconnect) and the mock "mark as read".
-//! Every query is filtered by the caller's channel scope.
+﻿//! Every query is filtered by the caller's channel scope.
 
 use chrono::{DateTime, Utc};
 use contracts::{ConversationDto, MessageDto};
@@ -10,8 +9,7 @@ use crate::{
     rows::{ConversationRow, MessageRow},
 };
 
-/// Shared SELECT for conversations, as a macro so `concat!` keeps every query a `&'static str`
-/// (sqlx 0.9 rejects runtime-built SQL strings).
+/// A macro so `concat!` keeps every query a `&'static str` (sqlx 0.9 rejects runtime-built SQL).
 macro_rules! conversation_select {
     () => {
         "
@@ -42,7 +40,7 @@ pub async fn list_conversations(
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
-/// Keyset cursor: position of the last item of the previous page, `(sent_at, id)`.
+/// Keyset cursor `(sent_at, id)` of the last item of the previous page.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MessageCursor {
     pub sent_at: DateTime<Utc>,
@@ -65,13 +63,11 @@ impl MessageCursor {
 }
 
 pub struct MessagePage {
-    /// Newest first.
     pub items: Vec<MessageDto>,
-    /// Pass back as `before` to get older messages. None = no more.
     pub next_cursor: Option<String>,
 }
 
-/// One page of history, newest first. `None` if the conversation is outside the caller's scope.
+/// Newest first. `None` if the conversation is out of scope.
 pub async fn list_messages(
     pool: &PgPool,
     channels: &[String],
@@ -114,9 +110,8 @@ pub async fn list_messages(
     Ok(Some(MessagePage { items: rows.into_iter().map(Into::into).collect(), next_cursor }))
 }
 
-// ---- Mode C read merge helpers (PG side) ----
+// ---- Read merge helpers (write-behind) ----
 
-/// `(channel_id, external_conversation_id)` of a conversation in scope.
 pub async fn conversation_key(
     pool: &PgPool,
     channels: &[String],
@@ -131,7 +126,7 @@ pub async fn conversation_key(
     .await
 }
 
-/// Which of these `(channel_id, external_message_id)` are already stored (= no longer pending).
+/// Keys already stored, i.e. no longer pending.
 pub async fn existing_messages(
     pool: &PgPool,
     keys: &[(String, String)],
@@ -151,7 +146,6 @@ pub async fn existing_messages(
     Ok(rows.into_iter().collect())
 }
 
-/// Conversations stored for these `(channel_id, external_conversation_id)` keys, in scope.
 pub async fn conversations_by_keys(
     pool: &PgPool,
     channels: &[String],
@@ -175,8 +169,7 @@ pub async fn conversations_by_keys(
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
-/// Mock read acknowledgement: move the durable read watermark to the current last message
-/// (only forward) and reset unread. `None` if out of scope.
+/// Move the read watermark to the last message (only forward) and reset unread. `None` if out of scope.
 pub async fn mark_read(
     pool: &PgPool,
     channels: &[String],

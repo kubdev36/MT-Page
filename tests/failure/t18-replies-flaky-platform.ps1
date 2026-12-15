@@ -1,9 +1,6 @@
-# T18: agent replies through a flaky platform (ADR-009).
-# The mock platform fails 20 % of requests (503, nothing delivered) and loses 10 % of responses
-# (delivered, then 503: the sender must retry and the idempotency key must prevent a second copy).
-# Every reply is posted twice at once with the same clientMessageId (double click).
-# PASS when: each reply stored once, every reply sent, each customer received each reply exactly once,
-# order kept within each conversation, and the injected faults really happened.
+# T18: agent replies, each posted twice at once with the same clientMessageId, through a platform that fails 20 %
+# of requests and loses 10 % of responses (delivered, then 503). PASS when each reply is stored once, sent, received
+# exactly once, in order per conversation, and the injected faults really happened.
 param([int]$Count = 300, [int]$Conversations = 10)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready

@@ -1,8 +1,5 @@
-# Mode B tuning: which BATCH_SIZE and FLUSH_INTERVAL_MS to use.
-#  1. Interval sweep (latency): $Rate req/s with a WebSocket client, BATCH_SIZE=100,
-#     FLUSH_INTERVAL_MS in $Intervals (0 = adaptive: write as soon as nothing else is queued).
-#  2. Size sweep (capacity): enqueue $DrainCount messages with the worker stopped, then drain with
-#     BATCH_SIZE in $Sizes (FLUSH_INTERVAL_MS=200). Measures msg/s and PG commits per message.
+# Micro-batch tuning. 1. Latency per FLUSH_INTERVAL_MS in $Intervals at $Rate req/s (BATCH_SIZE=100; 0 = adaptive).
+# 2. Drain msg/s and PG commits/msg per BATCH_SIZE in $Sizes, $DrainCount queued with the worker stopped.
 #   .\tests\load\bench-batch-sweep.ps1
 param([int]$Rate = 100, [int]$Seconds = 30, [int[]]$Intervals = @(0, 20, 50, 100, 200),
       [int[]]$Sizes = @(25, 50, 100, 200, 500), [int]$DrainCount = 5000, [int]$Repeat = 2)
@@ -12,9 +9,8 @@ Wait-Ready
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 function Get-Stage($r, $name, $q) { ($r.Stages | Where-Object Stage -like "$name*" | Select-Object -First 1).$q }
 
-# ---- 1. interval sweep
 $lat = foreach ($rep in 1..$Repeat) { foreach ($iv in $Intervals) {
-    $r = Invoke-LoadRun -Mode batch -Rate $Rate -Count ($Rate * $Seconds) -WorkerEnv @{ BATCH_SIZE = "100"; FLUSH_INTERVAL_MS = "$iv" } -Tag "iv$iv"
+    $r = Invoke-LoadRun -Rate $Rate -Count ($Rate * $Seconds) -WorkerEnv @{ BATCH_SIZE = "100"; FLUSH_INTERVAL_MS = "$iv" } -Tag "iv$iv"
     [pscustomobject]@{
         Interval = if ($iv -eq 0) { "0 (adaptive)" } else { "$iv ms" }; Run = $rep; Result = $r.Result
         "Batch wait p95" = Get-Stage $r "3 batch wait" "P95"
@@ -24,7 +20,6 @@ $lat = foreach ($rep in 1..$Repeat) { foreach ($iv in $Intervals) {
     }
 } }
 
-# ---- 2. size sweep (drain)
 $cap = foreach ($rep in 1..$Repeat) { foreach ($size in $Sizes) {
     $run = New-RunId "sweep-b$size"
     Write-Step "BATCH_SIZE=${size}: enqueue $DrainCount with the worker stopped (run=$run)"
@@ -33,7 +28,6 @@ $cap = foreach ($rep in 1..$Repeat) { foreach ($size in $Sizes) {
     $accepted = (Get-Content (Join-Path $Backend "runs\$run\accepted.txt") | Measure-Object -Line).Lines
     $before = Reset-PgLoad
     $t0 = ("$(Invoke-Psql "/* bench */ SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US')")").Trim()
-    $env:PROCESSING_MODE = "batch"
     Start-Worker "sweep-b$size" @{ BATCH_SIZE = "$size"; FLUSH_INTERVAL_MS = "200" } | Out-Null
     $drained = Wait-Drained $run 300
     $load = Get-PgLoad $before $accepted
@@ -63,4 +57,4 @@ $capSum | Format-Table -AutoSize | Out-Host
 $latSum | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Backend "runs\sweep-interval-$stamp.csv")
 $capSum | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Backend "runs\sweep-size-$stamp.csv")
 Write-Host "saved runs\sweep-interval-$stamp.csv, runs\sweep-size-$stamp.csv"
-Set-Mode "write-behind" | Out-Null
+Restart-Backend | Out-Null

@@ -1,14 +1,8 @@
-//! Agent replies (ADR-009).
-//!
-//! `POST /conversations/{id}/messages` stores the reply and schedules it for sending in one
-//! transaction, then answers; the worker's sender delivers it to the platform.
-//! - 201 + message: stored now, `delivery.status = "sending"`.
-//! - 200 + message: the same `clientMessageId` was stored before (double submit, client retry).
-//! - 400 invalid body, 403 channel out of scope, 404 unknown conversation.
-//! - 409 the conversation is still provisional (mode C, not committed yet): retry in a moment.
-//! - 503 database unavailable: retry with the SAME `clientMessageId` (safe, idempotent).
-//!
-//! `POST /messages/{id}/retry` puts a failed reply back to sending (button "Thử lại").
+//! Agent replies (ADR-009). `POST /conversations/{id}/messages`:
+//! - 201 stored, `sending`; 200 same `clientMessageId` already stored.
+//! - 400 invalid, 403 out of scope, 404 unknown conversation.
+//! - 409 conversation still provisional: retry shortly.
+//! - 503 DB unavailable: retry with the SAME `clientMessageId`.
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
 use contracts::SendReplyRequest;
@@ -48,7 +42,6 @@ async fn send_reply(
     }
     let conversation_id = path.into_inner();
     if conversation_id < 0 {
-        // Mode C provisional conversation: its first message is not committed yet (a few hundred ms).
         return HttpResponse::Conflict().json(serde_json::json!({
             "error": "conversation is not stored yet, retry shortly",
             "retryable": true

@@ -36,9 +36,8 @@ import { channelLabel, clockTime, dayLabel } from "@/lib/format";
 
 /** Same limit as the API (domain::MAX_REPLY_CHARS). */
 const MAX_REPLY_CHARS = 2000;
-const GROUP_GAP_MS = 5 * 60_000; // consecutive messages within 5 min from the same side form one group
+const GROUP_GAP_MS = 5 * 60_000;
 
-/** Classification tags shown above the composer. Display only: tagging is outside the POC scope. */
 const TAGS: [string, string][] = [
   ["KHÁCH MỚI", "bg-sky-200 text-sky-800"],
   ["KHÁCH TIỀM NĂNG", "bg-orange-500 text-white"],
@@ -64,7 +63,6 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
 
   return (
     <section className="flex min-w-0 flex-1 flex-col bg-[#eceff1]">
-      {/* Header */}
       <header className="flex h-[60px] shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-3">
         <Avatar id={conversation.externalCustomerId} size={40} badge={false} />
         <div className="min-w-0 flex-1">
@@ -87,7 +85,6 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
         </div>
       </header>
 
-      {/* Messages */}
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
         {q.hasNextPage && (
           <div className="mb-3 text-center">
@@ -123,7 +120,6 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
         <div ref={setBottom} />
       </div>
 
-      {/* Tag strip */}
       <div className="shrink-0 border-t border-slate-200 bg-white">
         <div className="flex items-center justify-end gap-3 px-3 py-1 text-slate-500">
           <span className="rounded border border-slate-300 px-1.5 text-[10px]">Alt + phím</span>
@@ -192,8 +188,7 @@ function Bubble({
           )}
         >
           <p className="whitespace-pre-wrap break-words">{m.content}</p>
-          {/* Inbound (mode C): a pending message looks like any other; only the check mark waits for the
-              persisted version. Agent reply: clock = sending to the platform, double check = delivered. */}
+          {/* Inbound: check mark only once persisted. Agent reply: clock = sending, double check = delivered. */}
           {(last || failed) && (
             <div className={cn("mt-1 flex items-center justify-end gap-1 text-[11px]", inbound ? "text-slate-400" : "text-blue-100")}>
               {clockTime(m.sentAt)}
@@ -223,11 +218,11 @@ function DeliveryMark({ delivery }: { delivery?: DeliveryDto }) {
   return <Clock className="size-3" aria-label="Đang gửi" />;
 }
 
-/** Agent reply box. Enter sends, Shift+Enter adds a line (ignored while an IME is composing Vietnamese). */
+/** Enter sends, Shift+Enter adds a line; Enter is ignored while an IME is composing Vietnamese. */
 function Composer({ conversation }: { conversation: ConversationDto }) {
   const qc = useQueryClient();
   const [text, setText] = useState("");
-  // Mode C: a conversation whose first message is not committed yet has no DB id to reply to.
+  // Not committed yet: no DB id to reply to.
   const provisional = conversation.id < 0;
   const send = () => {
     const content = text.trim();

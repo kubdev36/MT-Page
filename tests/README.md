@@ -4,9 +4,8 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 
 ```powershell
 .\scripts\start-all.ps1           # build, migrate, chạy API + worker + nền tảng giả
-.\tests\run-all.ps1               # chạy toàn bộ ở chế độ C (mặc định, gồm T12, T13, T14), in bảng PASS/FAIL
-.\tests\run-all.ps1 -Mode batch   # như trên, chế độ B
-# Chế độ A (baseline) đã bỏ; chỉ còn B (batch) và C (write-behind)
+.\tests\run-all.ps1               # chạy toàn bộ T01–T20, in bảng PASS/FAIL
+# Chỉ còn một chế độ xử lý: write-behind (ADR-010)
 .\tests\failure\t02-kill-worker.ps1 -Count 5000   # chạy 1 bài, đổi tham số
 ```
 
@@ -14,26 +13,25 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 |---|---|---|
 | `load/` | T01 `t01-unique-messages.ps1` | N tin khác nhau: lưu đủ, không trùng, WebSocket nhận đủ |
 | `load/` | T07 `t07-duplicates-out-of-order.ps1` | Mỗi tin gửi 10 lần, đảo thứ tự: lưu 1 lần, tin mới nhất thắng |
-| `failure/` | T02 `t02-kill-worker.ps1` | Kill worker giữa chừng: không mất tin. Ở chế độ B, worker chạy với `FLUSH_INTERVAL_MS=3000` để lúc kill chắc chắn có lô nằm trong RAM; bài in số job `Running` chưa commit và chỉ PASS khi số đó > 0 |
+| `failure/` | T02 `t02-kill-worker.ps1` | Kill worker giữa chừng: không mất tin. Worker chạy với `FLUSH_INTERVAL_MS=3000` để lúc kill chắc chắn có lô nằm trong RAM; bài in số job `Running` chưa commit và chỉ PASS khi số đó > 0 |
 | `failure/` | T03 `t03-crash-after-commit.ps1` | Chết sau commit, trước ack: chạy lại không gây tác dụng phụ lần 2 |
 | `failure/` | T04 `t04-postgres-down.ps1` | Tắt PG: trả 503, không có 200 giả, tự phục hồi |
 | `failure/` | T11 `t11-websocket-resync.ps1` | Client headless (`mtm-sim listen --disconnect-after 60 --offline-secs 4`) ngắt WebSocket giữa chừng, kết nối lại rồi gọi REST resync. PASS khi REST bù được tin bị lỡ và client cuối cùng có đủ tập tin đã nhận 200 |
-| `failure/` | T12 `t12-read-merge-pending.ps1` | Chế độ C. Tắt worker rồi gửi tin: REST (F5) vẫn thấy đủ tin ở trạng thái pending, hội thoại mới mang id tạm (âm). Bật worker: mọi tin persisted, Redis không còn pending của run |
+| `failure/` | T12 `t12-read-merge-pending.ps1` | Tắt worker rồi gửi tin: REST (F5) vẫn thấy đủ tin ở trạng thái pending, hội thoại mới mang id tạm (âm). Bật worker: mọi tin persisted, Redis không còn pending của run |
 | `failure/` | T13 `t13-redis-subscriber-drop.ps1` | Ngắt subscription Redis của API (`CLIENT KILL TYPE pubsub`) giữa lúc có tải: client nhận `resync`, tải lại qua REST, đủ tin |
-| `failure/` | T14 `t14-redis-down.ps1` | Chế độ C. Tắt Redis vài giây giữa lúc có tải: webhook vẫn trả 200 (0 lỗi), tin hiện sau khi commit DB (fallback), không mất tin |
-| `failure/` | T15 `t15-jobs-cleanup.ps1` | Mọi chế độ. Tác vụ dọn `apalis.jobs` chỉ xóa job Done đủ cũ, xóa theo nhiều lô nhỏ, giữ nguyên job Failed (DLQ) và Pending, không đụng `messages`. Gửi lại đúng các tin cũ sau khi dọn: được nhận như job mới nhưng không sinh tin trùng |
-| `failure/` | T16 `t16-multi-worker.ps1` | Mọi chế độ. 3 worker cùng chạy, 3000 tin gửi 2 lần, xáo trộn, dồn vào 5 hội thoại (tranh chấp tối đa). Kill worker 2 giữa chừng và không bật lại; hai worker còn lại phải xử lý nốt job của nó. Không mất, không trùng, unread và tin cuối đúng; báo cáo số retry và deadlock |
-| `failure/` | T17 `t17-outbox-cleanup.ps1` | Mọi chế độ. Tác vụ dọn outbox chỉ xóa event đã publish đủ cũ, theo nhiều lô nhỏ, giữ event chưa publish và event còn trong hạn, không đụng `messages`. Xóa cả job lẫn event rồi gửi lại đúng các tin cũ (trường hợp xấu nhất): worker xử lý lại nhưng không sinh tin trùng, không sinh lại event. Một run mới sau khi dọn vẫn lưu và publish bình thường |
+| `failure/` | T14 `t14-redis-down.ps1` | Tắt Redis vài giây giữa lúc có tải: webhook vẫn trả 200 (0 lỗi), tin hiện sau khi commit DB (fallback), không mất tin |
+| `failure/` | T15 `t15-jobs-cleanup.ps1` | Tác vụ dọn `apalis.jobs` chỉ xóa job Done đủ cũ, xóa theo nhiều lô nhỏ, giữ nguyên job Failed (DLQ) và Pending, không đụng `messages`. Gửi lại đúng các tin cũ sau khi dọn: được nhận như job mới nhưng không sinh tin trùng |
+| `failure/` | T16 `t16-multi-worker.ps1` | 3 worker cùng chạy, 3000 tin gửi 2 lần, xáo trộn, dồn vào 5 hội thoại (tranh chấp tối đa). Kill worker 2 giữa chừng và không bật lại; hai worker còn lại phải xử lý nốt job của nó. Không mất, không trùng, unread và tin cuối đúng; báo cáo số retry và deadlock |
+| `failure/` | T17 `t17-outbox-cleanup.ps1` | Tác vụ dọn outbox chỉ xóa event đã publish đủ cũ, theo nhiều lô nhỏ, giữ event chưa publish và event còn trong hạn, không đụng `messages`. Xóa cả job lẫn event rồi gửi lại đúng các tin cũ (trường hợp xấu nhất): worker xử lý lại nhưng không sinh tin trùng, không sinh lại event. Một run mới sau khi dọn vẫn lưu và publish bình thường |
 | `failure/` | T18 `t18-replies-flaky-platform.ps1` | Trả lời qua nền tảng chập chờn: 20 % yêu cầu lỗi 503, 10 % phản hồi bị mất (nền tảng đã nhận nhưng trả 503). Mỗi tin trả lời gửi 2 lần cùng lúc với cùng mã (bấm 2 lần). Mỗi tin lưu 1 lần, gửi hết, mỗi khách nhận đúng 1 lần, đúng thứ tự từng hội thoại |
 | `failure/` | T19 `t19-replies-crash-after-send.ps1` | Kill worker sau khi nền tảng đã nhận tin nhưng trước khi ghi "đã gửi" (`FAULT_SLEEP_AFTER_SEND_MS`). Sau 30 s worker mới gửi lại với cùng `Idempotency-Key`: không mất, khách không nhận trùng |
 | `failure/` | T20 `t20-replies-platform-down.ps1` | Nền tảng sập: tin nằm "đang gửi", không mất; lên lại thì gửi hết theo thứ tự; tin `#reject` (400) lỗi ngay. Hết lượt thử (`OUTBOUND_MAX_ATTEMPTS=2`) thì "Gửi lỗi"; bấm "Thử lại" (2 lần) thì gửi đúng 1 bản |
-| `load/` | `bench-stages.ps1 [-Modes batch,write-behind]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
+| `load/` | `bench-stages.ps1 [-Rate 100] [-Repeat 1]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
 | `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
 | `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): `notify` (cách cũ), `commit_delay`, `redis_wakeup` (mặc định hiện tại), `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG. Nên dọn `apalis.jobs` trước khi đo |
-| `load/` | `bench-drain.ps1 [-Repeat 3]` | Thông lượng worker B và C (xả hàng đợi 5000 tin) |
-| `load/` | `bench-modes.ps1 [-Rates 100,200] [-Repeat 3]` | Đầu-cuối B và C ở nhiều mức tốc độ |
+| `load/` | `bench-drain.ps1 [-Repeat 3]` | Thông lượng worker (xả hàng đợi 5000 tin) |
 | `load/` | `bench-normal.ps1` | Tải Normal 50 tin/s có client WebSocket, so với mục tiêu: webhook p95, UI p95, DB p95 |
-| `load/` | `bench-resources.ps1 [-Rate 150] [-Repeat 3]` | RAM và CPU của `mtm-api`, `mtm-worker` lúc rảnh và lúc có tải, theo từng chế độ. CPU tính theo % một core |
+| `load/` | `bench-resources.ps1 [-Rate 150] [-Repeat 3]` | RAM và CPU của `mtm-api`, `mtm-worker` lúc rảnh và lúc có tải. CPU tính theo % một core |
 
 Khi `-Repeat` lớn hơn 1, bảng tổng kết lấy trung vị (median) của các lần chạy. Kết quả đầy đủ lưu CSV ở `backend/runs/`.
 | `integration/` | | Test Rust nằm cạnh crate: `cargo test --workspace -- --include-ignored` (cần Docker) |

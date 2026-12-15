@@ -1,12 +1,9 @@
-# T19: the worker dies after the platform accepted a reply but before it recorded "sent" (ADR-009).
-# The worker runs with FAULT_SLEEP_AFTER_SEND_MS so every delivered reply waits 3 s before being
-# recorded; we kill it in that window. The replies stay claimed, the claim expires (30 s), a new worker
-# sends them again with the same Idempotency-Key, and the platform answers with the SAME message id.
+# T19: the worker is killed after the platform accepted replies but before it recorded "sent" (FAULT_SLEEP_AFTER_SEND_MS
+# holds that window for 3 s). After the 30 s claim timeout a new worker resends with the same Idempotency-Key.
 # PASS when nothing is lost, customers received each reply exactly once, and the resends really happened.
 param([int]$Count = 50, [int]$Conversations = 5)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
-$mode = if ($env:PROCESSING_MODE) { $env:PROCESSING_MODE } else { "write-behind" }
 $run = New-RunId "t19"
 
 Write-Step "T19 ${run}: $Conversations conversations"
@@ -29,7 +26,7 @@ Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
 Write-Host "killed the worker: delivered to the platform=$deliveredAtKill, recorded as sent=$sentAtKill"
 
 Write-Step "new worker: the abandoned claims expire after 30 s and are sent again"
-Restart-Worker $mode
+Restart-Worker
 $ok2 = Invoke-Sim @("verify-out", "--run", $run, "--wait", 120)
 $counters = (Invoke-RestMethod "$PlatformUrl/deliveries?contains=out-$run-r").counters
 Write-Host "platform: requests=$($counters.requests) delivered=$($counters.delivered) duplicate_requests=$($counters.duplicateRequests)"

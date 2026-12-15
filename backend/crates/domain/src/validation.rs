@@ -3,10 +3,10 @@ use contracts::MockWebhookRequest;
 
 pub const MAX_ID_LEN: usize = 128;
 pub const MAX_CONTENT_CHARS: usize = 4000;
-/// Tolerate small clock differences between platform and server, reject anything further ahead.
+/// Tolerated clock skew between platform and server.
 pub const MAX_FUTURE_SKEW_MINUTES: i64 = 5;
 
-/// Validate an inbound message. `Err` is a human-readable reason (returned as HTTP 400).
+/// `Err` is a human-readable reason, returned as HTTP 400.
 pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Result<(), String> {
     if input.platform != "mock" {
         return Err(format!("platform must be 'mock', got '{}'", input.platform));
@@ -39,12 +39,11 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
     Ok(())
 }
 
-/// Max characters of an agent reply.
 pub const MAX_REPLY_CHARS: usize = 2000;
 /// Client message ids: 8..=64 of `[A-Za-z0-9_-]` (a UUID fits).
 pub const CLIENT_ID_LEN: std::ops::RangeInclusive<usize> = 8..=64;
 
-/// Validate an agent reply (`POST /conversations/{id}/messages`). `Err` = HTTP 400 reason.
+/// `Err` is a human-readable reason, returned as HTTP 400.
 pub fn validate_reply(client_message_id: &str, content: &str) -> Result<(), String> {
     if !CLIENT_ID_LEN.contains(&client_message_id.len())
         || !client_message_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')

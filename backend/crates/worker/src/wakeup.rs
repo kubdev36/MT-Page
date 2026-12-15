@@ -1,13 +1,6 @@
-//! When does the apalis worker fetch? Apalis parks after an empty fetch and fetches again only
-//! when its poll strategy stream yields. We give it one stream for both wake-up modes:
-//!
-//!   wake source (process-wide, reconnects)  --notify_one-->  Arc<Notify>
-//!     QUEUE_WAKEUP=redis : SUBSCRIBE mtm:queue:ingest (API publishes after each enqueue)
-//!     QUEUE_WAKEUP=notify: PG LISTEN "apalis::job::insert" (apalis trigger)
-//!   stream per worker instance: yields on Notify OR every QUEUE_POLL_MS (fallback)
-//!
-//! `Notify::notify_one` keeps one permit when nobody waits, so a hint that arrives while the worker
-//! is busy is not lost. Lost hints (Redis down, resubscribe gap) cost at most QUEUE_POLL_MS.
+//! Apalis parks after an empty fetch and fetches again only when its poll stream yields: on a
+//! wake-up hint (Redis or PG LISTEN) or every QUEUE_POLL_MS as a fallback for lost hints.
+//! `notify_one` keeps one permit, so a hint arriving while the worker is busy is not lost.
 
 use std::{sync::Arc, time::Duration};
 
@@ -16,10 +9,8 @@ use contracts::QUEUE_WAKE_CHANNEL;
 use futures::{StreamExt, stream::BoxStream};
 use tokio::sync::Notify;
 
-/// Channel the apalis `notify_workers` trigger sends on.
 const APALIS_CHANNEL: &str = "apalis::job::insert";
 
-/// Start the process-wide wake source. Lives for the whole process.
 pub fn spawn_source(cfg: &AppConfig, redis: redis::Client, pool: sqlx::PgPool) -> Arc<Notify> {
     let notify = Arc::new(Notify::new());
     match cfg.queue_wakeup {
@@ -29,7 +20,6 @@ pub fn spawn_source(cfg: &AppConfig, redis: redis::Client, pool: sqlx::PgPool) -
     notify
 }
 
-/// Stream handed to apalis (`StreamStrategy`): one item = "try a fetch now".
 pub fn stream(notify: Arc<Notify>, poll: Duration) -> BoxStream<'static, ()> {
     futures::stream::unfold(notify, move |n| async move {
         tokio::select! {
@@ -41,7 +31,6 @@ pub fn stream(notify: Arc<Notify>, poll: Duration) -> BoxStream<'static, ()> {
     .boxed()
 }
 
-/// Wake source on any Redis channel (the outbound sender uses `OUTBOUND_WAKE_CHANNEL`).
 pub fn spawn_redis_source(redis: redis::Client, channel: &'static str) -> Arc<Notify> {
     let notify = Arc::new(Notify::new());
     tokio::spawn(redis_loop(redis, channel, notify.clone()));

@@ -1,7 +1,6 @@
-//! Classify database errors: transient (retry may succeed) vs permanent (retrying is pointless).
+//! Transient (retry may succeed) vs permanent database errors.
 
-/// SQLSTATE codes worth retrying: serialization failure, deadlock, admin shutdown,
-/// cannot connect now, too many connections, and the whole connection-exception class (08xxx).
+/// Serialization failure, deadlock, admin shutdown, cannot connect now, too many connections (plus class 08).
 const TRANSIENT_CODES: &[&str] = &["40001", "40P01", "57P01", "57P03", "53300"];
 
 pub fn is_transient(err: &sqlx::Error) -> bool {
@@ -18,7 +17,6 @@ pub fn is_transient(err: &sqlx::Error) -> bool {
     }
 }
 
-/// SQLSTATE of a database error, if any (for logs).
 pub fn sqlstate(err: &sqlx::Error) -> Option<String> {
     match err {
         sqlx::Error::Database(db) => db.code().map(|c| c.to_string()),

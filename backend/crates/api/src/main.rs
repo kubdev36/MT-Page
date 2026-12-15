@@ -1,8 +1,4 @@
-//! MTMPage API: HTTP + WebSocket.
-//!
-//! Usage:
-//!   mtm-api            start the HTTP server (default)
-//!   mtm-api migrate    apply business + apalis migrations, then exit
+//! `mtm-api` serves HTTP + WebSocket; `mtm-api migrate` applies migrations and exits.
 
 mod conversations;
 mod read_merge;
@@ -16,7 +12,7 @@ use std::sync::Arc;
 
 use actix_web::{App, HttpServer, dev::Service, web};
 use anyhow::{Context, Result, bail};
-use common::{AppConfig, ProcessingMode, QueueWakeup};
+use common::{AppConfig, QueueWakeup};
 
 use realtime::Hub;
 use crate::state::AppState;
@@ -41,9 +37,8 @@ async fn migrate(cfg: &AppConfig) -> Result<()> {
     Ok(())
 }
 
-/// The API owns the producer side of the queue, so it sets the apalis NOTIFY trigger to match
-/// `QUEUE_WAKEUP`. Retries until PG answers (the API may start while PG is down).
-/// Mismatch is never unsafe: workers always poll every `QUEUE_POLL_MS` as well.
+/// Sets the apalis NOTIFY trigger to match `QUEUE_WAKEUP`; retries until PG answers.
+/// A mismatch is never unsafe: workers also poll every `QUEUE_POLL_MS`.
 async fn sync_notify_trigger(pg: sqlx::PgPool, wakeup: QueueWakeup) {
     let enabled = wakeup == QueueWakeup::Notify;
     let mut delay = std::time::Duration::from_secs(1);
@@ -70,7 +65,6 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     tracing::info!(
         stage = "startup",
         bind = %bind,
-        mode = %cfg.processing_mode,
         channels = ?cfg.mock_channels,
         database = %cfg.database_url_redacted(),
         "api starting"
@@ -80,8 +74,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     tokio::spawn(realtime::run_redis_subscriber(redis.clone(), hub.clone()));
 
     let storage = queue::ingest_storage(&pg, &cfg);
-    let pending = (cfg.processing_mode == ProcessingMode::WriteBehind)
-        .then(|| Arc::new(realtime::PendingStore::new(redis.clone())));
+    let pending = Arc::new(realtime::PendingStore::new(redis.clone()));
     let waker = (cfg.queue_wakeup == QueueWakeup::Redis).then(|| realtime::QueueWaker::spawn(redis.clone()));
     let outbound_waker = realtime::QueueWaker::spawn_on(redis.clone(), contracts::OUTBOUND_WAKE_CHANNEL);
     tokio::spawn(sync_notify_trigger(pg.clone(), cfg.queue_wakeup));
@@ -91,7 +84,6 @@ async fn serve(cfg: AppConfig) -> Result<()> {
         App::new()
             .app_data(state.clone())
             .app_data(web::PayloadConfig::new(webhook::MAX_BODY_BYTES))
-            // Access log: one structured line per request.
             .wrap_fn(|req, srv| {
                 let method = req.method().to_string();
                 let path = req.path().to_string();

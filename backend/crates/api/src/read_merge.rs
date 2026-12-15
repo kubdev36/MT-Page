@@ -1,11 +1,6 @@
-//! Mode C read merge: what REST returns = PostgreSQL + Redis pending messages not committed yet.
-//!
-//! - A pending message whose key is already in PG is stale (the worker committed it, but its Redis
-//!   cleanup failed or raced): it is dropped from the answer and deleted from Redis in the background.
-//! - A conversation that exists only as pending messages gets a provisional NEGATIVE id
-//!   (`contracts::provisional_conversation_id`); `GET /conversations/{negative id}/messages` serves
-//!   its pending messages. Once committed, the real conversation replaces it (same channel + external id).
-//! - Redis unavailable: the answer is PG only (the messages appear when committed).
+//! REST = PostgreSQL + Redis pending messages (write-behind). Pending never overrides persisted:
+//! a pending key already in PG is stale, dropped from the answer and deleted from Redis.
+//! Pending-only conversations get a provisional negative id. Redis down: PG only.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -26,7 +21,6 @@ fn newest_first(a: &MessageDto, b: &MessageDto) -> std::cmp::Ordering {
     (b.sent_at, &b.external_message_id).cmp(&(a.sent_at, &a.external_message_id))
 }
 
-/// Pending messages in scope that are really still pending.
 async fn live_pending(
     pool: &PgPool,
     store: &Arc<PendingStore>,
@@ -57,7 +51,6 @@ async fn live_pending(
     Ok(live)
 }
 
-/// Conversation list: PG rows, updated with pending messages, plus provisional conversations.
 pub async fn merge_conversations(
     pool: &PgPool,
     store: &Arc<PendingStore>,
@@ -113,8 +106,7 @@ pub async fn merge_conversations(
     Ok(items)
 }
 
-/// Pending messages of one conversation, newest first. Positive id = stored conversation,
-/// negative id = provisional conversation.
+/// Newest first. Negative id = provisional conversation.
 pub async fn pending_for_conversation(
     pool: &PgPool,
     store: &Arc<PendingStore>,
@@ -145,7 +137,6 @@ pub async fn pending_for_conversation(
     Ok(msgs)
 }
 
-/// First history page of a stored conversation + its pending messages (newest first).
 pub fn merge_page(mut db_items: Vec<MessageDto>, pending: Vec<MessageDto>) -> Vec<MessageDto> {
     let have: HashSet<String> = db_items.iter().map(|m| m.message_key.clone()).collect();
     db_items.extend(pending.into_iter().filter(|m| !have.contains(&m.message_key)));

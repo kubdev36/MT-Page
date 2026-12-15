@@ -1,5 +1,3 @@
-//! API side: keep one Redis subscription per process alive and feed the Hub.
-
 use std::time::Duration;
 
 use contracts::{REALTIME_CHANNEL, RealtimeEvent};
@@ -7,7 +5,6 @@ use futures::StreamExt;
 
 use crate::Hub;
 
-/// Keep a Redis subscription alive forever; reconnect with backoff.
 pub async fn run_redis_subscriber(client: redis::Client, hub: Hub) {
     let mut backoff = Duration::from_millis(500);
     let mut connected_before = false;

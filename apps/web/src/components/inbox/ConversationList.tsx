@@ -19,7 +19,7 @@ export function ConversationList({
   onSelect: (c: ConversationDto) => void;
 }) {
   const [q, setQ] = useState("");
-  const now = useNow(30_000); // refresh "x phút trước" labels
+  const now = useNow(30_000);
 
   const visible = useMemo(() => {
     const needle = q.trim().toLowerCase();
