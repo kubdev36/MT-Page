@@ -128,10 +128,10 @@ cargo sqlx prepare --workspace --check -- --all-targets   # kiểm tra .sqlx/ c�
 | `QUEUE_HEARTBEAT_SECS` × `QUEUE_MISSED_HEARTBEATS` | 2 × 5 | = 10 s, sau thời gian này job của worker chết được thu hồi |
 | `QUEUE_MAX_ATTEMPTS` | `10` | Số lần thử tối đa. Crash cũng bị tính |
 | `QUEUE_WAKEUP` | `redis` | Cách báo worker có job mới. `redis`: API `PUBLISH` sau khi enqueue, trigger NOTIFY của Apalis bị tắt (bỏ khóa toàn cục lúc commit, xem ADR-005). `notify`: trigger của Apalis như cũ. Đặt cho **cả API và worker**; API tự bật/tắt trigger khi khởi động |
-| `JOBS_RETENTION_SECS` | `604800` (7 ngày) | Worker xóa job **Done** cũ hơn mức này (Apalis không tự xóa). Không đụng job Pending/Running/Failed. Phải dài hơn thời gian các kênh có thể gửi lại webhook |
+| `JOBS_RETENTION_SECS` | `172800` (2 ngày) | Worker xóa job **Done** cũ hơn mức này (Apalis không tự xóa). Không đụng job Pending/Running/Failed. Nên dài hơn thời gian các kênh còn gửi lại webhook; webhook gửi lại sau mốc này được nhận thành job mới và bị khóa unique của `messages` chặn trùng (T15) |
 | `JOBS_CLEANUP_INTERVAL_SECS` | `3600` | Chu kỳ dọn; `0` = tắt |
 | `JOBS_CLEANUP_BATCH` | `5000` | Số dòng mỗi lần xóa (transaction ngắn) |
-| `OUTBOX_RETENTION_SECS` | `604800` (7 ngày) | Cùng lượt dọn, worker xóa event outbox **đã publish** cũ hơn mức này (ADR-008). Event chưa publish không bao giờ bị xóa. `0` = giữ mãi |
+| `OUTBOX_RETENTION_SECS` | `86400` (1 ngày) | Cùng lượt dọn, worker xóa event outbox **đã publish** cũ hơn mức này (ADR-008). Không có gì đọc lại event đã publish (UI bắt kịp từ `messages`), nên chỉ giữ để tra cứu sự cố. Event chưa publish không bao giờ bị xóa. `0` = giữ mãi |
 | `QUEUE_POLL_MS` | `200` | Worker vẫn lấy job ít nhất mỗi khoảng này khi không được đánh thức (mất tín hiệu, Redis chết) |
 | `WORKER_CONCURRENCY` | `200` | Số job xử lý đồng thời trong 1 worker |
 | `BATCH_SIZE` / `FLUSH_INTERVAL_MS` / `BATCH_MAX_BYTES` | 100 / 200 / 1 MiB | Một lô được ghi khi đạt giới hạn nào trước. `FLUSH_INTERVAL_MS=0` = flush thích ứng (ghi ngay khi không còn tin chờ) |

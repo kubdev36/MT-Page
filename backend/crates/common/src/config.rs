@@ -124,7 +124,7 @@ impl AppConfig {
             queue_max_attempts: num("QUEUE_MAX_ATTEMPTS", get("QUEUE_MAX_ATTEMPTS", "10"))?,
             queue_wakeup: get("QUEUE_WAKEUP", "redis").parse()?,
             queue_poll: Duration::from_millis(num("QUEUE_POLL_MS", get("QUEUE_POLL_MS", "200"))?),
-            jobs_retention: Duration::from_secs(num("JOBS_RETENTION_SECS", get("JOBS_RETENTION_SECS", "604800"))?),
+            jobs_retention: Duration::from_secs(num("JOBS_RETENTION_SECS", get("JOBS_RETENTION_SECS", "172800"))?),
             jobs_cleanup_interval: Duration::from_secs(num(
                 "JOBS_CLEANUP_INTERVAL_SECS",
                 get("JOBS_CLEANUP_INTERVAL_SECS", "3600"),
@@ -132,7 +132,7 @@ impl AppConfig {
             jobs_cleanup_batch: num("JOBS_CLEANUP_BATCH", get("JOBS_CLEANUP_BATCH", "5000"))?,
             outbox_retention: Duration::from_secs(num(
                 "OUTBOX_RETENTION_SECS",
-                get("OUTBOX_RETENTION_SECS", "604800"),
+                get("OUTBOX_RETENTION_SECS", "86400"),
             )?),
             worker_concurrency: num("WORKER_CONCURRENCY", get("WORKER_CONCURRENCY", "200"))?,
             batch_size: num("BATCH_SIZE", get("BATCH_SIZE", "100"))?,
