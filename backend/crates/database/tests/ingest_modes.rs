@@ -36,16 +36,17 @@ fn env(run: &str, n: u32, sent_at: DateTime<Utc>) -> MessageEnvelope {
 
 /// (unread_count, last_message_external_id, outbox events)
 async fn state(pool: &PgPool, run: &str) -> (i32, Option<String>, i64) {
-    sqlx::query_as(
-        "SELECT c.unread_count, c.last_message_external_id,
-                (SELECT count(*) FROM outbox_events o WHERE o.aggregate_id = c.id)
-         FROM conversations c WHERE c.channel_id = $1 AND c.external_conversation_id = $2",
+    let r = sqlx::query!(
+        r#"SELECT c.unread_count, c.last_message_external_id,
+                (SELECT count(*) FROM outbox_events o WHERE o.aggregate_id = c.id) AS "events!"
+         FROM conversations c WHERE c.channel_id = $1 AND c.external_conversation_id = $2"#,
+        CHANNEL,
+        format!("{run}-conv"),
     )
-    .bind(CHANNEL)
-    .bind(format!("{run}-conv"))
     .fetch_one(pool)
     .await
-    .expect("conversation")
+    .expect("conversation");
+    (r.unread_count, r.last_message_external_id, r.events)
 }
 
 fn run_id(tag: &str) -> String {
@@ -110,8 +111,7 @@ async fn both_modes_respect_the_read_watermark() {
         };
 
         store(env(&run, 2, t + Duration::seconds(2))).await;
-        let conv_id: i64 = sqlx::query_scalar("SELECT id FROM conversations WHERE external_conversation_id = $1")
-            .bind(format!("{run}-conv"))
+        let conv_id = sqlx::query_scalar!("SELECT id FROM conversations WHERE external_conversation_id = $1", format!("{run}-conv"))
             .fetch_one(&pool)
             .await
             .expect("conv id");

@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.unread_count, c.last_message_external_id,\n                (SELECT count(*) FROM outbox_events o WHERE o.aggregate_id = c.id) AS \"events!\"\n         FROM conversations c WHERE c.channel_id = $1 AND c.external_conversation_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "unread_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "unread_count"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "last_message_external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "last_message_external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "events!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "49dacd7ffbdc7d330cb15c7f5a27eceea4993431bfe8dcf0818655a54dd3d07f"
+}

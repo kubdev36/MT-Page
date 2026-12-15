@@ -13,7 +13,8 @@ pub struct OutboxRow {
 
 /// Oldest first; SKIP LOCKED makes it safe with several dispatchers.
 pub async fn claim(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<OutboxRow>, sqlx::Error> {
-    let mut rows: Vec<(i64, serde_json::Value)> = sqlx::query_as(
+    let mut rows: Vec<OutboxRow> = sqlx::query_as!(
+        OutboxRow,
         "UPDATE outbox_events o
          SET claimed_by = $1, claimed_at = now(), attempts = o.attempts + 1
          FROM (
@@ -26,14 +27,14 @@ pub async fn claim(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<Outbo
          ) s
          WHERE o.id = s.id
          RETURNING o.id, o.payload",
+        claimer,
+        limit,
+        CLAIM_TIMEOUT_SECS,
     )
-    .bind(claimer)
-    .bind(limit)
-    .bind(CLAIM_TIMEOUT_SECS)
     .fetch_all(pool)
     .await?;
-    rows.sort_by_key(|(id, _)| *id); // RETURNING order is not guaranteed
-    Ok(rows.into_iter().map(|(id, payload)| OutboxRow { id, payload }).collect())
+    rows.sort_by_key(|r| r.id); // RETURNING order is not guaranteed
+    Ok(rows)
 }
 
 /// `published[i]` = when `ids[i]` was handed to Redis, not the time of this UPDATE.
@@ -41,13 +42,13 @@ pub async fn mark_published(pool: &PgPool, ids: &[i64], published: &[DateTime<Ut
     if ids.is_empty() {
         return Ok(());
     }
-    sqlx::query(
+    sqlx::query!(
         "UPDATE outbox_events o SET published_at = t.at, claimed_by = NULL, claimed_at = NULL, last_error = NULL
          FROM UNNEST($1::int8[], $2::timestamptz[]) AS t(id, at)
          WHERE o.id = t.id",
+        ids,
+        published,
     )
-    .bind(ids)
-    .bind(published)
     .execute(pool)
     .await?;
     Ok(())
@@ -58,23 +59,24 @@ pub async fn release(pool: &PgPool, ids: &[i64], error: &str) -> Result<(), sqlx
     if ids.is_empty() {
         return Ok(());
     }
-    sqlx::query(
+    sqlx::query!(
         "UPDATE outbox_events SET claimed_by = NULL, claimed_at = NULL, last_error = $2 WHERE id = ANY($1)",
+        ids,
+        error,
     )
-    .bind(ids)
-    .bind(error)
     .execute(pool)
     .await?;
     Ok(())
 }
 
 pub async fn backlog(pool: &PgPool) -> Result<(i64, Option<f64>), sqlx::Error> {
-    sqlx::query_as(
-        "SELECT count(*), extract(epoch FROM now() - min(created_at))::float8
-         FROM outbox_events WHERE published_at IS NULL",
+    let r = sqlx::query!(
+        r#"SELECT count(*) AS "count!", extract(epoch FROM now() - min(created_at))::float8 AS oldest_secs
+         FROM outbox_events WHERE published_at IS NULL"#,
     )
     .fetch_one(pool)
-    .await
+    .await?;
+    Ok((r.count, r.oldest_secs))
 }
 
 /// "MTMOBX": only one worker process cleans at a time.
@@ -89,22 +91,21 @@ pub async fn delete_published(
     limit: i64,
 ) -> Result<Option<u64>, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
-        .bind(CLEANUP_LOCK_KEY)
+    let locked = sqlx::query_scalar!(r#"SELECT pg_try_advisory_xact_lock($1) AS "locked!""#, CLEANUP_LOCK_KEY)
         .fetch_one(&mut *tx)
         .await?;
     if !locked {
         return Ok(None);
     }
     // Uses idx_outbox_published_at; SKIP LOCKED never waits on a row the dispatcher is updating.
-    let deleted = sqlx::query(
+    let deleted = sqlx::query!(
         "DELETE FROM outbox_events WHERE id IN (
            SELECT id FROM outbox_events
            WHERE published_at IS NOT NULL AND published_at < now() - make_interval(secs => $1)
            ORDER BY published_at LIMIT $2 FOR UPDATE SKIP LOCKED)",
+        retention.as_secs_f64(),
+        limit,
     )
-    .bind(retention.as_secs_f64())
-    .bind(limit)
     .execute(&mut *tx)
     .await?
     .rows_affected();

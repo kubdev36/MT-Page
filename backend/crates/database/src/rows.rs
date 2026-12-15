@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use contracts::{ConversationDto, DeliveryDto, DeliveryStatus, MessageDto, MessageState, message_key};
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug)]
 pub struct ConversationRow {
     pub id: i64,
     pub channel_id: String,
@@ -30,7 +30,7 @@ impl From<ConversationRow> for ConversationDto {
     }
 }
 
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone)]
 pub struct MessageRow {
     pub id: i64,
     pub channel_id: String,

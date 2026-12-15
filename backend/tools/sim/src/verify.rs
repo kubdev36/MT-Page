@@ -37,17 +37,19 @@ pub async fn run(args: VerifyArgs) -> anyhow::Result<()> {
     // 1. Wait until no job of this run is still pending/running and the outbox is empty.
     let started = Instant::now();
     loop {
-        let (open_jobs, unpublished): (i64, i64) = sqlx::query_as(
-            "SELECT
+        let r = sqlx::query!(
+            r#"SELECT
                (SELECT count(*) FROM apalis.jobs WHERE idempotency_key LIKE $1
-                  AND (status IN ('Pending','Queued','Running') OR (status = 'Failed' AND attempts < max_attempts))),
+                  AND (status IN ('Pending','Queued','Running') OR (status = 'Failed' AND attempts < max_attempts)))
+                   AS "open_jobs!",
                (SELECT count(*) FROM outbox_events o JOIN messages m ON m.id = o.message_id
-                  WHERE m.external_message_id LIKE $2 AND o.published_at IS NULL)",
+                  WHERE m.external_message_id LIKE $2 AND o.published_at IS NULL) AS "unpublished!""#,
+            key_like,
+            like,
         )
-        .bind(&key_like)
-        .bind(&like)
         .fetch_one(&pool)
         .await?;
+        let (open_jobs, unpublished) = (r.open_jobs, r.unpublished);
         if open_jobs == 0 && unpublished == 0 {
             println!("drained after {:.1}s", started.elapsed().as_secs_f64());
             break;
@@ -61,8 +63,7 @@ pub async fn run(args: VerifyArgs) -> anyhow::Result<()> {
 
     // 2. Compare ID sets.
     let stored: Vec<String> =
-        sqlx::query_scalar("SELECT external_message_id FROM messages WHERE external_message_id LIKE $1")
-            .bind(&like)
+        sqlx::query_scalar!("SELECT external_message_id FROM messages WHERE external_message_id LIKE $1", like)
             .fetch_all(&pool)
             .await?;
     let stored_set: BTreeSet<String> = stored.iter().cloned().collect();
@@ -71,54 +72,58 @@ pub async fn run(args: VerifyArgs) -> anyhow::Result<()> {
     let dup_rows = stored.len() - stored_set.len();
 
     // 3. Side effects exactly once.
-    let (outbox_events, outbox_unpublished): (i64, i64) = sqlx::query_as(
-        "SELECT count(*), count(*) FILTER (WHERE o.published_at IS NULL)
+    let r = sqlx::query!(
+        r#"SELECT count(*) AS "events!", count(*) FILTER (WHERE o.published_at IS NULL) AS "unpublished!"
          FROM outbox_events o JOIN messages m ON m.id = o.message_id
-         WHERE m.external_message_id LIKE $1",
+         WHERE m.external_message_id LIKE $1"#,
+        like,
     )
-    .bind(&like)
     .fetch_one(&pool)
     .await?;
-    let (conversations, unread_sum, wrong_last): (i64, i64, i64) = sqlx::query_as(
-        "WITH conv AS (
+    let (outbox_events, outbox_unpublished) = (r.events, r.unpublished);
+    let r = sqlx::query!(
+        r#"WITH conv AS (
             SELECT c.id, c.unread_count, c.last_message_external_id,
                    (SELECT m.external_message_id FROM messages m WHERE m.conversation_id = c.id
                      ORDER BY m.sent_at DESC, m.external_message_id DESC LIMIT 1) AS expected_last
             FROM conversations c WHERE c.external_conversation_id LIKE $1
          )
-         SELECT count(*), coalesce(sum(unread_count), 0)::bigint,
-                count(*) FILTER (WHERE last_message_external_id IS DISTINCT FROM expected_last)
-         FROM conv",
+         SELECT count(*) AS "conversations!", coalesce(sum(unread_count), 0)::bigint AS "unread_sum!",
+                count(*) FILTER (WHERE last_message_external_id IS DISTINCT FROM expected_last) AS "wrong_last!"
+         FROM conv"#,
+        like,
     )
-    .bind(&like)
     .fetch_one(&pool)
     .await?;
-    let failed_jobs: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM apalis.jobs WHERE idempotency_key LIKE $1 AND status IN ('Failed','Killed') AND attempts >= max_attempts",
+    let (conversations, unread_sum, wrong_last) = (r.conversations, r.unread_sum, r.wrong_last);
+    let failed_jobs = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!" FROM apalis.jobs
+         WHERE idempotency_key LIKE $1 AND status IN ('Failed','Killed') AND attempts >= max_attempts"#,
+        key_like,
     )
-    .bind(&key_like)
     .fetch_one(&pool)
     .await?;
 
     // 4. Persistence latency: API received (host clock) -> COMMIT (PG clock, exact commit time when
     //    track_commit_timestamp is on; otherwise falls back to the start of the writing transaction).
     let skew_ms = crate::stages::clock_skew_ms(&pool).await?;
-    let mut persist_ms: Vec<f64> = sqlx::query_scalar(
-        "SELECT extract(epoch FROM coalesce(pg_xact_commit_timestamp(xmin), persisted_at) - received_at)::float8 * 1000 - $2
-         FROM messages WHERE external_message_id LIKE $1",
+    let mut persist_ms: Vec<f64> = sqlx::query_scalar!(
+        r#"SELECT extract(epoch FROM coalesce(pg_xact_commit_timestamp(xmin), persisted_at) - received_at)::float8 * 1000 - $2
+               AS "ms!"
+         FROM messages WHERE external_message_id LIKE $1"#,
+        like,
+        skew_ms,
     )
-    .bind(&like)
-    .bind(skew_ms)
     .fetch_all(&pool)
     .await?;
     persist_ms.sort_by(|a, b| a.total_cmp(b));
     // Throughput: messages / (first webhook received -> last message committed).
-    let span_s: Option<f64> = sqlx::query_scalar(
-        "SELECT extract(epoch FROM max(coalesce(pg_xact_commit_timestamp(xmin), persisted_at)) - min(received_at))::float8 - $2 / 1000
+    let span_s: Option<f64> = sqlx::query_scalar!(
+        "SELECT extract(epoch FROM max(coalesce(pg_xact_commit_timestamp(xmin), persisted_at)) - min(received_at))::float8 - $2::float8 / 1000
          FROM messages WHERE external_message_id LIKE $1",
+        like,
+        skew_ms,
     )
-    .bind(&like)
-    .bind(skew_ms)
     .fetch_one(&pool)
     .await?;
 

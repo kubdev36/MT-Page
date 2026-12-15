@@ -66,10 +66,10 @@ pub async fn reply(api: &str, args: ReplyArgs) -> anyhow::Result<()> {
     let cfg = AppConfig::load()?;
     let pool = PgPool::connect(&cfg.database_url).await.context("connect postgres")?;
     let tag = args.tag.clone().unwrap_or_else(|| args.run.clone());
-    let conversations: Vec<i64> = sqlx::query_scalar(
+    let conversations: Vec<i64> = sqlx::query_scalar!(
         "SELECT id FROM conversations WHERE external_conversation_id LIKE $1 ORDER BY external_conversation_id",
+        format!("{}-conv-%", args.run),
     )
-    .bind(format!("{}-conv-%", args.run))
     .fetch_all(&pool)
     .await?;
     anyhow::ensure!(!conversations.is_empty(), "no conversation of run {} (run `send --run {}` first)", args.run, args.run);
@@ -215,7 +215,6 @@ pub struct VerifyOutArgs {
     pub expect_failed: usize,
 }
 
-#[derive(sqlx::FromRow)]
 struct OutRow {
     external_message_id: String,
     channel_id: String,
@@ -245,14 +244,16 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
     // Judge only once nothing of the batch is still sending and every event is published.
     let started = Instant::now();
     let (sending, unpublished) = loop {
-        let (sending, unpublished): (i64, i64) = sqlx::query_as(
-            "SELECT (SELECT count(*) FROM messages WHERE external_message_id LIKE $1 AND delivery_status = 'sending'),
+        let r = sqlx::query!(
+            r#"SELECT (SELECT count(*) FROM messages WHERE external_message_id LIKE $1 AND delivery_status = 'sending')
+                          AS "sending!",
                     (SELECT count(*) FROM outbox_events o JOIN messages m ON m.id = o.message_id
-                     WHERE m.external_message_id LIKE $1 AND o.published_at IS NULL)",
+                     WHERE m.external_message_id LIKE $1 AND o.published_at IS NULL) AS "unpublished!""#,
+            like,
         )
-        .bind(&like)
         .fetch_one(&pool)
         .await?;
+        let (sending, unpublished) = (r.sending, r.unpublished);
         if (sending == 0 && unpublished == 0) || started.elapsed() > Duration::from_secs(args.wait) {
             break (sending, unpublished);
         }
@@ -260,11 +261,14 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
     };
     println!("drained after {:.1}s (sending={sending}, unpublished events={unpublished})", started.elapsed().as_secs_f64());
 
-    let rows: Vec<OutRow> = sqlx::query_as(
-        "SELECT external_message_id, channel_id, conversation_id, delivery_status, delivery_attempts, provider_message_id
-         FROM messages WHERE external_message_id LIKE $1 ORDER BY conversation_id, sent_at, id",
+    // Replies always have a delivery status ("!"): only inbound messages leave it NULL.
+    let rows: Vec<OutRow> = sqlx::query_as!(
+        OutRow,
+        r#"SELECT external_message_id, channel_id, conversation_id, delivery_status AS "delivery_status!",
+                  delivery_attempts, provider_message_id
+         FROM messages WHERE external_message_id LIKE $1 ORDER BY conversation_id, sent_at, id"#,
+        like,
     )
-    .bind(&like)
     .fetch_all(&pool)
     .await?;
     let by_ext: HashMap<&str, &OutRow> = rows.iter().map(|r| (r.external_message_id.as_str(), r)).collect();
@@ -281,13 +285,15 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
     let failed = rows.iter().filter(|r| r.delivery_status == "failed").count();
     let max_attempts = rows.iter().map(|r| r.delivery_attempts).max().unwrap_or(0);
     let retried = rows.iter().filter(|r| r.delivery_attempts > 1).count();
-    let (events, events_unpublished): (i64, i64) = sqlx::query_as(
-        "SELECT count(*) FILTER (WHERE o.event_type = 'message.persisted'), count(*) FILTER (WHERE o.published_at IS NULL)
-         FROM outbox_events o JOIN messages m ON m.id = o.message_id WHERE m.external_message_id LIKE $1",
+    let r = sqlx::query!(
+        r#"SELECT count(*) FILTER (WHERE o.event_type = 'message.persisted') AS "events!",
+                  count(*) FILTER (WHERE o.published_at IS NULL) AS "unpublished!"
+         FROM outbox_events o JOIN messages m ON m.id = o.message_id WHERE m.external_message_id LIKE $1"#,
+        like,
     )
-    .bind(&like)
     .fetch_one(&pool)
     .await?;
+    let (events, events_unpublished) = (r.events, r.unpublished);
 
     let url = format!("{}/deliveries?contains=out-{tag}-r", args.platform.trim_end_matches('/'));
     let platform: serde_json::Value = reqwest::get(&url).await.context("platform /deliveries")?.json().await?;

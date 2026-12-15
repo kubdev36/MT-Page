@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT tgenabled::text AS \"state!\" FROM pg_trigger\n         WHERE tgrelid = 'apalis.jobs'::regclass AND tgname = 'notify_workers' AND NOT tgisinternal",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "state!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1d3320e39732e29fedf6c0c54a5ce6d1ea058d301d6b99935041b3e3506e2e79"
+}

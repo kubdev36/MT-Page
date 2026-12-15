@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM apalis.jobs\n         WHERE idempotency_key LIKE $1 AND status IN ('Failed','Killed') AND attempts >= max_attempts",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b14f88e558583792af81b6cfa2eb5bf80aececd70034bdcd6eacca1dcf6621b3"
+}

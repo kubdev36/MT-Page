@@ -1,0 +1,230 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content, m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id FROM messages m\n         WHERE m.conversation_id = $1\n           AND ($2::timestamptz IS NULL OR (m.sent_at, m.id) < ($2, $3))\n         ORDER BY m.sent_at DESC, m.id DESC\n         LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "channel_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "conversation_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "conversation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "external_conversation_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "external_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "external_message_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "sender_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "sender_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "direction",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "direction"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "content",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "content"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "sent_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "sent_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "received_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "received_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "persisted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "persisted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "trace_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "trace_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "delivery_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivery_status"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "delivery_attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivery_attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "delivery_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivery_version"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "delivery_error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivery_error"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "delivered_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivered_at"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "provider_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "provider_message_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "d24261f8ea8bf4647c04ed72cc0a19f922c1a280fec0a0c55bc39c0cd1707d49"
+}

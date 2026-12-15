@@ -1,0 +1,74 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,\n                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at)\n         SELECT ch, ext, conv, sender, 'inbound', content, sent, received, source, trace, raw, picked\n         FROM UNNEST($1::text[], $2::text[], $3::int8[], $4::text[], $5::text[],\n                     $6::timestamptz[], $7::timestamptz[], $8::text[], $9::text[], $10::jsonb[],\n                     $11::timestamptz[])\n              AS t(ch, ext, conv, sender, content, sent, received, source, trace, raw, picked)\n         ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING\n         RETURNING id, channel_id, external_message_id, persisted_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "channel_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "external_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "external_message_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "persisted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "persisted_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "Int8Array",
+        "TextArray",
+        "TextArray",
+        "TimestamptzArray",
+        "TimestamptzArray",
+        "TextArray",
+        "TextArray",
+        "JsonbArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f3d7656abfe1687309a98a3a5a1af664258d87c19d1f5b087cca75e29071b78e"
+}

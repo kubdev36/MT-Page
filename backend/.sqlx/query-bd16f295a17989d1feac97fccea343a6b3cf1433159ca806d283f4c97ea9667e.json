@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO conversations (channel_id, external_conversation_id, customer_id)\n         VALUES ($1, $2, $3)\n         ON CONFLICT ON CONSTRAINT uq_conversations_channel_external\n         DO UPDATE SET updated_at = now()\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bd16f295a17989d1feac97fccea343a6b3cf1433159ca806d283f4c97ea9667e"
+}

@@ -1,0 +1,4 @@
+[env]
+# Query macros read the schema cached in .sqlx/ instead of connecting to PostgreSQL at build time.
+# `cargo sqlx prepare` overrides this while it refreshes the cache.
+SQLX_OFFLINE = "true"

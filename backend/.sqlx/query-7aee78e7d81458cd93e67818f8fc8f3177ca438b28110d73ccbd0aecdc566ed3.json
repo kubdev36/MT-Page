@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbox_events o SET published_at = t.at, claimed_by = NULL, claimed_at = NULL, last_error = NULL\n         FROM UNNEST($1::int8[], $2::timestamptz[]) AS t(id, at)\n         WHERE o.id = t.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7aee78e7d81458cd93e67818f8fc8f3177ca438b28110d73ccbd0aecdc566ed3"
+}

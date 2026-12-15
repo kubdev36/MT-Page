@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FILTER (WHERE o.event_type = 'message.persisted') AS \"events!\",\n                  count(*) FILTER (WHERE o.published_at IS NULL) AS \"unpublished!\"\n         FROM outbox_events o JOIN messages m ON m.id = o.message_id WHERE m.external_message_id LIKE $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "events!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "unpublished!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "2097afa27f485562772549515cd091749fe038ecf0c97b39558efe7668d37448"
+}

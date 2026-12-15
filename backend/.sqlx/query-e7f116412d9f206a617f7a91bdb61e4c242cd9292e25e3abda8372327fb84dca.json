@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT external_message_id, channel_id, conversation_id, delivery_status AS \"delivery_status!\",\n                  delivery_attempts, provider_message_id\n         FROM messages WHERE external_message_id LIKE $1 ORDER BY conversation_id, sent_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "external_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "external_message_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "channel_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "conversation_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "conversation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "delivery_status!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivery_status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "delivery_attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivery_attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "provider_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "provider_message_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "e7f116412d9f206a617f7a91bdb61e4c242cd9292e25e3abda8372327fb84dca"
+}

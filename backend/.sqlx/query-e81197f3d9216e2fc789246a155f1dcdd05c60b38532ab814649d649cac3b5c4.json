@@ -1,0 +1,115 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE conversations c SET\n             last_message_id = CASE WHEN c.last_message_at IS NULL\n                 OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)\n                 THEN m.id ELSE c.last_message_id END,\n             last_message_external_id = CASE WHEN c.last_message_at IS NULL\n                 OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)\n                 THEN m.external_message_id ELSE c.last_message_external_id END,\n             last_message_at = CASE WHEN c.last_message_at IS NULL\n                 OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)\n                 THEN m.sent_at ELSE c.last_message_at END,\n             updated_at = now()\n         FROM messages m\n         WHERE c.id = $1 AND m.id = $2 RETURNING c.id, c.channel_id, c.external_conversation_id,\n                     (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS \"external_customer_id!\",\n                     c.last_message_at, c.last_message_external_id,\n                     (SELECT content FROM messages WHERE id = c.last_message_id) AS last_message_preview,\n                     c.unread_count, c.updated_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "channel_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "external_conversation_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "external_conversation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "external_customer_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "last_message_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "last_message_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "last_message_external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "last_message_external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "last_message_preview",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "unread_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "unread_count"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      true,
+      true,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "e81197f3d9216e2fc789246a155f1dcdd05c60b38532ab814649d649cac3b5c4"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbox_events SET claimed_by = NULL, claimed_at = NULL, last_error = $2 WHERE id = ANY($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "90d3cf5be3de7869af2d4a3c4f57803b59b2b40eff55af9046c94f50f8e9032a"
+}

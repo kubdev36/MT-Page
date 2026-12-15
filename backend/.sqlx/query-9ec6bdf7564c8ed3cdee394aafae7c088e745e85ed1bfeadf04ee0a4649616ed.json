@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbox_events o\n         SET claimed_by = $1, claimed_at = now(), attempts = o.attempts + 1\n         FROM (\n             SELECT id FROM outbox_events\n             WHERE published_at IS NULL\n               AND (claimed_at IS NULL OR claimed_at < now() - make_interval(secs => $3))\n             ORDER BY id\n             LIMIT $2\n             FOR UPDATE SKIP LOCKED\n         ) s\n         WHERE o.id = s.id\n         RETURNING o.id, o.payload",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "outbox_events",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "payload",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "outbox_events",
+            "name": "payload"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "9ec6bdf7564c8ed3cdee394aafae7c088e745e85ed1bfeadf04ee0a4649616ed"
+}

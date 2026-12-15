@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n               (SELECT count(*) FROM apalis.jobs WHERE idempotency_key LIKE $1\n                  AND (status IN ('Pending','Queued','Running') OR (status = 'Failed' AND attempts < max_attempts)))\n                   AS \"open_jobs!\",\n               (SELECT count(*) FROM outbox_events o JOIN messages m ON m.id = o.message_id\n                  WHERE m.external_message_id LIKE $2 AND o.published_at IS NULL) AS \"unpublished!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "open_jobs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "unpublished!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "8202a5693b800696b60c18d4f5eb0bb2545fe6199b3e47aa21ffa827a8270f66"
+}

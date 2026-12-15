@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO outbox_events (event_key, event_type, aggregate_id, message_id, payload)\n             SELECT key, 'message.persisted', conv, msg, payload\n             FROM UNNEST($1::text[], $2::int8[], $3::int8[], $4::jsonb[]) AS t(key, conv, msg, payload)\n             ON CONFLICT (event_key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int8Array",
+        "Int8Array",
+        "JsonbArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "92fd9b5fe083741cb722706108a85118c5295b86507a68d7ae2ef54ab290e5d8"
+}

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO outbox_events (event_key, event_type, aggregate_id, message_id, payload)\n         VALUES ($1, $2, $3, $4, $5)\n         ON CONFLICT (event_key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8",
+        "Int8",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f22878103ef7f5252f697e2cba409286320ba419f767cc4604a7fe04d8e10b47"
+}

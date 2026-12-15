@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT count(*) FROM messages WHERE external_message_id LIKE $1 AND delivery_status = 'sending')\n                          AS \"sending!\",\n                    (SELECT count(*) FROM outbox_events o JOIN messages m ON m.id = o.message_id\n                     WHERE m.external_message_id LIKE $1 AND o.published_at IS NULL) AS \"unpublished!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sending!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "unpublished!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "5d9e09e47337b0ca243e312a6c6583eb3574a2e13e8198995d3cce0b66f7bf17"
+}

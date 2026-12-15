@@ -9,16 +9,24 @@ use crate::{
     rows::{ConversationRow, MessageRow},
 };
 
-/// A macro so `concat!` keeps every query a `&'static str` (sqlx 0.9 rejects runtime-built SQL).
-macro_rules! conversation_select {
-    () => {
-        "
-    SELECT c.id, c.channel_id, c.external_conversation_id, cu.external_customer_id,
-           c.last_message_at, c.last_message_external_id, m.content AS last_message_preview,
-           c.unread_count, c.updated_at
-    FROM conversations c
-    JOIN customers cu ON cu.id = c.customer_id
-    LEFT JOIN messages m ON m.id = c.last_message_id"
+/// `query_as!` into [`ConversationRow`]: the conversation SELECT + `$tail`.
+/// sqlx infers nullability from the query plan, which may turn a LEFT JOIN around, so the NOT NULL
+/// columns are forced with `!`.
+macro_rules! select_conversations {
+    ($tail:literal $(, $arg:expr)* $(,)?) => {
+        sqlx::query_as!(
+            ConversationRow,
+            r#"SELECT c.id AS "id!", c.channel_id AS "channel_id!",
+                    c.external_conversation_id AS "external_conversation_id!",
+                    cu.external_customer_id AS "external_customer_id!",
+                    c.last_message_at, c.last_message_external_id, m.content AS last_message_preview,
+                    c.unread_count AS "unread_count!", c.updated_at AS "updated_at!"
+             FROM conversations c
+             JOIN customers cu ON cu.id = c.customer_id
+             LEFT JOIN messages m ON m.id = c.last_message_id"#
+                + $tail
+            $(, $arg)*
+        )
     };
 }
 
@@ -66,18 +74,17 @@ pub async fn list_conversations(
     limit: i64,
 ) -> Result<ConversationPage, sqlx::Error> {
     // The ORDER BY expression must stay identical to idx_conversations_recent.
-    let rows: Vec<ConversationRow> = sqlx::query_as(concat!(
-        conversation_select!(),
+    let rows = select_conversations!(
         " WHERE c.channel_id = ANY($1)
             AND ($2::text IS NULL
                  OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))
           ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC
-          LIMIT $4"
-    ))
-    .bind(channels)
-    .bind(before.map(ConversationCursor::sql_at))
-    .bind(before.map_or(0, |c| c.id))
-    .bind(limit)
+          LIMIT $4",
+        channels,
+        before.map(ConversationCursor::sql_at),
+        before.map_or(0, |c| c.id),
+        limit,
+    )
     .fetch_all(pool)
     .await?;
 
@@ -124,30 +131,29 @@ pub async fn list_messages(
     before: Option<MessageCursor>,
     limit: i64,
 ) -> Result<Option<MessagePage>, sqlx::Error> {
-    let in_scope: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM conversations WHERE id = $1 AND channel_id = ANY($2))",
+    let in_scope = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM conversations WHERE id = $1 AND channel_id = ANY($2)) AS "in_scope!""#,
+        conversation_id,
+        channels,
     )
-    .bind(conversation_id)
-    .bind(channels)
     .fetch_one(pool)
     .await?;
     if !in_scope {
         return Ok(None);
     }
 
-    let rows: Vec<MessageRow> = sqlx::query_as(concat!(
+    let rows: Vec<MessageRow> = query_messages!(
         "SELECT ",
-        message_columns!(),
         " FROM messages m
          WHERE m.conversation_id = $1
            AND ($2::timestamptz IS NULL OR (m.sent_at, m.id) < ($2, $3))
          ORDER BY m.sent_at DESC, m.id DESC
-         LIMIT $4"
-    ))
-    .bind(conversation_id)
-    .bind(before.map(|c| c.sent_at))
-    .bind(before.map(|c| c.id).unwrap_or(0))
-    .bind(limit)
+         LIMIT $4",
+        conversation_id,
+        before.map(|c| c.sent_at),
+        before.map(|c| c.id).unwrap_or(0),
+        limit,
+    )
     .fetch_all(pool)
     .await?;
 
@@ -161,10 +167,12 @@ pub async fn list_messages(
 
 /// Conversations with unread messages in scope (uses `idx_conversations_unread`).
 pub async fn count_unread_conversations(pool: &PgPool, channels: &[String]) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM conversations WHERE channel_id = ANY($1) AND unread_count > 0")
-        .bind(channels)
-        .fetch_one(pool)
-        .await
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!" FROM conversations WHERE channel_id = ANY($1) AND unread_count > 0"#,
+        channels,
+    )
+    .fetch_one(pool)
+    .await
 }
 
 // ---- Read merge helpers (write-behind) ----
@@ -179,15 +187,15 @@ pub async fn count_unread_among(
         return Ok(0);
     }
     let (ch, ext): (Vec<String>, Vec<String>) = keys.iter().cloned().unzip();
-    sqlx::query_scalar(
-        "SELECT count(*) FROM conversations c
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!" FROM conversations c
          JOIN UNNEST($2::text[], $3::text[]) AS k(ch, ext)
            ON c.channel_id = k.ch AND c.external_conversation_id = k.ext
-         WHERE c.channel_id = ANY($1) AND c.unread_count > 0",
+         WHERE c.channel_id = ANY($1) AND c.unread_count > 0"#,
+        channels,
+        &ch,
+        &ext,
     )
-    .bind(channels)
-    .bind(ch)
-    .bind(ext)
     .fetch_one(pool)
     .await
 }
@@ -197,13 +205,14 @@ pub async fn conversation_key(
     channels: &[String],
     conversation_id: i64,
 ) -> Result<Option<(String, String)>, sqlx::Error> {
-    sqlx::query_as(
+    let row = sqlx::query!(
         "SELECT channel_id, external_conversation_id FROM conversations WHERE id = $1 AND channel_id = ANY($2)",
+        conversation_id,
+        channels,
     )
-    .bind(conversation_id)
-    .bind(channels)
     .fetch_optional(pool)
-    .await
+    .await?;
+    Ok(row.map(|r| (r.channel_id, r.external_conversation_id)))
 }
 
 /// Keys already stored, i.e. no longer pending.
@@ -215,15 +224,15 @@ pub async fn existing_messages(
         return Ok(Default::default());
     }
     let (ch, ext): (Vec<String>, Vec<String>) = keys.iter().cloned().unzip();
-    let rows: Vec<(String, String)> = sqlx::query_as(
+    let rows = sqlx::query!(
         "SELECT m.channel_id, m.external_message_id FROM messages m
          JOIN UNNEST($1::text[], $2::text[]) AS k(ch, ext) ON m.channel_id = k.ch AND m.external_message_id = k.ext",
+        &ch,
+        &ext,
     )
-    .bind(ch)
-    .bind(ext)
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().collect())
+    Ok(rows.into_iter().map(|r| (r.channel_id, r.external_message_id)).collect())
 }
 
 pub async fn conversations_by_keys(
@@ -235,15 +244,14 @@ pub async fn conversations_by_keys(
         return Ok(Vec::new());
     }
     let (ch, ext): (Vec<String>, Vec<String>) = keys.iter().cloned().unzip();
-    let rows: Vec<ConversationRow> = sqlx::query_as(concat!(
-        conversation_select!(),
+    let rows = select_conversations!(
         " JOIN UNNEST($2::text[], $3::text[]) AS k(ch, ext)
             ON c.channel_id = k.ch AND c.external_conversation_id = k.ext
-          WHERE c.channel_id = ANY($1)"
-    ))
-    .bind(channels)
-    .bind(ch)
-    .bind(ext)
+          WHERE c.channel_id = ANY($1)",
+        channels,
+        &ch,
+        &ext,
+    )
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(Into::into).collect())
@@ -256,20 +264,20 @@ pub async fn mark_read(
     conversation_id: i64,
 ) -> Result<Option<ConversationDto>, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let last: Option<(Option<DateTime<Utc>>, Option<String>)> = sqlx::query_as(
+    let last = sqlx::query!(
         "SELECT last_message_at, last_message_external_id FROM conversations
          WHERE id = $1 AND channel_id = ANY($2) FOR UPDATE",
+        conversation_id,
+        channels,
     )
-    .bind(conversation_id)
-    .bind(channels)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((last_at, last_ext)) = last else {
+    let Some(last) = last else {
         return Ok(None);
     };
 
-    if let (Some(at), Some(ext)) = (last_at, last_ext) {
-        sqlx::query(
+    if let (Some(at), Some(ext)) = (last.last_message_at, last.last_message_external_id) {
+        sqlx::query!(
             "INSERT INTO read_receipts (conversation_id, reader_scope, last_read_at, last_read_external_id)
              VALUES ($1, $2, $3, $4)
              ON CONFLICT (conversation_id, reader_scope) DO UPDATE
@@ -278,23 +286,19 @@ pub async fn mark_read(
                  updated_at = now()
              WHERE (read_receipts.last_read_at, read_receipts.last_read_external_id)
                  < (EXCLUDED.last_read_at, EXCLUDED.last_read_external_id)",
+            conversation_id,
+            DEFAULT_READER,
+            at,
+            ext,
         )
-        .bind(conversation_id)
-        .bind(DEFAULT_READER)
-        .bind(at)
-        .bind(&ext)
         .execute(&mut *tx)
         .await?;
     }
-    sqlx::query("UPDATE conversations SET unread_count = 0, updated_at = now() WHERE id = $1")
-        .bind(conversation_id)
+    sqlx::query!("UPDATE conversations SET unread_count = 0, updated_at = now() WHERE id = $1", conversation_id)
         .execute(&mut *tx)
         .await?;
 
-    let row: ConversationRow = sqlx::query_as(concat!(conversation_select!(), " WHERE c.id = $1"))
-        .bind(conversation_id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let row = select_conversations!(" WHERE c.id = $1", conversation_id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(Some(row.into()))
 }

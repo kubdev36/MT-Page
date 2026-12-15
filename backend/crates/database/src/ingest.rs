@@ -6,7 +6,6 @@ use chrono::{DateTime, Utc};
 use contracts::{ConversationDto, MessageDto, MessageEnvelope, MessageState, RealtimeEvent};
 use sqlx::PgPool;
 
-use crate::rows::ConversationRow;
 
 /// The POC has a single mock reader.
 pub const DEFAULT_READER: &str = "default";
@@ -31,62 +30,63 @@ pub async fn persist_one_at(
     let mut tx = pool.begin().await?;
 
     // DO UPDATE (not DO NOTHING) so RETURNING always yields the id, even under races.
-    let customer_id: i64 = sqlx::query_scalar(
+    let customer_id = sqlx::query_scalar!(
         "INSERT INTO customers (channel_id, external_customer_id)
          VALUES ($1, $2)
          ON CONFLICT ON CONSTRAINT uq_customers_channel_external
          DO UPDATE SET updated_at = now()
          RETURNING id",
+        env.channel_id,
+        env.external_customer_id,
     )
-    .bind(&env.channel_id)
-    .bind(&env.external_customer_id)
     .fetch_one(&mut *tx)
     .await?;
 
-    let conversation_id: i64 = sqlx::query_scalar(
+    let conversation_id = sqlx::query_scalar!(
         "INSERT INTO conversations (channel_id, external_conversation_id, customer_id)
          VALUES ($1, $2, $3)
          ON CONFLICT ON CONSTRAINT uq_conversations_channel_external
          DO UPDATE SET updated_at = now()
          RETURNING id",
+        env.channel_id,
+        env.external_conversation_id,
+        customer_id,
     )
-    .bind(&env.channel_id)
-    .bind(&env.external_conversation_id)
-    .bind(customer_id)
     .fetch_one(&mut *tx)
     .await?;
 
     // The unique key is the business-level dedup: a duplicate returns no row.
-    let inserted: Option<(i64, DateTime<Utc>)> = sqlx::query_as(
+    let inserted = sqlx::query!(
         "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,
                                content, sent_at, received_at, source, trace_id, raw_payload, picked_at)
          VALUES ($1, $2, $3, $4, 'inbound', $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING
          RETURNING id, persisted_at",
+        env.channel_id,
+        env.external_message_id,
+        conversation_id,
+        env.external_customer_id,
+        env.content,
+        env.sent_at,
+        env.received_at,
+        env.source,
+        env.trace_id,
+        env.raw_payload,
+        picked_at,
     )
-    .bind(&env.channel_id)
-    .bind(&env.external_message_id)
-    .bind(conversation_id)
-    .bind(&env.external_customer_id)
-    .bind(&env.content)
-    .bind(env.sent_at)
-    .bind(env.received_at)
-    .bind(&env.source)
-    .bind(&env.trace_id)
-    .bind(&env.raw_payload)
-    .bind(picked_at)
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((message_id, persisted_at)) = inserted else {
+    let Some(row) = inserted else {
         // Duplicate: no side effects.
         tx.commit().await?;
         return Ok(PersistOutcome { inserted: false, message_id: None, conversation_id });
     };
+    let (message_id, persisted_at) = (row.id, row.persisted_at);
 
     // Unread +1 unless below the read watermark; last message only moves forward by (sent_at, external_message_id).
     // All SET expressions see the OLD row values, so the CASE conditions are consistent.
-    let conversation: ConversationRow = sqlx::query_as(
+    let conversation = update_conversations!(
         "UPDATE conversations c SET
              unread_count = c.unread_count + CASE WHEN EXISTS (
                  SELECT 1 FROM read_receipts r
@@ -100,33 +100,28 @@ pub async fn persist_one_at(
              last_message_at = CASE WHEN c.last_message_at IS NULL
                  OR ($2, $3) > (c.last_message_at, c.last_message_external_id) THEN $2 ELSE c.last_message_at END,
              updated_at = now()
-         WHERE c.id = $1
-         RETURNING c.id, c.channel_id, c.external_conversation_id,
-                   (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS external_customer_id,
-                   c.last_message_at, c.last_message_external_id,
-                   (SELECT content FROM messages WHERE id = c.last_message_id) AS last_message_preview,
-                   c.unread_count, c.updated_at",
+         WHERE c.id = $1",
+        conversation_id,
+        env.sent_at,
+        env.external_message_id,
+        message_id,
+        DEFAULT_READER,
     )
-    .bind(conversation_id)
-    .bind(env.sent_at)
-    .bind(&env.external_message_id)
-    .bind(message_id)
-    .bind(DEFAULT_READER)
     .fetch_one(&mut *tx)
     .await?;
 
     // Transactional outbox: the event exists if and only if the message exists.
     let (event_key, payload) =
         persisted_event(env, message_id, conversation_id, persisted_at, ConversationDto::from(conversation))?;
-    sqlx::query(
+    sqlx::query!(
         "INSERT INTO outbox_events (event_key, event_type, aggregate_id, message_id, payload)
          VALUES ($1, 'message.persisted', $2, $3, $4)
          ON CONFLICT (event_key) DO NOTHING",
+        event_key,
+        conversation_id,
+        message_id,
+        payload,
     )
-    .bind(&event_key)
-    .bind(conversation_id)
-    .bind(message_id)
-    .bind(&payload)
     .execute(&mut *tx)
     .await?;
 

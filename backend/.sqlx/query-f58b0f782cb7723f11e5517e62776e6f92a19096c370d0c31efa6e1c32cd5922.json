@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM apalis.jobs WHERE id IN (\n           SELECT id FROM apalis.jobs\n           WHERE status = 'Done' AND done_at < now() - make_interval(secs => $1)\n           ORDER BY done_at LIMIT $2 FOR UPDATE SKIP LOCKED)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f58b0f782cb7723f11e5517e62776e6f92a19096c370d0c31efa6e1c32cd5922"
+}

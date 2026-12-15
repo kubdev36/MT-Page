@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO read_receipts (conversation_id, reader_scope, last_read_at, last_read_external_id)\n             VALUES ($1, $2, $3, $4)\n             ON CONFLICT (conversation_id, reader_scope) DO UPDATE\n             SET last_read_at = EXCLUDED.last_read_at,\n                 last_read_external_id = EXCLUDED.last_read_external_id,\n                 updated_at = now()\n             WHERE (read_receipts.last_read_at, read_receipts.last_read_external_id)\n                 < (EXCLUDED.last_read_at, EXCLUDED.last_read_external_id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b02aab10ab576bb27eb7063973a025bbe8c402b1283069bc383a20f7cff0676e"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM apalis.workers w\n         WHERE w.last_seen < now() - make_interval(secs => $1)\n           AND NOT EXISTS (SELECT 1 FROM apalis.jobs j WHERE j.lock_by = w.id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c01b1c5adbdc7d96a386fab6073daf78e8e42f2c60943773f4c36dfc867e83ae"
+}

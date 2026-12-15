@@ -7,10 +7,7 @@ use chrono::{DateTime, Utc};
 use contracts::{ConversationDto, MessageEnvelope};
 use sqlx::PgPool;
 
-use crate::{
-    ingest::{DEFAULT_READER, PersistOutcome, persisted_event},
-    rows::ConversationRow,
-};
+use crate::ingest::{DEFAULT_READER, PersistOutcome, persisted_event};
 
 /// One outcome per input envelope, same order as the input.
 #[derive(Debug)]
@@ -38,18 +35,19 @@ pub async fn persist_batch_at(
     let customers: BTreeMap<(&str, &str), ()> =
         envs.iter().map(|e| ((e.channel_id.as_str(), e.external_customer_id.as_str()), ())).collect();
     let (c_channel, c_ext): (Vec<&str>, Vec<&str>) = customers.keys().copied().unzip();
-    let rows: Vec<(i64, String, String)> = sqlx::query_as(
+    let rows = sqlx::query!(
         "INSERT INTO customers (channel_id, external_customer_id)
          SELECT * FROM UNNEST($1::text[], $2::text[])
          ON CONFLICT ON CONSTRAINT uq_customers_channel_external
          DO UPDATE SET updated_at = now()
          RETURNING id, channel_id, external_customer_id",
+        &c_channel as &[&str],
+        &c_ext as &[&str],
     )
-    .bind(&c_channel)
-    .bind(&c_ext)
     .fetch_all(&mut *tx)
     .await?;
-    let customer_ids: HashMap<(String, String), i64> = rows.into_iter().map(|(id, ch, ext)| ((ch, ext), id)).collect();
+    let customer_ids: HashMap<(String, String), i64> =
+        rows.into_iter().map(|r| ((r.channel_id, r.external_customer_id), r.id)).collect();
 
     // The first message of a conversation decides its customer.
     let mut conversations: BTreeMap<(&str, &str), i64> = BTreeMap::new();
@@ -65,20 +63,20 @@ pub async fn persist_batch_at(
         v_ext.push(*ext);
         v_customer.push(*customer);
     }
-    let rows: Vec<(i64, String, String)> = sqlx::query_as(
+    let rows = sqlx::query!(
         "INSERT INTO conversations (channel_id, external_conversation_id, customer_id)
          SELECT * FROM UNNEST($1::text[], $2::text[], $3::int8[])
          ON CONFLICT ON CONSTRAINT uq_conversations_channel_external
          DO UPDATE SET updated_at = now()
          RETURNING id, channel_id, external_conversation_id",
+        &v_channel as &[&str],
+        &v_ext as &[&str],
+        &v_customer,
     )
-    .bind(&v_channel)
-    .bind(&v_ext)
-    .bind(&v_customer)
     .fetch_all(&mut *tx)
     .await?;
     let conversation_ids: HashMap<(String, String), i64> =
-        rows.into_iter().map(|(id, ch, ext)| ((ch, ext), id)).collect();
+        rows.into_iter().map(|r| ((r.channel_id, r.external_conversation_id), r.id)).collect();
     let conv_of = |e: &MessageEnvelope| conversation_ids[&(e.channel_id.clone(), e.external_conversation_id.clone())];
 
     // In-batch duplicates are dropped here (first occurrence wins); DB duplicates by ON CONFLICT.
@@ -97,7 +95,7 @@ pub async fn persist_batch_at(
     let m_received: Vec<DateTime<Utc>> = unique.iter().map(|&i| envs[i].received_at).collect();
     let m_raw: Vec<serde_json::Value> = unique.iter().map(|&i| envs[i].raw_payload.clone()).collect();
     let m_picked: Vec<Option<DateTime<Utc>>> = unique.iter().map(|&i| picked_at.get(i).copied()).collect();
-    let inserted_rows: Vec<(i64, String, String, DateTime<Utc>)> = sqlx::query_as(
+    let inserted_rows = sqlx::query!(
         "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,
                                content, sent_at, received_at, source, trace_id, raw_payload, picked_at)
          SELECT ch, ext, conv, sender, 'inbound', content, sent, received, source, trace, raw, picked
@@ -107,25 +105,25 @@ pub async fn persist_batch_at(
               AS t(ch, ext, conv, sender, content, sent, received, source, trace, raw, picked)
          ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING
          RETURNING id, channel_id, external_message_id, persisted_at",
+        &pick(|e| e.channel_id.clone()),
+        &pick(|e| e.external_message_id.clone()),
+        &m_conv,
+        &pick(|e| e.external_customer_id.clone()),
+        &pick(|e| e.content.clone()),
+        &m_sent,
+        &m_received,
+        &pick(|e| e.source.clone()),
+        &pick(|e| e.trace_id.clone()),
+        &m_raw,
+        &m_picked as &[Option<DateTime<Utc>>],
     )
-    .bind(pick(|e| e.channel_id.clone()))
-    .bind(pick(|e| e.external_message_id.clone()))
-    .bind(&m_conv)
-    .bind(pick(|e| e.external_customer_id.clone()))
-    .bind(pick(|e| e.content.clone()))
-    .bind(&m_sent)
-    .bind(&m_received)
-    .bind(pick(|e| e.source.clone()))
-    .bind(pick(|e| e.trace_id.clone()))
-    .bind(&m_raw)
-    .bind(&m_picked)
     .fetch_all(&mut *tx)
     .await?;
 
     let mut new_rows: HashMap<usize, (i64, DateTime<Utc>)> = HashMap::with_capacity(inserted_rows.len());
-    for (id, ch, ext, persisted_at) in inserted_rows {
-        if let Some(&i) = first_index.get(&(ch.as_str(), ext.as_str())) {
-            new_rows.insert(i, (id, persisted_at));
+    for r in inserted_rows {
+        if let Some(&i) = first_index.get(&(r.channel_id.as_str(), r.external_message_id.as_str())) {
+            new_rows.insert(i, (r.id, r.persisted_at));
         }
     }
 
@@ -141,7 +139,7 @@ pub async fn persist_batch_at(
             a_sent.push(envs[i].sent_at);
             a_ext.push(envs[i].external_message_id.as_str());
         }
-        let updated: Vec<ConversationRow> = sqlx::query_as(
+        let updated = update_conversations!(
             "WITH ins AS (
                  SELECT * FROM UNNEST($1::int8[], $2::int8[], $3::timestamptz[], $4::text[])
                      AS t(conversation_id, message_id, sent_at, ext_id)
@@ -167,18 +165,13 @@ pub async fn persist_batch_at(
                      OR (a.top_at, a.top_ext) > (c.last_message_at, c.last_message_external_id) THEN a.top_at ELSE c.last_message_at END,
                  updated_at = now()
              FROM agg a
-             WHERE c.id = a.conversation_id
-             RETURNING c.id, c.channel_id, c.external_conversation_id,
-                       (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS external_customer_id,
-                       c.last_message_at, c.last_message_external_id,
-                       (SELECT content FROM messages WHERE id = c.last_message_id) AS last_message_preview,
-                       c.unread_count, c.updated_at",
+             WHERE c.id = a.conversation_id",
+            &a_conv,
+            &a_msg,
+            &a_sent,
+            &a_ext as &[&str],
+            DEFAULT_READER,
         )
-        .bind(&a_conv)
-        .bind(&a_msg)
-        .bind(&a_sent)
-        .bind(&a_ext)
-        .bind(DEFAULT_READER)
         .fetch_all(&mut *tx)
         .await?;
         let conversation_dtos: HashMap<i64, ConversationDto> =
@@ -202,16 +195,16 @@ pub async fn persist_batch_at(
             o_msg.push(id);
             o_payload.push(payload);
         }
-        sqlx::query(
+        sqlx::query!(
             "INSERT INTO outbox_events (event_key, event_type, aggregate_id, message_id, payload)
              SELECT key, 'message.persisted', conv, msg, payload
              FROM UNNEST($1::text[], $2::int8[], $3::int8[], $4::jsonb[]) AS t(key, conv, msg, payload)
              ON CONFLICT (event_key) DO NOTHING",
+            &o_key,
+            &o_conv,
+            &o_msg,
+            &o_payload,
         )
-        .bind(&o_key)
-        .bind(&o_conv)
-        .bind(&o_msg)
-        .bind(&o_payload)
         .execute(&mut *tx)
         .await?;
     }

@@ -1,13 +1,39 @@
-//! Runtime `sqlx::query(...)` with bound parameters: no database needed at compile time.
+//! SQL is checked at compile time by the `sqlx::query*!` macros, against the schema cached in `backend/.sqlx`
+//! (`SQLX_OFFLINE=true` in `backend/.cargo/config.toml`). After changing a query or a migration, rerun
+//! `cargo sqlx prepare` (README, "Kiểm tra SQL lúc build").
 
-/// Columns of [`rows::MessageRow`] over `messages m`; a macro so `concat!` keeps queries `&'static str` (sqlx 0.9).
-macro_rules! message_columns {
-    () => {
-        "m.id, m.channel_id, m.conversation_id,
-         (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id) AS external_conversation_id,
-         m.external_message_id, m.sender_id, m.direction, m.content, m.sent_at, m.received_at,
-         m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,
-         m.delivery_error, m.delivered_at, m.provider_message_id"
+/// `query_as!` into [`rows::MessageRow`]: `$head` + the message columns over `messages m` + `$tail`.
+/// A macro because query macros accept only string literals joined by `+`, not `concat!`.
+macro_rules! query_messages {
+    ($head:literal, $tail:literal $(, $arg:expr)* $(,)?) => {
+        sqlx::query_as!(
+            $crate::rows::MessageRow,
+            $head
+                + r#"m.id, m.channel_id, m.conversation_id,
+                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)
+                       AS "external_conversation_id!",
+                   m.external_message_id, m.sender_id, m.direction, m.content, m.sent_at, m.received_at,
+                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,
+                   m.delivery_error, m.delivered_at, m.provider_message_id"#
+                + $tail
+            $(, $arg)*
+        )
+    };
+}
+
+/// `query_as!` into [`rows::ConversationRow`]: `$head` (an `UPDATE conversations c ...`) + `RETURNING` the row.
+macro_rules! update_conversations {
+    ($head:literal $(, $arg:expr)* $(,)?) => {
+        sqlx::query_as!(
+            $crate::rows::ConversationRow,
+            $head
+                + r#" RETURNING c.id, c.channel_id, c.external_conversation_id,
+                     (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS "external_customer_id!",
+                     c.last_message_at, c.last_message_external_id,
+                     (SELECT content FROM messages WHERE id = c.last_message_id) AS last_message_preview,
+                     c.unread_count, c.updated_at"#
+            $(, $arg)*
+        )
     };
 }
 
@@ -60,7 +86,7 @@ pub async fn run_migrations(pool: &PgPool) -> Result<()> {
 }
 
 pub async fn ping(pool: &PgPool, timeout: Duration) -> Result<()> {
-    tokio::time::timeout(timeout, sqlx::query("SELECT 1").execute(pool))
+    tokio::time::timeout(timeout, sqlx::query!("SELECT 1 AS one").fetch_one(pool))
         .await
         .context("postgres ping timed out")?
         .context("postgres ping failed")?;
@@ -68,9 +94,7 @@ pub async fn ping(pool: &PgPool, timeout: Duration) -> Result<()> {
 }
 
 pub async fn table_exists(pool: &PgPool, qualified_name: &str) -> Result<bool> {
-    let found: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
-        .bind(qualified_name)
-        .fetch_one(pool)
-        .await?;
+    let found: Option<String> =
+        sqlx::query_scalar!("SELECT to_regclass($1)::text", qualified_name).fetch_one(pool).await?;
     Ok(found.is_some())
 }

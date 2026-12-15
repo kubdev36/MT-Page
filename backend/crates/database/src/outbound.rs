@@ -9,7 +9,7 @@ use std::time::Duration;
 use contracts::{AGENT_SENDER, ConversationDto, MessageDto, RealtimeEvent, outbound_external_id};
 use sqlx::{PgPool, Postgres, Transaction};
 
-use crate::rows::{ConversationRow, MessageRow};
+use crate::rows::MessageRow;
 
 /// Older claims are abandoned and re-claimed. Must stay well above `PLATFORM_TIMEOUT_MS` (checked by config).
 pub const CLAIM_TIMEOUT_SECS: u64 = 30;
@@ -34,11 +34,11 @@ pub async fn create_reply(
 ) -> Result<CreateReply, sqlx::Error> {
     let mut tx = pool.begin().await?;
     // Lock the conversation row first, like ingest does, so a reply and an inbound batch serialize without a lock cycle.
-    let channel_id: Option<String> = sqlx::query_scalar(
+    let channel_id = sqlx::query_scalar!(
         "SELECT channel_id FROM conversations WHERE id = $1 AND channel_id = ANY($2) FOR UPDATE",
+        conversation_id,
+        channels,
     )
-    .bind(conversation_id)
-    .bind(channels)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(channel_id) = channel_id else {
@@ -47,7 +47,7 @@ pub async fn create_reply(
 
     let external_id = outbound_external_id(client_message_id);
     let raw = serde_json::json!({ "clientMessageId": client_message_id, "content": content });
-    let inserted: Option<i64> = sqlx::query_scalar(
+    let inserted = sqlx::query_scalar!(
         "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction, content,
                                sent_at, received_at, persisted_at, source, trace_id, raw_payload,
                                delivery_status, next_attempt_at)
@@ -57,26 +57,25 @@ pub async fn create_reply(
                  $6, $7, 'sending', now())
          ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING
          RETURNING id",
+        channel_id,
+        external_id,
+        conversation_id,
+        AGENT_SENDER,
+        content,
+        trace_id,
+        raw,
     )
-    .bind(&channel_id)
-    .bind(&external_id)
-    .bind(conversation_id)
-    .bind(AGENT_SENDER)
-    .bind(content)
-    .bind(trace_id)
-    .bind(&raw)
     .fetch_optional(&mut *tx)
     .await?;
 
     let Some(message_id) = inserted else {
         // Double submit / client retry: return the stored reply.
-        let existing: MessageRow = sqlx::query_as(concat!(
+        let existing = query_messages!(
             "SELECT ",
-            message_columns!(),
-            " FROM messages m WHERE m.channel_id = $1 AND m.external_message_id = $2"
-        ))
-        .bind(&channel_id)
-        .bind(&external_id)
+            " FROM messages m WHERE m.channel_id = $1 AND m.external_message_id = $2",
+            channel_id,
+            external_id,
+        )
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -85,7 +84,7 @@ pub async fn create_reply(
 
     // Last message moves only forward by (sent_at, external_message_id), same rule as ingest.
     // A reply does not change the unread count.
-    let conversation: ConversationRow = sqlx::query_as(
+    let conversation = update_conversations!(
         "UPDATE conversations c SET
              last_message_id = CASE WHEN c.last_message_at IS NULL
                  OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)
@@ -98,15 +97,10 @@ pub async fn create_reply(
                  THEN m.sent_at ELSE c.last_message_at END,
              updated_at = now()
          FROM messages m
-         WHERE c.id = $1 AND m.id = $2
-         RETURNING c.id, c.channel_id, c.external_conversation_id,
-                   (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS external_customer_id,
-                   c.last_message_at, c.last_message_external_id,
-                   (SELECT content FROM messages WHERE id = c.last_message_id) AS last_message_preview,
-                   c.unread_count, c.updated_at",
+         WHERE c.id = $1 AND m.id = $2",
+        conversation_id,
+        message_id,
     )
-    .bind(conversation_id)
-    .bind(message_id)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -122,7 +116,7 @@ pub async fn create_reply(
     Ok(CreateReply::Created(message))
 }
 
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone)]
 pub struct OutboundJob {
     pub id: i64,
     pub channel_id: String,
@@ -145,8 +139,9 @@ impl OutboundJob {
 /// DISTINCT ON picks the oldest `sending` reply per conversation (order). The claim conditions are
 /// re-checked on the locked row, so with several workers a reply has one sender at a time.
 pub async fn claim_due(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<OutboundJob>, sqlx::Error> {
-    sqlx::query_as(
-        "WITH heads AS (
+    sqlx::query_as!(
+        OutboundJob,
+        r#"WITH heads AS (
              SELECT DISTINCT ON (conversation_id) id, claimed_at, next_attempt_at
              FROM messages
              WHERE delivery_status = 'sending'
@@ -166,50 +161,50 @@ pub async fn claim_due(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<O
            AND (m.claimed_at IS NULL OR m.claimed_at < now() - make_interval(secs => $3))
          RETURNING m.id, m.channel_id, m.external_message_id, m.content, m.delivery_attempts, m.trace_id,
                    (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)
-                       AS external_conversation_id,
+                       AS "external_conversation_id!",
                    (SELECT cu.external_customer_id FROM conversations c JOIN customers cu ON cu.id = c.customer_id
-                    WHERE c.id = m.conversation_id) AS recipient_id",
+                    WHERE c.id = m.conversation_id) AS "recipient_id!""#,
+        claimer,
+        limit,
+        CLAIM_TIMEOUT_SECS as f64,
     )
-    .bind(claimer)
-    .bind(limit)
-    .bind(CLAIM_TIMEOUT_SECS as f64)
     .fetch_all(pool)
     .await
 }
 
 /// `false` = our claim timed out and another sender took the reply; it resends with the same idempotency key.
 pub async fn mark_sent(pool: &PgPool, id: i64, claimer: &str, provider_message_id: &str) -> Result<bool, sqlx::Error> {
-    finish(
-        pool,
-        concat!(
-            "UPDATE messages m SET delivery_status = 'sent', delivered_at = now(), provider_message_id = $3,
-                 delivery_error = NULL, claimed_by = NULL, claimed_at = NULL, next_attempt_at = NULL,
-                 delivery_version = m.delivery_version + 1
-             WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
-             RETURNING ",
-            message_columns!()
-        ),
+    let mut tx = pool.begin().await?;
+    let row = query_messages!(
+        "UPDATE messages m SET delivery_status = 'sent', delivered_at = now(), provider_message_id = $3,
+             delivery_error = NULL, claimed_by = NULL, claimed_at = NULL, next_attempt_at = NULL,
+             delivery_version = m.delivery_version + 1
+         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
+         RETURNING ",
+        "",
         id,
         claimer,
         provider_message_id,
     )
-    .await
+    .fetch_optional(&mut *tx)
+    .await?;
+    publish_update(tx, row).await
 }
 
 /// The reply stays `sending`, keeping its place at the head of its conversation.
 pub async fn mark_retry(pool: &PgPool, id: i64, claimer: &str, error: &str, delay: Duration) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let row: Option<MessageRow> = sqlx::query_as(concat!(
+    let row = query_messages!(
         "UPDATE messages m SET delivery_error = $3, claimed_by = NULL, claimed_at = NULL,
              next_attempt_at = now() + make_interval(secs => $4), delivery_version = m.delivery_version + 1
          WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
          RETURNING ",
-        message_columns!()
-    ))
-    .bind(id)
-    .bind(claimer)
-    .bind(error)
-    .bind(delay.as_secs_f64())
+        "",
+        id,
+        claimer,
+        error,
+        delay.as_secs_f64(),
+    )
     .fetch_optional(&mut *tx)
     .await?;
     publish_update(tx, row).await
@@ -217,27 +212,20 @@ pub async fn mark_retry(pool: &PgPool, id: i64, claimer: &str, error: &str, dela
 
 /// Permanent failure: unblocks the next reply of the conversation. Retry by hand with [`retry_failed`].
 pub async fn mark_failed(pool: &PgPool, id: i64, claimer: &str, error: &str) -> Result<bool, sqlx::Error> {
-    finish(
-        pool,
-        concat!(
-            "UPDATE messages m SET delivery_status = 'failed', delivery_error = $3,
-                 claimed_by = NULL, claimed_at = NULL, next_attempt_at = NULL,
-                 delivery_version = m.delivery_version + 1
-             WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
-             RETURNING ",
-            message_columns!()
-        ),
+    let mut tx = pool.begin().await?;
+    let row = query_messages!(
+        "UPDATE messages m SET delivery_status = 'failed', delivery_error = $3,
+             claimed_by = NULL, claimed_at = NULL, next_attempt_at = NULL,
+             delivery_version = m.delivery_version + 1
+         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
+         RETURNING ",
+        "",
         id,
         claimer,
         error,
     )
-    .await
-}
-
-async fn finish(pool: &PgPool, sql: &'static str, id: i64, claimer: &str, text: &str) -> Result<bool, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let row: Option<MessageRow> =
-        sqlx::query_as(sql).bind(id).bind(claimer).bind(text).fetch_optional(&mut *tx).await?;
+    .fetch_optional(&mut *tx)
+    .await?;
     publish_update(tx, row).await
 }
 
@@ -270,15 +258,15 @@ pub enum RetryReply {
 /// Back to `sending`, attempts from zero.
 pub async fn retry_failed(pool: &PgPool, channels: &[String], id: i64) -> Result<RetryReply, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let row: Option<MessageRow> = sqlx::query_as(concat!(
+    let row = query_messages!(
         "UPDATE messages m SET delivery_status = 'sending', delivery_attempts = 0, next_attempt_at = now(),
              delivery_error = NULL, claimed_by = NULL, claimed_at = NULL, delivery_version = m.delivery_version + 1
          WHERE m.id = $1 AND m.delivery_status = 'failed' AND m.channel_id = ANY($2)
          RETURNING ",
-        message_columns!()
-    ))
-    .bind(id)
-    .bind(channels)
+        "",
+        id,
+        channels,
+    )
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(row) = row {
@@ -286,13 +274,12 @@ pub async fn retry_failed(pool: &PgPool, channels: &[String], id: i64) -> Result
         publish_update(tx, Some(row)).await?;
         return Ok(RetryReply::Rescheduled(dto));
     }
-    let current: Option<MessageRow> = sqlx::query_as(concat!(
+    let current = query_messages!(
         "SELECT ",
-        message_columns!(),
-        " FROM messages m WHERE m.id = $1 AND m.direction = 'outbound' AND m.channel_id = ANY($2)"
-    ))
-    .bind(id)
-    .bind(channels)
+        " FROM messages m WHERE m.id = $1 AND m.direction = 'outbound' AND m.channel_id = ANY($2)",
+        id,
+        channels,
+    )
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -303,11 +290,7 @@ pub async fn retry_failed(pool: &PgPool, channels: &[String], id: i64) -> Result
 }
 
 async fn fetch_message(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<MessageDto, sqlx::Error> {
-    let row: MessageRow =
-        sqlx::query_as(concat!("SELECT ", message_columns!(), " FROM messages m WHERE m.id = $1"))
-            .bind(id)
-            .fetch_one(&mut **tx)
-            .await?;
+    let row = query_messages!("SELECT ", " FROM messages m WHERE m.id = $1", id).fetch_one(&mut **tx).await?;
     Ok(row.into())
 }
 
@@ -324,16 +307,16 @@ async fn insert_event(
         }
         _ => return Err(sqlx::Error::Protocol("unexpected outbound event type".into())),
     };
-    sqlx::query(
+    sqlx::query!(
         "INSERT INTO outbox_events (event_key, event_type, aggregate_id, message_id, payload)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (event_key) DO NOTHING",
+        event_key,
+        event_type,
+        conversation_id,
+        message_id,
+        payload,
     )
-    .bind(event_key)
-    .bind(event_type)
-    .bind(conversation_id)
-    .bind(message_id)
-    .bind(payload)
     .execute(&mut **tx)
     .await?;
     Ok(())

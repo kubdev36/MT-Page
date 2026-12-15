@@ -36,15 +36,20 @@ pub async fn run(args: StagesArgs) -> anyhow::Result<()> {
     let pool = PgPool::connect(&cfg.database_url).await.context("connect postgres")?;
     let skew_ms = clock_skew_ms(&pool).await?;
 
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT m.channel_id, m.external_message_id, m.received_at, m.picked_at, m.persisted_at,
-                pg_xact_commit_timestamp(m.xmin), o.published_at
+    // Nullability is inferred from the query plan, which may turn the LEFT JOIN around: force the `messages` side.
+    let rows: Vec<Row> = sqlx::query!(
+        r#"SELECT m.channel_id AS "channel_id!", m.external_message_id AS "external_message_id!",
+                m.received_at AS "received_at!", m.picked_at, m.persisted_at AS "persisted_at!",
+                pg_xact_commit_timestamp(m.xmin) AS committed_at, o.published_at
          FROM messages m LEFT JOIN outbox_events o ON o.message_id = m.id
-         WHERE m.external_message_id LIKE $1",
+         WHERE m.external_message_id LIKE $1"#,
+        format!("{}-%", args.run),
     )
-    .bind(format!("{}-%", args.run))
     .fetch_all(&pool)
-    .await?;
+    .await?
+    .into_iter()
+    .map(|r| (r.channel_id, r.external_message_id, r.received_at, r.picked_at, r.persisted_at, r.committed_at, r.published_at))
+    .collect();
     anyhow::ensure!(!rows.is_empty(), "no message of run {} in the database", args.run);
 
     let enqueue = read_enqueue_ms(&args.api_log, &args.run);
@@ -125,7 +130,7 @@ pub async fn clock_skew_ms(pool: &PgPool) -> anyhow::Result<f64> {
     for _ in 0..20 {
         let t0 = Utc::now();
         let i0 = Instant::now();
-        let pg_now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()").fetch_one(pool).await?;
+        let pg_now = sqlx::query_scalar!(r#"SELECT clock_timestamp() AS "now!""#).fetch_one(pool).await?;
         let rtt = i0.elapsed().as_secs_f64() * 1000.0;
         let mid = t0.timestamp_micros() as f64 / 1000.0 + rtt / 2.0;
         let skew = pg_now.timestamp_micros() as f64 / 1000.0 - mid;

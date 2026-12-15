@@ -95,6 +95,24 @@ cargo test --workspace                       # unit test, không cần Docker
 cargo test --workspace -- --include-ignored  # thêm integration test, cần docker compose up
 ```
 
+### Kiểm tra SQL lúc build
+
+Mọi câu SQL viết bằng macro `sqlx::query!` / `query_as!` / `query_scalar!`. Lúc build, macro đối chiếu câu SQL với schema: sai tên cột, thiếu tham số, sai kiểu hoặc quên `Option` cho cột có thể NULL đều thành lỗi build.
+
+- Build bình thường **không cần PostgreSQL**: `backend/.cargo/config.toml` đặt `SQLX_OFFLINE=true`, nên macro đọc schema đã lưu trong `backend/.sqlx/` (thư mục này được commit).
+- Sau khi **sửa hoặc thêm câu SQL, hoặc thêm migration**, phải cập nhật lại `.sqlx/` (cần Docker đang chạy và migration đã áp dụng) rồi commit cùng code:
+
+```powershell
+cargo install sqlx-cli --version =0.9.1 --locked --no-default-features --features postgres,rustls  # một lần
+cd backend
+$env:DATABASE_URL = "postgres://poc:poc@127.0.0.1:55432/mtmpage"
+cargo sqlx prepare --workspace -- --all-targets           # ghi lại .sqlx/
+cargo sqlx prepare --workspace --check -- --all-targets   # kiểm tra .sqlx/ còn khớp code (dùng cho CI)
+```
+
+- Nếu quên bước này, build báo `no cached data for this query`.
+- Cột có thể NULL thì Rust nhận `Option<T>`. Với cột biểu thức (`count(*)`, `EXISTS`, subquery…), sqlx không biết nó có NULL hay không, nên đặt tên dạng `AS "ten!"` để ép thành không NULL.
+
 ## Cấu hình
 
 Đọc từ biến môi trường hoặc file `.env`. Mẫu ở [.env.example](.env.example), giá trị mặc định ở [config.rs](backend/crates/common/src/config.rs).
@@ -135,6 +153,8 @@ POC-MTPAGE/
 │       └── lib/                # api (REST + kiểu dữ liệu), realtime (WS), replies (gửi trả lời), queries, format, utils
 ├── backend/
 │   ├── Cargo.toml              # Cargo workspace, pin phiên bản dùng chung
+│   ├── .cargo/config.toml      # SQLX_OFFLINE=true: build không cần PG
+│   ├── .sqlx/                  # Schema của từng câu SQL, do `cargo sqlx prepare` tạo (xem "Kiểm tra SQL lúc build")
 │   ├── migrations/             # Schema nghiệp vụ (sqlx migrate)
 │   ├── crates/
 │   │   ├── api/                # binary mtm-api: webhook, REST, trả lời, WebSocket, health

@@ -68,9 +68,9 @@ pub const NOTIFY_TRIGGER: &str = "notify_workers";
 /// Returns true if it had to change. Checks first: ALTER TABLE takes an exclusive lock on `apalis.jobs`.
 pub async fn set_insert_notify(pool: &PgPool, enabled: bool) -> Result<bool> {
     // tgenabled: 'O' = enabled (origin), 'D' = disabled.
-    let state: Option<String> = sqlx::query_scalar(
-        "SELECT tgenabled::text FROM pg_trigger \
-         WHERE tgrelid = 'apalis.jobs'::regclass AND tgname = 'notify_workers' AND NOT tgisinternal",
+    let state = sqlx::query_scalar!(
+        r#"SELECT tgenabled::text AS "state!" FROM pg_trigger
+         WHERE tgrelid = 'apalis.jobs'::regclass AND tgname = 'notify_workers' AND NOT tgisinternal"#,
     )
     .fetch_optional(pool)
     .await
@@ -81,12 +81,12 @@ pub async fn set_insert_notify(pool: &PgPool, enabled: bool) -> Result<bool> {
     if (state != "D") == enabled {
         return Ok(false);
     }
-    let sql = if enabled {
-        "ALTER TABLE apalis.jobs ENABLE TRIGGER notify_workers"
+    let change = if enabled {
+        sqlx::query!("ALTER TABLE apalis.jobs ENABLE TRIGGER notify_workers").execute(pool).await
     } else {
-        "ALTER TABLE apalis.jobs DISABLE TRIGGER notify_workers"
+        sqlx::query!("ALTER TABLE apalis.jobs DISABLE TRIGGER notify_workers").execute(pool).await
     };
-    sqlx::query(sql).execute(pool).await.context("cannot change the apalis notify trigger")?;
+    change.context("cannot change the apalis notify trigger")?;
     Ok(true)
 }
 
@@ -98,22 +98,21 @@ const CLEANUP_LOCK_KEY: i64 = 0x4D54_4D43_4C4E; // "MTMCLN"
 /// and stopped by the unique `(channel_id, external_message_id)` on `messages`.
 pub async fn delete_done_jobs(pool: &PgPool, retention: std::time::Duration, limit: i64) -> Result<Option<u64>> {
     let mut tx = pool.begin().await?;
-    let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
-        .bind(CLEANUP_LOCK_KEY)
+    let locked = sqlx::query_scalar!(r#"SELECT pg_try_advisory_xact_lock($1) AS "locked!""#, CLEANUP_LOCK_KEY)
         .fetch_one(&mut *tx)
         .await?;
     if !locked {
         return Ok(None);
     }
     // SKIP LOCKED: never waits on rows another session is updating.
-    let deleted = sqlx::query(
-        "DELETE FROM apalis.jobs WHERE id IN ( \
-           SELECT id FROM apalis.jobs \
-           WHERE status = 'Done' AND done_at < now() - make_interval(secs => $1) \
+    let deleted = sqlx::query!(
+        "DELETE FROM apalis.jobs WHERE id IN (
+           SELECT id FROM apalis.jobs
+           WHERE status = 'Done' AND done_at < now() - make_interval(secs => $1)
            ORDER BY done_at LIMIT $2 FOR UPDATE SKIP LOCKED)",
+        retention.as_secs_f64(),
+        limit,
     )
-    .bind(retention.as_secs_f64())
-    .bind(limit)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -123,12 +122,12 @@ pub async fn delete_done_jobs(pool: &PgPool, retention: std::time::Duration, lim
 
 /// Only workers no job references (`jobs.lock_by` FK). Every start registers a new id (ADR-001 rule 1).
 pub async fn delete_dead_workers(pool: &PgPool, retention: std::time::Duration) -> Result<u64> {
-    let deleted = sqlx::query(
-        "DELETE FROM apalis.workers w \
-         WHERE w.last_seen < now() - make_interval(secs => $1) \
+    let deleted = sqlx::query!(
+        "DELETE FROM apalis.workers w
+         WHERE w.last_seen < now() - make_interval(secs => $1)
            AND NOT EXISTS (SELECT 1 FROM apalis.jobs j WHERE j.lock_by = w.id)",
+        retention.as_secs_f64(),
     )
-    .bind(retention.as_secs_f64())
     .execute(pool)
     .await?
     .rows_affected();
