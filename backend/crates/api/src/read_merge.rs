@@ -26,29 +26,35 @@ async fn live_pending(
     store: &Arc<PendingStore>,
     channels: &[String],
 ) -> Result<Vec<MessageDto>, sqlx::Error> {
-    let list = match store.list(channels).await {
-        Ok(l) => l,
+    let view = match store.list().await {
+        Ok(v) => v,
         Err(e) => {
             tracing::warn!(stage = "pending.read_failed", error = %e, "read merge skipped (PG data only)");
             return Ok(Vec::new());
         }
     };
-    if list.is_empty() {
-        return Ok(list);
+    let in_scope = |m: &MessageDto| channels.iter().any(|c| c == &m.channel_id);
+    if view.verified || view.messages.is_empty() {
+        return Ok(view.messages.into_iter().filter(in_scope).collect());
     }
-    let keys: Vec<ConvKey> = list.iter().map(|m| (m.channel_id.clone(), m.external_message_id.clone())).collect();
+    // Every channel, not only this scope: the result is shared with the next readers of this snapshot.
+    let keys: Vec<ConvKey> =
+        view.messages.iter().map(|m| (m.channel_id.clone(), m.external_message_id.clone())).collect();
     let stored: HashSet<ConvKey> = common::timing::pg(database::read::existing_messages(pool, &keys)).await?;
-    let (stale, live): (Vec<MessageDto>, Vec<MessageDto>) =
-        list.into_iter().partition(|m| stored.contains(&(m.channel_id.clone(), m.external_message_id.clone())));
+    let (stale, live): (Vec<MessageDto>, Vec<MessageDto>) = view
+        .messages
+        .into_iter()
+        .partition(|m| stored.contains(&(m.channel_id.clone(), m.external_message_id.clone())));
+    let stale: Vec<String> = stale.into_iter().map(|m| m.message_key).collect();
+    store.verified(view.generation, &stale);
     if !stale.is_empty() {
-        let keys: Vec<String> = stale.into_iter().map(|m| m.message_key).collect();
-        tracing::info!(stage = "pending.stale_removed", count = keys.len());
+        tracing::info!(stage = "pending.stale_removed", count = stale.len());
         let store = store.clone();
         tokio::spawn(async move {
-            let _ = store.remove(&keys).await;
+            let _ = store.remove(&stale).await;
         });
     }
-    Ok(live)
+    Ok(live.into_iter().filter(in_scope).collect())
 }
 
 pub async fn merge_conversations(
