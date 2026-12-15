@@ -21,6 +21,51 @@ export const qk = {
   messages: (id: number) => ["messages", id] as const,
 };
 
+export type ConversationPages = InfiniteData<Page<ConversationDto>>;
+
+/** Loaded pages, flattened. The first copy wins: page 1's read merge may repeat a conversation of a later page. */
+export function flattenConversations(data: ConversationPages | undefined): ConversationDto[] {
+  const seen = new Set<string>();
+  const out: ConversationDto[] = [];
+  for (const c of data?.pages.flatMap((p) => p.items) ?? []) {
+    const key = convKey(c);
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+function findConversation(data: ConversationPages, match: (c: ConversationDto) => boolean) {
+  for (const p of data.pages) {
+    const c = p.items.find(match);
+    if (c) return c;
+  }
+  return undefined;
+}
+
+/** Put `conv` on the first page and drop every other copy (same channel + external id) from all pages. */
+function putFirst(data: ConversationPages, conv: ConversationDto): ConversationPages {
+  const key = convKey(conv);
+  return {
+    ...data,
+    pages: data.pages.map((p, i) => {
+      const items = p.items.filter((c) => convKey(c) !== key);
+      return i === 0 ? { ...p, items: [conv, ...items] } : { ...p, items };
+    }),
+  };
+}
+
+/** Replace a conversation in place (same id), on whichever page it is. */
+export function replaceConversation(qc: QueryClient, conv: ConversationDto) {
+  qc.setQueryData<ConversationPages>(qk.conversations, (old) =>
+    old
+      ? { ...old, pages: old.pages.map((p) => ({ ...p, items: p.items.map((c) => (c.id === conv.id ? conv : c)) })) }
+      : old,
+  );
+}
+
 /**
  * Realtime is a hint, REST is the truth: events are upserted by key (duplicates are harmless) and never move
  * a message backwards (any order is fine); after a reconnect or `resync` we refetch over REST, because Redis
@@ -100,14 +145,12 @@ export function upsertTimeline(qc: QueryClient, conversationId: number, message:
 
 function applyMessage(qc: QueryClient, message: MessageDto, conversation: ConversationDto) {
   // Replace by channel + external id (server state is authoritative); this also drops the provisional entry.
-  const key = convKey(conversation);
-  qc.setQueryData<Page<ConversationDto>>(qk.conversations, (old) => {
+  qc.setQueryData<ConversationPages>(qk.conversations, (old) => {
     if (!old) return old;
-    const prev = old.items.find((c) => c.id === conversation.id);
-    const rest = old.items.filter((c) => convKey(c) !== key);
+    const prev = findConversation(old, (c) => c.id === conversation.id);
     // Never move backwards if events arrive out of order.
     const keep = prev && prev.updatedAt > conversation.updatedAt ? prev : conversation;
-    return { ...old, items: [keep, ...rest] };
+    return putFirst(old, keep);
   });
   upsertTimeline(qc, conversation.id, message);
 }
@@ -116,9 +159,9 @@ function applyMessage(qc: QueryClient, message: MessageDto, conversation: Conver
 function applyPending(qc: QueryClient, message: MessageDto) {
   const key = convKey(message);
   let conversationId = provisionalId(message.channelId, message.externalConversationId);
-  qc.setQueryData<Page<ConversationDto>>(qk.conversations, (old) => {
+  qc.setQueryData<ConversationPages>(qk.conversations, (old) => {
     if (!old) return old;
-    const existing = old.items.find((c) => convKey(c) === key);
+    const existing = findConversation(old, (c) => convKey(c) === key);
     if (existing) {
       conversationId = existing.id;
       const newer = !existing.lastMessageAt || message.sentAt > existing.lastMessageAt;
@@ -131,7 +174,7 @@ function applyPending(qc: QueryClient, message: MessageDto) {
           lastMessagePreview: message.content,
         }),
       };
-      return { ...old, items: [updated, ...old.items.filter((c) => c !== existing)] };
+      return putFirst(old, updated);
     }
     const provisional: ConversationDto = {
       id: conversationId,
@@ -144,7 +187,7 @@ function applyPending(qc: QueryClient, message: MessageDto) {
       unreadCount: 1,
       updatedAt: message.receivedAt,
     };
-    return { ...old, items: [provisional, ...old.items] };
+    return putFirst(old, provisional);
   });
   upsertTimeline(qc, conversationId, { ...message, conversationId });
 }

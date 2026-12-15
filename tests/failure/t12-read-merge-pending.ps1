@@ -7,7 +7,7 @@ Wait-Ready
 $run = New-RunId "t12"
 
 function Get-RunView {
-    $convs = @((Invoke-RestMethod "$ApiUrl/conversations").items | Where-Object { $_.externalConversationId -like "$run-*" })
+    $convs = @((Invoke-RestMethod "$ApiUrl/conversations?limit=200").items | Where-Object { $_.externalConversationId -like "$run-*" })
     $msgs = @{}
     foreach ($c in $convs) {
         foreach ($m in (Invoke-RestMethod "$ApiUrl/conversations/$($c.id)/messages?limit=200").items) { $msgs[$m.messageKey] = $m.state }

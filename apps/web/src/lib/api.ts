@@ -85,7 +85,10 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
 const scope = () => `channels=${encodeURIComponent(CHANNELS.join(","))}`;
 
 export const api = {
-  conversations: () => http<Page<ConversationDto>>(`/conversations?${scope()}`),
+  conversations: (before?: string | null) =>
+    http<Page<ConversationDto>>(
+      `/conversations?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`,
+    ),
   messages: (conversationId: number, before?: string | null) =>
     http<Page<MessageDto>>(
       `/conversations/${conversationId}/messages?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`,

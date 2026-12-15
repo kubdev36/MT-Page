@@ -1,5 +1,5 @@
 import { ChevronDown, Inbox, Mail, Search, Settings } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { ConversationDto } from "@/lib/api";
 import { Avatar } from "./Avatar";
@@ -11,15 +11,36 @@ export function ConversationList({
   error,
   selected,
   onSelect,
+  hasMore,
+  loadingMore,
+  onLoadMore,
 }: {
   items: ConversationDto[];
   isLoading: boolean;
   error: Error | null;
   selected: number | null;
   onSelect: (c: ConversationDto) => void;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
 }) {
   const [q, setQ] = useState("");
   const now = useNow(30_000);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  // Load the next page when the end of the list scrolls into view. Re-armed after each page, so a page
+  // that does not fill the panel (or a filter hiding most rows) keeps loading until the list is full.
+  useEffect(() => {
+    const target = sentinelRef.current;
+    if (!target || !hasMore || loadingMore) return;
+    const io = new IntersectionObserver((entries) => entries[0]?.isIntersecting && onLoadMore(), {
+      root: scrollRef.current,
+      rootMargin: "200px",
+    });
+    io.observe(target);
+    return () => io.disconnect();
+  }, [hasMore, loadingMore, onLoadMore, items.length]);
 
   const visible = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -49,7 +70,7 @@ export function ConversationList({
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         {isLoading && <Hint text="Đang tải hội thoại…" />}
         {error && <Hint text={`Lỗi: ${error.message}`} />}
         {!isLoading && !error && visible.length === 0 && <Hint text="Không có hội thoại nào" icon />}
@@ -93,6 +114,11 @@ export function ConversationList({
             </button>
           );
         })}
+        {hasMore && (
+          <div ref={sentinelRef}>
+            <Hint text={loadingMore ? "Đang tải thêm…" : " "} />
+          </div>
+        )}
       </div>
     </aside>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { MessagesSquare } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ChatPanel } from "@/components/inbox/ChatPanel";
@@ -8,8 +8,8 @@ import { ConversationList } from "@/components/inbox/ConversationList";
 import { CustomerPanel } from "@/components/inbox/CustomerPanel";
 import { type QuickFilter, SideBar } from "@/components/inbox/SideBar";
 import { TopNav } from "@/components/inbox/TopNav";
-import { api, CHANNELS, type ConversationDto, convKey, type Page, sortConversations } from "@/lib/api";
-import { qk, useRealtime } from "@/lib/realtime";
+import { api, CHANNELS, convKey, sortConversations } from "@/lib/api";
+import { flattenConversations, qk, replaceConversation, useRealtime } from "@/lib/realtime";
 
 export default function InboxPage() {
   const qc = useQueryClient();
@@ -19,16 +19,18 @@ export default function InboxPage() {
   const [channel, setChannel] = useState("all");
   const [filter, setFilter] = useState<QuickFilter>("all");
 
-  const conversations = useQuery({ queryKey: qk.conversations, queryFn: api.conversations });
+  const conversations = useInfiniteQuery({
+    queryKey: qk.conversations,
+    queryFn: ({ pageParam }) => api.conversations(pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+  });
   const markRead = useMutation({
     mutationFn: api.markRead,
-    onSuccess: (conv) =>
-      qc.setQueryData<Page<ConversationDto>>(qk.conversations, (old) =>
-        old ? { ...old, items: old.items.map((c) => (c.id === conv.id ? conv : c)) } : old,
-      ),
+    onSuccess: (conv) => replaceConversation(qc, conv),
   });
 
-  const all = conversations.data?.items ?? [];
+  const all = useMemo(() => flattenConversations(conversations.data), [conversations.data]);
   const items = useMemo(
     () =>
       sortConversations(all).filter(
@@ -62,6 +64,9 @@ export default function InboxPage() {
           items={items}
           isLoading={conversations.isLoading}
           error={conversations.error as Error | null}
+          hasMore={conversations.hasNextPage}
+          loadingMore={conversations.isFetchingNextPage}
+          onLoadMore={conversations.fetchNextPage}
           selected={selected?.id ?? null}
           onSelect={(c) => {
             setSelectedKey(convKey(c));

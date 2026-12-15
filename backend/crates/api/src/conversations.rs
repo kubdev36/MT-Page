@@ -1,5 +1,5 @@
 use actix_web::{HttpResponse, get, post, web};
-use database::read::{MessageCursor, list_conversations, list_messages, mark_read};
+use database::read::{ConversationCursor, MessageCursor, list_conversations, list_messages, mark_read};
 use serde::{Deserialize, Serialize};
 
 use crate::{read_merge, state::AppState};
@@ -31,20 +31,33 @@ struct Page<T: Serialize> {
 }
 
 #[get("/conversations")]
-async fn conversations(state: web::Data<AppState>, q: web::Query<ScopeQuery>) -> HttpResponse {
+async fn conversations(state: web::Data<AppState>, q: web::Query<HistoryQuery>) -> HttpResponse {
     let scope = match state.scope(q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
-    let items = match list_conversations(&state.pg, &scope, 200).await {
-        Ok(items) => items,
+    let before = match q.before.as_deref() {
+        None | Some("") => None,
+        Some(raw) => match ConversationCursor::decode(raw) {
+            Some(c) => Some(c),
+            None => return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid cursor" })),
+        },
+    };
+    let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
+    let page = match list_conversations(&state.pg, &scope, before.as_ref(), limit).await {
+        Ok(page) => page,
         Err(e) => return db_error("conversations.list", e),
     };
-    let items = match read_merge::merge_conversations(&state.pg, &state.pending, &scope, items).await {
-        Ok(items) => items,
-        Err(e) => return db_error("conversations.read_merge", e),
+    // Pending conversations are the newest, so only the first page gets them. The merge may also pull in a
+    // stored conversation from a later page; the client keeps the first copy of each conversation.
+    let items = match before {
+        None => match read_merge::merge_conversations(&state.pg, &state.pending, &scope, page.items).await {
+            Ok(items) => items,
+            Err(e) => return db_error("conversations.read_merge", e),
+        },
+        Some(_) => page.items,
     };
-    HttpResponse::Ok().json(Page { items, next_cursor: None })
+    HttpResponse::Ok().json(Page { items, next_cursor: page.next_cursor })
 }
 
 #[get("/conversations/{id}/messages")]

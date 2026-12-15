@@ -233,10 +233,28 @@ fn write_ws_csv(run: &str, first_ws: &HashMap<(String, String), DateTime<Utc>>) 
 async fn resync(http: &reqwest::Client, api: &str, args: &ListenArgs, state: &mut ClientState) -> anyhow::Result<()> {
     state.resyncs += 1;
     let scope = format!("channels={}", args.channels);
-    let convs: serde_json::Value =
-        http.get(format!("{api}/conversations?{scope}")).send().await?.error_for_status()?.json().await?;
+    let mut convs = Vec::new();
+    let mut conv_cursor: Option<String> = None;
+    loop {
+        let mut url = format!("{api}/conversations?{scope}&limit=200");
+        if let Some(c) = &conv_cursor {
+            url.push_str("&before=");
+            url.push_str(&urlencode(c));
+        }
+        let page: serde_json::Value = http.get(url).send().await?.error_for_status()?.json().await?;
+        convs.extend(page["items"].as_array().context("conversations.items")?.iter().cloned());
+        match page["nextCursor"].as_str() {
+            Some(c) => conv_cursor = Some(c.to_string()),
+            None => break,
+        }
+    }
     let prefix = format!("{}-", args.run);
-    for conv in convs["items"].as_array().context("conversations.items")? {
+    let mut seen_convs = BTreeSet::new();
+    for conv in &convs {
+        // The first page may repeat a conversation of a later page (read merge): load it once.
+        if !seen_convs.insert(conv["id"].as_i64()) {
+            continue;
+        }
         if !conv["externalConversationId"].as_str().unwrap_or_default().starts_with(&prefix) {
             continue;
         }

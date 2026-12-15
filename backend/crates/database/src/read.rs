@@ -22,22 +22,71 @@ macro_rules! conversation_select {
     };
 }
 
+/// Keyset cursor `(last_message_at, id)` of the last conversation of the previous page.
+/// `at = None` (no message yet) sorts last, as `-infinity`, matching `idx_conversations_recent`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConversationCursor {
+    pub at: Option<DateTime<Utc>>,
+    pub id: i64,
+}
+
+impl ConversationCursor {
+    /// Format: `<rfc3339 | -infinity>|<id>`.
+    pub fn encode(&self) -> String {
+        let at = self.at.map_or_else(|| "-infinity".to_string(), |t| t.to_rfc3339());
+        format!("{at}|{}", self.id)
+    }
+
+    pub fn decode(raw: &str) -> Option<Self> {
+        let (ts, id) = raw.rsplit_once('|')?;
+        let at = match ts {
+            "-infinity" => None,
+            _ => Some(DateTime::parse_from_rfc3339(ts).ok()?.with_timezone(&Utc)),
+        };
+        Some(Self { at, id: id.parse().ok()? })
+    }
+
+    /// Bound as text and cast in SQL, because chrono cannot hold `-infinity`.
+    fn sql_at(&self) -> String {
+        self.at.map_or_else(|| "-infinity".to_string(), |t| t.to_rfc3339())
+    }
+}
+
+pub struct ConversationPage {
+    pub items: Vec<ConversationDto>,
+    pub next_cursor: Option<String>,
+}
+
+/// Most recent first. A conversation that gets a new message while the client pages moves above the
+/// cursor, so it is never served twice by the DB; the client gets it from the realtime event.
 pub async fn list_conversations(
     pool: &PgPool,
     channels: &[String],
+    before: Option<&ConversationCursor>,
     limit: i64,
-) -> Result<Vec<ConversationDto>, sqlx::Error> {
+) -> Result<ConversationPage, sqlx::Error> {
+    // The ORDER BY expression must stay identical to idx_conversations_recent.
     let rows: Vec<ConversationRow> = sqlx::query_as(concat!(
         conversation_select!(),
         " WHERE c.channel_id = ANY($1)
-          ORDER BY c.last_message_at DESC NULLS LAST, c.id DESC
-          LIMIT $2"
+            AND ($2::text IS NULL
+                 OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))
+          ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC
+          LIMIT $4"
     ))
     .bind(channels)
+    .bind(before.map(ConversationCursor::sql_at))
+    .bind(before.map_or(0, |c| c.id))
     .bind(limit)
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(Into::into).collect())
+
+    let next_cursor = if rows.len() as i64 == limit {
+        rows.last().map(|r| ConversationCursor { at: r.last_message_at, id: r.id }.encode())
+    } else {
+        None
+    };
+    Ok(ConversationPage { items: rows.into_iter().map(Into::into).collect(), next_cursor })
 }
 
 /// Keyset cursor `(sent_at, id)` of the last item of the previous page.
@@ -228,5 +277,16 @@ mod tests {
         let c = MessageCursor { sent_at: "2026-12-08T06:00:00Z".parse().unwrap(), id: 42 };
         assert_eq!(MessageCursor::decode(&c.encode()), Some(c));
         assert_eq!(MessageCursor::decode("garbage"), None);
+    }
+
+    #[test]
+    fn conversation_cursor_roundtrip() {
+        let c = ConversationCursor { at: Some("2026-12-08T06:00:00+00:00".parse().unwrap()), id: 42 };
+        assert_eq!(ConversationCursor::decode(&c.encode()), Some(c));
+        let none = ConversationCursor { at: None, id: 7 };
+        assert_eq!(none.encode(), "-infinity|7");
+        assert_eq!(ConversationCursor::decode("-infinity|7"), Some(none));
+        assert_eq!(ConversationCursor::decode("garbage"), None);
+        assert_eq!(ConversationCursor::decode("2026-12-08T06:00:00Z|x"), None);
     }
 }
