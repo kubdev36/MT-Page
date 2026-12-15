@@ -79,7 +79,7 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 |---|---|
 | `send --run X --count N --rate R [--conversations C] [--dup-each K] [--shuffle] [--demo]` | Gửi webhook; ghi ID nhận 200 vào `runs/X/accepted.txt`. `--demo`: nội dung tin mẫu dễ đọc |
 | `listen --run X [--seconds S] [--expect N] [--disconnect-after N]` | Client WebSocket giống UI: upsert theo key, pending không bao giờ đè persisted, resync qua REST. Ghi `runs/X/ws.csv` |
-| `verify --run X` | Chờ hàng đợi rỗng, so tập ID với DB, kiểm tra outbox, unread, tin cuối, DLQ. Độ trễ lưu tính đến lúc COMMIT thật |
+| `verify --run X [--reads]` | Chờ hàng đợi rỗng, so tập ID với DB, kiểm tra outbox, unread, tin cuối, DLQ. Độ trễ lưu tính đến lúc COMMIT thật. `--reads`: trong lúc chạy có người đánh dấu đã đọc, nên chỉ yêu cầu unread không vượt số tin |
 | `stages --run X` | Tách độ trễ theo chặng: enqueue → chờ hàng đợi → chờ gom lô → ghi DB → outbox → WebSocket |
 | `platform [--fail-rate P] [--lost-response-rate P] [--latency-ms N]` | Nền tảng giả nhận tin trả lời (cổng 3002). Chống trùng theo `Idempotency-Key`. `GET /deliveries` xem khách đã nhận gì; `POST /admin/config` đổi hành vi |
 | `reply --run X --count N [--tag T] [--dup-each K] [--reject-every N] [--demo]` | Gửi tin trả lời qua API như UI, vào các hội thoại của run X; lỗi mạng/503 thì gửi lại cùng mã tin |
@@ -95,23 +95,28 @@ cargo test --workspace                       # unit test, không cần Docker
 cargo test --workspace -- --include-ignored  # thêm integration test, cần docker compose up
 ```
 
+Test end-to-end, test sự cố và đo hiệu năng nằm trong [tests/](tests/README.md). Tải hỗn hợp (webhook + 100 nhân viên dùng inbox + WebSocket, có ngưỡng p95) chạy bằng k6: `.\tests\k6\run-mixed.ps1`.
+
 ### Kiểm tra SQL lúc build
 
 Mọi câu SQL viết bằng macro `sqlx::query!` / `query_as!` / `query_scalar!`. Lúc build, macro đối chiếu câu SQL với schema: sai tên cột, thiếu tham số, sai kiểu hoặc quên `Option` cho cột có thể NULL đều thành lỗi build.
 
 - Build bình thường **không cần PostgreSQL**: `backend/.cargo/config.toml` đặt `SQLX_OFFLINE=true`, nên macro đọc schema đã lưu trong `backend/.sqlx/` (thư mục này được commit).
-- Sau khi **sửa hoặc thêm câu SQL, hoặc thêm migration**, phải cập nhật lại `.sqlx/` (cần Docker đang chạy và migration đã áp dụng) rồi commit cùng code:
+- Sau khi **sửa hoặc thêm câu SQL, hoặc thêm migration**, phải cập nhật lại `.sqlx/` rồi commit cùng code. Luôn tạo từ **một database trống chỉ có migration** (`mtmpage_sqlx`), không dùng DB đang có dữ liệu test: sqlx suy luận cột nào có thể NULL theo query plan, mà plan đổi theo lượng dữ liệu, nên tạo từ DB có dữ liệu thì cache lệch chập chờn.
 
 ```powershell
 cargo install sqlx-cli --version =0.9.1 --locked --no-default-features --features postgres,rustls  # một lần
 cd backend
-$env:DATABASE_URL = "postgres://poc:poc@127.0.0.1:55432/mtmpage"
+docker exec mtmpage_poc_pg createdb -U poc mtmpage_sqlx                       # một lần
+$env:DATABASE_URL = "postgres://poc:poc@127.0.0.1:55432/mtmpage_sqlx"
+.\target\release\mtm-api.exe migrate                       # áp dụng migration mới vào DB trống
 cargo sqlx prepare --workspace -- --all-targets           # ghi lại .sqlx/
 cargo sqlx prepare --workspace --check -- --all-targets   # kiểm tra .sqlx/ còn khớp code (dùng cho CI)
+Remove-Item env:DATABASE_URL                              # tránh để các lệnh sau trỏ nhầm vào DB trống
 ```
 
 - Nếu quên bước này, build báo `no cached data for this query`.
-- Cột có thể NULL thì Rust nhận `Option<T>`. Với cột biểu thức (`count(*)`, `EXISTS`, subquery…), sqlx không biết nó có NULL hay không, nên đặt tên dạng `AS "ten!"` để ép thành không NULL.
+- Cột có thể NULL thì Rust nhận `Option<T>`. Với cột biểu thức (`count(*)`, `EXISTS`, subquery…), sqlx không biết nó có NULL hay không, nên đặt tên dạng `AS "ten!"` để ép thành không NULL. Với LEFT JOIN, ép tường minh cả hai phía: `"ten!"` cho cột luôn có giá trị, `"ten?"` cho cột có thể NULL.
 
 ## Cấu hình
 

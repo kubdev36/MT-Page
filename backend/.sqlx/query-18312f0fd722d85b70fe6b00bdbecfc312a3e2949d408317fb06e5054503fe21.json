@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.channel_id AS \"channel_id!\", m.external_message_id AS \"external_message_id!\",\n                m.received_at AS \"received_at!\", m.picked_at, m.persisted_at AS \"persisted_at!\",\n                pg_xact_commit_timestamp(m.xmin) AS committed_at, o.published_at\n         FROM messages m LEFT JOIN outbox_events o ON o.message_id = m.id\n         WHERE m.external_message_id LIKE $1",
+  "query": "SELECT m.channel_id AS \"channel_id!\", m.external_message_id AS \"external_message_id!\",\n                m.received_at AS \"received_at!\", m.picked_at AS \"picked_at?\", m.persisted_at AS \"persisted_at!\",\n                pg_xact_commit_timestamp(m.xmin) AS \"committed_at?\", o.published_at AS \"published_at?\"\n         FROM messages m LEFT JOIN outbox_events o ON o.message_id = m.id\n         WHERE m.external_message_id LIKE $1",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "picked_at",
+        "name": "picked_at?",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -60,13 +60,13 @@
       },
       {
         "ordinal": 5,
-        "name": "committed_at",
+        "name": "committed_at?",
         "type_info": "Timestamptz",
         "origin": "Expression"
       },
       {
         "ordinal": 6,
-        "name": "published_at",
+        "name": "published_at?",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -91,5 +91,5 @@
       true
     ]
   },
-  "hash": "686aaeec0a73d889f5878b0b83ea654bb93504a3c3b9227096c2460d5c5bd01e"
+  "hash": "18312f0fd722d85b70fe6b00bdbecfc312a3e2949d408317fb06e5054503fe21"
 }

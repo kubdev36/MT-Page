@@ -10,8 +10,8 @@ use crate::{
 };
 
 /// `query_as!` into [`ConversationRow`]: the conversation SELECT + `$tail`.
-/// sqlx infers nullability from the query plan, which may turn a LEFT JOIN around, so the NOT NULL
-/// columns are forced with `!`.
+/// sqlx infers nullability from the query plan, which changes with the data, so every column is forced:
+/// `!` never NULL, `?` may be NULL.
 macro_rules! select_conversations {
     ($tail:literal $(, $arg:expr)* $(,)?) => {
         sqlx::query_as!(
@@ -19,7 +19,8 @@ macro_rules! select_conversations {
             r#"SELECT c.id AS "id!", c.channel_id AS "channel_id!",
                     c.external_conversation_id AS "external_conversation_id!",
                     cu.external_customer_id AS "external_customer_id!",
-                    c.last_message_at, c.last_message_external_id, m.content AS last_message_preview,
+                    c.last_message_at AS "last_message_at?", c.last_message_external_id AS "last_message_external_id?",
+                    m.content AS "last_message_preview?",
                     c.unread_count AS "unread_count!", c.updated_at AS "updated_at!"
              FROM conversations c
              JOIN customers cu ON cu.id = c.customer_id

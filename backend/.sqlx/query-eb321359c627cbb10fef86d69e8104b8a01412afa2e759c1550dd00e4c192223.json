@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at, c.last_message_external_id, m.content AS last_message_preview,\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.id = $1",
+  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    m.content AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.id = $1",
   "describe": {
     "columns": [
       {
@@ -49,7 +49,7 @@
       },
       {
         "ordinal": 4,
-        "name": "last_message_at",
+        "name": "last_message_at?",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -60,7 +60,7 @@
       },
       {
         "ordinal": 5,
-        "name": "last_message_external_id",
+        "name": "last_message_external_id?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +71,7 @@
       },
       {
         "ordinal": 6,
-        "name": "last_message_preview",
+        "name": "last_message_preview?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -120,5 +120,5 @@
       false
     ]
   },
-  "hash": "370333557da2fe6664a698f21cf481a256740e20c813bd263c126e094457005d"
+  "hash": "eb321359c627cbb10fef86d69e8104b8a01412afa2e759c1550dd00e4c192223"
 }

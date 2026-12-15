@@ -32,6 +32,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 | `load/` | `bench-drain.ps1 [-Repeat 3]` | Thông lượng worker (xả hàng đợi 5000 tin) |
 | `load/` | `bench-normal.ps1` | Tải Normal 50 tin/s có client WebSocket, so với mục tiêu: webhook p95, UI p95, DB p95 |
 | `load/` | `bench-resources.ps1 [-Rate 150] [-Repeat 3]` | RAM và CPU của `mtm-api`, `mtm-worker` lúc rảnh và lúc có tải. CPU tính theo % một core |
+| `k6/` | `run-mixed.ps1 [-Rate 50] [-Duration 5m] [-Agents 100] [-Ws 20]` | Tải hỗn hợp bằng k6 (`winget install GrafanaLabs.k6`): webhook nhận tin, **cùng lúc** nhân viên làm việc trên inbox (danh sách, bộ đếm chưa đọc, lịch sử, đánh dấu đã đọc, 20% lượt có trả lời) và client WebSocket. Có ngưỡng p95 cho từng loại request, sau đó `mtm-sim verify --reads` kiểm tra không mất, không trùng tin. Chạy dài (soak): `-Duration 1h` |
 
 Khi `-Repeat` lớn hơn 1, bảng tổng kết lấy trung vị (median) của các lần chạy. Kết quả đầy đủ lưu CSV ở `backend/runs/`.
 | `integration/` | | Test Rust nằm cạnh crate: `cargo test --workspace -- --include-ignored` (cần Docker) |

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at, c.last_message_external_id, m.content AS last_message_preview,\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id JOIN UNNEST($2::text[], $3::text[]) AS k(ch, ext)\n            ON c.channel_id = k.ch AND c.external_conversation_id = k.ext\n          WHERE c.channel_id = ANY($1)",
+  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    m.content AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id JOIN UNNEST($2::text[], $3::text[]) AS k(ch, ext)\n            ON c.channel_id = k.ch AND c.external_conversation_id = k.ext\n          WHERE c.channel_id = ANY($1)",
   "describe": {
     "columns": [
       {
@@ -49,7 +49,7 @@
       },
       {
         "ordinal": 4,
-        "name": "last_message_at",
+        "name": "last_message_at?",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -60,7 +60,7 @@
       },
       {
         "ordinal": 5,
-        "name": "last_message_external_id",
+        "name": "last_message_external_id?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +71,7 @@
       },
       {
         "ordinal": 6,
-        "name": "last_message_preview",
+        "name": "last_message_preview?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -122,5 +122,5 @@
       false
     ]
   },
-  "hash": "1e3101069e57183e4642879e3b055a7b2136a8584119383d67fdd3b84f525cd5"
+  "hash": "bea294e1f9b13bf155178b2f8e3671185e9040e03a00b4c0c7b93aa0571c6982"
 }

@@ -36,11 +36,11 @@ pub async fn run(args: StagesArgs) -> anyhow::Result<()> {
     let pool = PgPool::connect(&cfg.database_url).await.context("connect postgres")?;
     let skew_ms = clock_skew_ms(&pool).await?;
 
-    // Nullability is inferred from the query plan, which may turn the LEFT JOIN around: force the `messages` side.
+    // Nullability follows the query plan, which changes with the data: every column is forced (`!` / `?`).
     let rows: Vec<Row> = sqlx::query!(
         r#"SELECT m.channel_id AS "channel_id!", m.external_message_id AS "external_message_id!",
-                m.received_at AS "received_at!", m.picked_at, m.persisted_at AS "persisted_at!",
-                pg_xact_commit_timestamp(m.xmin) AS committed_at, o.published_at
+                m.received_at AS "received_at!", m.picked_at AS "picked_at?", m.persisted_at AS "persisted_at!",
+                pg_xact_commit_timestamp(m.xmin) AS "committed_at?", o.published_at AS "published_at?"
          FROM messages m LEFT JOIN outbox_events o ON o.message_id = m.id
          WHERE m.external_message_id LIKE $1"#,
         format!("{}-%", args.run),

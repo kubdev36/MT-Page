@@ -17,6 +17,9 @@ pub struct VerifyArgs {
     /// Max seconds to wait for the queue and outbox to drain before checking.
     #[arg(long, default_value_t = 60)]
     pub wait: u64,
+    /// Agents marked conversations read during the run: unread may be below the message count.
+    #[arg(long)]
+    pub reads: bool,
 }
 
 pub async fn run(args: VerifyArgs) -> anyhow::Result<()> {
@@ -133,7 +136,11 @@ pub async fn run(args: VerifyArgs) -> anyhow::Result<()> {
         ("no duplicate message rows", dup_rows == 0),
         ("exactly one outbox event per message", outbox_events == stored_n),
         ("outbox fully published", outbox_unpublished == 0),
-        ("unread sum == messages (no reads in test)", unread_sum == stored_n),
+        if args.reads {
+            ("unread sum <= messages (conversations read during the run)", unread_sum <= stored_n)
+        } else {
+            ("unread sum == messages (no reads in test)", unread_sum == stored_n)
+        },
         ("last message of each conversation is the newest", wrong_last == 0),
         ("no job ended in DLQ", failed_jobs == 0),
     ];
