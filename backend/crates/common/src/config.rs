@@ -134,7 +134,7 @@ impl AppConfig {
                 "OUTBOX_RETENTION_SECS",
                 get("OUTBOX_RETENTION_SECS", "86400"),
             )?),
-            worker_concurrency: num("WORKER_CONCURRENCY", get("WORKER_CONCURRENCY", "200"))?,
+            worker_concurrency: num("WORKER_CONCURRENCY", get("WORKER_CONCURRENCY", "100"))?,
             batch_size: num("BATCH_SIZE", get("BATCH_SIZE", "100"))?,
             flush_interval: Duration::from_millis(num(
                 "FLUSH_INTERVAL_MS",
@@ -175,6 +175,13 @@ impl AppConfig {
         }
         if self.queue_fetch_batch == 0 || self.batch_size == 0 || self.worker_concurrency == 0 {
             bail!("QUEUE_FETCH_BATCH, BATCH_SIZE and WORKER_CONCURRENCY must be > 0");
+        }
+        // apalis 1.3 queues each job's Lock and Complete events in a channel of QUEUE_FETCH_BATCH * 4 that it
+        // drains only between fetches. With more jobs in flight than one fetch it can fill while a fetched batch
+        // is still being handed out; then no job starts, the channel is never drained, and the worker hangs
+        // (no heartbeat, no ack). Up to QUEUE_FETCH_BATCH in flight it holds at most 3x that.
+        if self.worker_concurrency > self.queue_fetch_batch {
+            bail!("WORKER_CONCURRENCY must be <= QUEUE_FETCH_BATCH (apalis event channel, see config.rs)");
         }
         if self.mock_channels.is_empty() {
             bail!("MOCK_CHANNELS must list at least one channel");
@@ -236,6 +243,13 @@ mod tests {
         let err = AppConfig::from_lookup(|k| (k == "BATCH_SIZE").then(|| "abc".to_string()))
             .unwrap_err();
         assert!(err.to_string().contains("BATCH_SIZE"));
+    }
+
+    #[test]
+    fn concurrency_above_fetch_batch_is_rejected() {
+        let err = AppConfig::from_lookup(|k| (k == "WORKER_CONCURRENCY").then(|| "101".to_string()))
+            .unwrap_err();
+        assert!(err.to_string().contains("QUEUE_FETCH_BATCH"), "{err}");
     }
 
     #[test]

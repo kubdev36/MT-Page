@@ -93,10 +93,10 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
     let pending_message = pending_dto(&envelope);
 
     let mut storage = state.storage.clone();
-    let result = tokio::time::timeout(
+    let result = common::timing::pg(tokio::time::timeout(
         ENQUEUE_TIMEOUT,
         queue::enqueue(&mut storage, envelope, state.cfg.queue_max_attempts),
-    )
+    ))
     .await;
     let duration_ms = started.elapsed().as_millis() as u64;
 

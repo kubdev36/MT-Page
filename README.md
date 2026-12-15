@@ -138,7 +138,7 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `JOBS_CLEANUP_BATCH` | `5000` | Số dòng mỗi lần xóa (transaction ngắn) |
 | `OUTBOX_RETENTION_SECS` | `86400` (1 ngày) | Cùng lượt dọn, worker xóa event outbox **đã publish** cũ hơn mức này (ADR-008). Không có gì đọc lại event đã publish (UI bắt kịp từ `messages`), nên chỉ giữ để tra cứu sự cố. Event chưa publish không bao giờ bị xóa. `0` = giữ mãi |
 | `QUEUE_POLL_MS` | `200` | Worker vẫn lấy job ít nhất mỗi khoảng này khi không được đánh thức (mất tín hiệu, Redis chết) |
-| `WORKER_CONCURRENCY` | `200` | Số job xử lý đồng thời trong 1 worker |
+| `WORKER_CONCURRENCY` | `100` | Số job xử lý đồng thời trong 1 worker. Không được lớn hơn `QUEUE_FETCH_BATCH`, nếu không worker Apalis có thể treo |
 | `BATCH_SIZE` / `FLUSH_INTERVAL_MS` / `BATCH_MAX_BYTES` | 100 / 200 / 1 MiB | Một lô được ghi khi đạt giới hạn nào trước. `FLUSH_INTERVAL_MS=0` = flush thích ứng (ghi ngay khi không còn tin chờ) |
 | `PLATFORM_URL` | `http://127.0.0.1:3002` | Nơi worker gửi tin trả lời (`POST /send`). Mặc định là nền tảng giả `mtm-sim platform` |
 | `PLATFORM_TIMEOUT_MS` | `5000` | Thời gian chờ một lần gửi. Tối đa 20000, vì sau 30 s việc gửi bị coi là bỏ dở và được nhận lại |

@@ -57,7 +57,7 @@ async fn conversations(state: web::Data<AppState>, q: web::Query<HistoryQuery>) 
         },
     };
     let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
-    let page = match list_conversations(&state.pg, &scope, before.as_ref(), limit).await {
+    let page = match common::timing::pg(list_conversations(&state.pg, &scope, before.as_ref(), limit)).await {
         Ok(page) => page,
         Err(e) => return db_error("conversations.list", e),
     };
@@ -101,7 +101,7 @@ async fn messages(
         };
     }
 
-    let page = match list_messages(&state.pg, &scope, id, before, limit).await {
+    let page = match common::timing::pg(list_messages(&state.pg, &scope, id, before, limit)).await {
         Ok(Some(page)) => page,
         Ok(None) => return not_found(),
         Err(e) => return db_error("messages.list", e),
@@ -123,7 +123,7 @@ async fn read(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<Sc
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
-    match mark_read(&state.pg, &scope, path.into_inner()).await {
+    match common::timing::pg(mark_read(&state.pg, &scope, path.into_inner())).await {
         Ok(Some(conv)) => HttpResponse::Ok().json(conv),
         Ok(None) => not_found(),
         Err(e) => db_error("conversations.read", e),

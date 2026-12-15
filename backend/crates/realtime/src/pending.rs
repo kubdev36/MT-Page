@@ -5,7 +5,7 @@
 use std::{
     sync::{
         Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -13,10 +13,18 @@ use std::{
 use contracts::{DONE_KEY_PREFIX, DONE_TTL_SECS, MessageDto, PENDING_HASH, REALTIME_CHANNEL};
 use redis::aio::ConnectionManager;
 
+/// Writes sit on the webhook path, so they give up fast. Reads (HVALS of the whole hash) get longer.
 const OP_TIMEOUT: Duration = Duration::from_millis(300);
+const READ_TIMEOUT: Duration = Duration::from_secs(1);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 /// Circuit breaker: when Redis is down, webhooks must not queue up behind reconnect attempts.
 const COOLDOWN: Duration = Duration::from_secs(1);
+/// One slow reply under load is not an outage: trip only after this many failures in a row.
+const TRIP_AFTER: u32 = 3;
+/// Reads share one HVALS result for this long. What this process adds or removes is applied to it as it happens;
+/// another process's adds show up within this delay. The read merge still checks every entry against PG,
+/// so an old snapshot never shows a stored message as pending.
+const SNAPSHOT_TTL: Duration = Duration::from_millis(200);
 
 const ADD_SCRIPT: &str = r"
 if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
@@ -39,6 +47,10 @@ pub struct PendingStore {
     /// Only one task tries to (re)connect; the others fail fast meanwhile.
     connecting: AtomicBool,
     down_until: Mutex<Option<Instant>>,
+    failures: AtomicU32,
+    snapshot: Mutex<Option<(Instant, Vec<MessageDto>)>>,
+    /// Single flight: one HVALS at a time; the other readers wait and reuse its result.
+    refreshing: tokio::sync::Mutex<()>,
     add_script: redis::Script,
 }
 
@@ -49,6 +61,9 @@ impl PendingStore {
             conn: Mutex::new(None),
             connecting: AtomicBool::new(false),
             down_until: Mutex::new(None),
+            failures: AtomicU32::new(0),
+            snapshot: Mutex::new(None),
+            refreshing: tokio::sync::Mutex::new(()),
             add_script: redis::Script::new(ADD_SCRIPT),
         }
     }
@@ -86,21 +101,26 @@ impl PendingStore {
         *self.down_until.lock().expect("lock") = Some(Instant::now() + COOLDOWN);
     }
 
-    async fn run<T, F>(&self, f: impl FnOnce(ConnectionManager) -> F) -> Result<T, String>
+    fn failed(&self, error: String) -> String {
+        if self.failures.fetch_add(1, Ordering::AcqRel) + 1 >= TRIP_AFTER {
+            self.failures.store(0, Ordering::Release);
+            self.mark_down();
+        }
+        error
+    }
+
+    async fn run<T, F>(&self, limit: Duration, f: impl FnOnce(ConnectionManager) -> F) -> Result<T, String>
     where
         F: std::future::Future<Output = redis::RedisResult<T>>,
     {
         let conn = self.conn().await?;
-        match tokio::time::timeout(OP_TIMEOUT, f(conn)).await {
-            Ok(Ok(v)) => Ok(v),
-            Ok(Err(e)) => {
-                self.mark_down();
-                Err(e.to_string())
+        match common::timing::redis(tokio::time::timeout(limit, f(conn))).await {
+            Ok(Ok(v)) => {
+                self.failures.store(0, Ordering::Release);
+                Ok(v)
             }
-            Err(_) => {
-                self.mark_down();
-                Err("redis timeout".to_string())
-            }
+            Ok(Err(e)) => Err(self.failed(e.to_string())),
+            Err(_) => Err(self.failed("redis timeout".to_string())),
         }
     }
 
@@ -110,7 +130,7 @@ impl PendingStore {
         let done_key = format!("{DONE_KEY_PREFIX}{}", message.message_key);
         let key = message.message_key.clone();
         let added: i64 = self
-            .run(|mut c| async move {
+            .run(OP_TIMEOUT, |mut c| async move {
                 self.add_script
                     .key(PENDING_HASH)
                     .key(done_key)
@@ -122,7 +142,13 @@ impl PendingStore {
                     .await
             })
             .await?;
-        Ok(if added == 1 { PendingAdd::Added } else { PendingAdd::Skipped })
+        if added != 1 {
+            return Ok(PendingAdd::Skipped);
+        }
+        if let Some((_, all)) = self.snapshot.lock().expect("lock").as_mut() {
+            all.push(message.clone());
+        }
+        Ok(PendingAdd::Added)
     }
 
     /// Tombstone before HDEL, in one MULTI, so no `add` can slip in between.
@@ -136,16 +162,27 @@ impl PendingStore {
             pipe.cmd("SET").arg(format!("{DONE_KEY_PREFIX}{k}")).arg(1).arg("EX").arg(DONE_TTL_SECS).ignore();
         }
         pipe.cmd("HDEL").arg(PENDING_HASH).arg(message_keys).ignore();
-        self.run(|mut c| async move { pipe.query_async::<()>(&mut c).await }).await
+        self.run(OP_TIMEOUT, |mut c| async move { pipe.query_async::<()>(&mut c).await }).await?;
+        self.forget(message_keys);
+        Ok(())
     }
 
+    /// Pending messages of these channels, from a snapshot at most `SNAPSHOT_TTL` old.
     pub async fn list(&self, channels: &[String]) -> Result<Vec<MessageDto>, String> {
-        let values: Vec<String> = self.run(|mut c| async move { redis::cmd("HVALS").arg(PENDING_HASH).query_async(&mut c).await }).await?;
-        Ok(values
-            .iter()
-            .filter_map(|v| serde_json::from_str::<MessageDto>(v).ok())
-            .filter(|m| channels.iter().any(|c| c == &m.channel_id))
-            .collect())
+        if let Some(found) = self.cached(channels) {
+            return Ok(found);
+        }
+        let _flight = self.refreshing.lock().await;
+        // Another reader may have refreshed it while this one waited.
+        if let Some(found) = self.cached(channels) {
+            return Ok(found);
+        }
+        let values: Vec<String> =
+            self.run(READ_TIMEOUT, |mut c| async move { redis::cmd("HVALS").arg(PENDING_HASH).query_async(&mut c).await }).await?;
+        let all: Vec<MessageDto> = values.iter().filter_map(|v| serde_json::from_str(v).ok()).collect();
+        let found = in_channels(&all, channels);
+        *self.snapshot.lock().expect("lock") = Some((Instant::now(), all));
+        Ok(found)
     }
 
     /// Stale entries (already in PG) found by the read merge.
@@ -153,7 +190,27 @@ impl PendingStore {
         if message_keys.is_empty() {
             return Ok(());
         }
-        self.run(|mut c| async move { redis::cmd("HDEL").arg(PENDING_HASH).arg(message_keys).query_async::<()>(&mut c).await })
-            .await
+        self.forget(message_keys);
+        self.run(OP_TIMEOUT, |mut c| async move {
+            redis::cmd("HDEL").arg(PENDING_HASH).arg(message_keys).query_async::<()>(&mut c).await
+        })
+        .await
     }
+
+    fn cached(&self, channels: &[String]) -> Option<Vec<MessageDto>> {
+        match self.snapshot.lock().expect("lock").as_ref() {
+            Some((taken, all)) if taken.elapsed() < SNAPSHOT_TTL => Some(in_channels(all, channels)),
+            _ => None,
+        }
+    }
+
+    fn forget(&self, message_keys: &[String]) {
+        if let Some((_, all)) = self.snapshot.lock().expect("lock").as_mut() {
+            all.retain(|m| !message_keys.contains(&m.message_key));
+        }
+    }
+}
+
+fn in_channels(all: &[MessageDto], channels: &[String]) -> Vec<MessageDto> {
+    all.iter().filter(|m| channels.iter().any(|c| c == &m.channel_id)).cloned().collect()
 }

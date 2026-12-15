@@ -48,14 +48,14 @@ async fn send_reply(
         }));
     }
 
-    match outbound::create_reply(
+    match common::timing::pg(outbound::create_reply(
         &state.pg,
         &scope,
         conversation_id,
         &input.client_message_id,
         &input.content,
         &trace_id,
-    )
+    ))
     .await
     {
         Ok(CreateReply::Created(message)) => {
@@ -80,7 +80,7 @@ async fn retry_reply(state: web::Data<AppState>, path: web::Path<i64>, q: web::Q
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
-    match outbound::retry_failed(&state.pg, &scope, path.into_inner()).await {
+    match common::timing::pg(outbound::retry_failed(&state.pg, &scope, path.into_inner())).await {
         Ok(RetryReply::Rescheduled(message)) => {
             tracing::info!(stage = "reply.retry", message_key = %message.message_key, "failed reply scheduled again");
             state.outbound_waker.wake();

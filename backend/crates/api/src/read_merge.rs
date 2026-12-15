@@ -37,7 +37,7 @@ async fn live_pending(
         return Ok(list);
     }
     let keys: Vec<ConvKey> = list.iter().map(|m| (m.channel_id.clone(), m.external_message_id.clone())).collect();
-    let stored: HashSet<ConvKey> = database::read::existing_messages(pool, &keys).await?;
+    let stored: HashSet<ConvKey> = common::timing::pg(database::read::existing_messages(pool, &keys)).await?;
     let (stale, live): (Vec<MessageDto>, Vec<MessageDto>) =
         list.into_iter().partition(|m| stored.contains(&(m.channel_id.clone(), m.external_message_id.clone())));
     if !stale.is_empty() {
@@ -70,7 +70,7 @@ pub async fn merge_conversations(
     let listed: HashSet<ConvKey> =
         items.iter().map(|c| (c.channel_id.clone(), c.external_conversation_id.clone())).collect();
     let missing: Vec<ConvKey> = by_conv.keys().filter(|k| !listed.contains(*k)).cloned().collect();
-    items.extend(database::read::conversations_by_keys(pool, channels, &missing).await?);
+    items.extend(common::timing::pg(database::read::conversations_by_keys(pool, channels, &missing)).await?);
 
     for (key, mut msgs) in by_conv {
         msgs.sort_by(newest_first);
@@ -114,13 +114,13 @@ pub async fn unread_conversations(
     store: &Arc<PendingStore>,
     channels: &[String],
 ) -> Result<i64, sqlx::Error> {
-    let stored = database::read::count_unread_conversations(pool, channels).await?;
+    let stored = common::timing::pg(database::read::count_unread_conversations(pool, channels)).await?;
     let pending: HashSet<ConvKey> = live_pending(pool, store, channels).await?.iter().map(conv_key).collect();
     if pending.is_empty() {
         return Ok(stored);
     }
     let keys: Vec<ConvKey> = pending.into_iter().collect();
-    let both = database::read::count_unread_among(pool, channels, &keys).await?;
+    let both = common::timing::pg(database::read::count_unread_among(pool, channels, &keys)).await?;
     Ok(stored + keys.len() as i64 - both)
 }
 
@@ -132,7 +132,7 @@ pub async fn pending_for_conversation(
     conversation_id: i64,
 ) -> Result<Vec<MessageDto>, sqlx::Error> {
     let stored_key = if conversation_id > 0 {
-        match database::read::conversation_key(pool, channels, conversation_id).await? {
+        match common::timing::pg(database::read::conversation_key(pool, channels, conversation_id)).await? {
             Some(k) => Some(k),
             None => return Ok(Vec::new()),
         }

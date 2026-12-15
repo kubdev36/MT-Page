@@ -81,22 +81,31 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     let state = web::Data::new(AppState { pg, redis, cfg: Arc::new(cfg), storage, hub, pending, waker, outbound_waker });
 
     HttpServer::new(move || {
+        let pool = state.pg.clone();
         App::new()
             .app_data(state.clone())
             .app_data(web::PayloadConfig::new(webhook::MAX_BODY_BYTES))
-            .wrap_fn(|req, srv| {
+            .wrap_fn(move |req, srv| {
                 let method = req.method().to_string();
                 let path = req.path().to_string();
                 let started = std::time::Instant::now();
                 let fut = srv.call(req);
+                let pool = pool.clone();
                 async move {
-                    let res = fut.await?;
+                    // pg_ms well above the query time with pg_idle = 0 means waiting for a pool connection.
+                    let (res, t) = common::timing::measure(fut).await;
+                    let res = res?;
                     tracing::info!(
                         stage = "http",
                         method = %method,
                         path = %path,
                         status = res.status().as_u16(),
                         duration_ms = started.elapsed().as_millis() as u64,
+                        pg_ms = t.pg_ms.round() as u64,
+                        pg_calls = t.pg_calls,
+                        redis_ms = t.redis_ms.round() as u64,
+                        redis_calls = t.redis_calls,
+                        pg_idle = pool.num_idle(),
                         "request"
                     );
                     Ok(res)
