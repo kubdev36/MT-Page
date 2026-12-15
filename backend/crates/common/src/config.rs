@@ -42,6 +42,8 @@ pub struct AppConfig {
     pub mock_channels: Vec<String>,
 
     pub pg_max_connections: u32,
+    /// API only: a pool of its own for webhook enqueue, so slow reads cannot leave the webhook without a connection.
+    pub pg_ingest_connections: u32,
     /// Short on purpose: when PG is down the webhook must answer 503 fast (ADR-001).
     pub pg_acquire_timeout: Duration,
 
@@ -108,6 +110,7 @@ impl AppConfig {
                 .filter(|s| !s.is_empty())
                 .collect(),
             pg_max_connections: num("PG_MAX_CONNECTIONS", get("PG_MAX_CONNECTIONS", "20"))?,
+            pg_ingest_connections: num("PG_INGEST_CONNECTIONS", get("PG_INGEST_CONNECTIONS", "10"))?,
             pg_acquire_timeout: Duration::from_millis(num(
                 "PG_ACQUIRE_TIMEOUT_MS",
                 get("PG_ACQUIRE_TIMEOUT_MS", "1000"),

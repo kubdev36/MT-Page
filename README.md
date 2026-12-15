@@ -129,6 +129,8 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `API_BIND` | `127.0.0.1:3001` | |
 | `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các kênh API chấp nhận (phạm vi) |
 | `FAULT_SLEEP_AFTER_COMMIT_MS` | (trống) | **Chỉ để test T03**: worker ngủ sau commit, trước ack |
+| `PG_MAX_CONNECTIONS` | `20` | Số kết nối PG của mỗi tiến trình (API, worker) |
+| `PG_INGEST_CONNECTIONS` | `10` | Chỉ ở API: pool riêng cho webhook enqueue, để request đọc chậm không làm webhook hết kết nối |
 | `PG_ACQUIRE_TIMEOUT_MS` | `1000` | Thời gian chờ lấy kết nối PG. Ngắn để PG chết thì trả 503 nhanh |
 | `QUEUE_HEARTBEAT_SECS` × `QUEUE_MISSED_HEARTBEATS` | 2 × 5 | = 10 s, sau thời gian này job của worker chết được thu hồi |
 | `QUEUE_MAX_ATTEMPTS` | `10` | Số lần thử tối đa. Crash cũng bị tính |

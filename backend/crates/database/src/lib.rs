@@ -56,8 +56,12 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations"
 
 /// Lazy so a process can start (and report "not ready") while PG is down.
 pub fn connect_lazy(cfg: &AppConfig) -> Result<PgPool> {
+    connect_lazy_sized(cfg, cfg.pg_max_connections)
+}
+
+pub fn connect_lazy_sized(cfg: &AppConfig, size: u32) -> Result<PgPool> {
     PgPoolOptions::new()
-        .max_connections(cfg.pg_max_connections)
+        .max_connections(size)
         .acquire_timeout(cfg.pg_acquire_timeout)
         .connect_lazy(&cfg.database_url)
         .with_context(|| format!("invalid DATABASE_URL {}", cfg.database_url_redacted()))

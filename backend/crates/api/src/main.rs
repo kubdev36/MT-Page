@@ -73,7 +73,9 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     let hub = Hub::new();
     tokio::spawn(realtime::run_redis_subscriber(redis.clone(), hub.clone()));
 
-    let storage = queue::ingest_storage(&pg, &cfg);
+    // Webhook enqueue only: reads and agent writes on `pg` cannot use up its connections.
+    let ingest_pg = database::connect_lazy_sized(&cfg, cfg.pg_ingest_connections)?;
+    let storage = queue::ingest_storage(&ingest_pg, &cfg);
     let pending = Arc::new(realtime::PendingStore::new(redis.clone()));
     let waker = (cfg.queue_wakeup == QueueWakeup::Redis).then(|| realtime::QueueWaker::spawn(redis.clone()));
     let outbound_waker = realtime::QueueWaker::spawn_on(redis.clone(), contracts::OUTBOUND_WAKE_CHANNEL);
@@ -82,6 +84,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
 
     HttpServer::new(move || {
         let pool = state.pg.clone();
+        let ingest_pool = ingest_pg.clone();
         App::new()
             .app_data(state.clone())
             .app_data(web::PayloadConfig::new(webhook::MAX_BODY_BYTES))
@@ -91,6 +94,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
                 let started = std::time::Instant::now();
                 let fut = srv.call(req);
                 let pool = pool.clone();
+                let ingest_pool = ingest_pool.clone();
                 async move {
                     // pg_ms well above the query time with pg_idle = 0 means waiting for a pool connection.
                     let (res, t) = common::timing::measure(fut).await;
@@ -106,6 +110,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
                         redis_ms = t.redis_ms.round() as u64,
                         redis_calls = t.redis_calls,
                         pg_idle = pool.num_idle(),
+                        ingest_idle = ingest_pool.num_idle(),
                         "request"
                     );
                     Ok(res)

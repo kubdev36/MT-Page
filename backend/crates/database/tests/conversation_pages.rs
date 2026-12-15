@@ -143,3 +143,33 @@ async fn unread_counter_follows_reads() {
     assert_eq!(count_unread_among(&pool, &scope, &keys).await.unwrap(), 1);
     assert_eq!(count_unread_among(&pool, &["other".to_string()], &keys).await.unwrap(), 0, "out of scope");
 }
+
+async fn receipt(pool: &PgPool, conversation_id: i64) -> Option<String> {
+    sqlx::query_scalar!("SELECT last_read_external_id FROM read_receipts WHERE conversation_id = $1", conversation_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn mark_read_writes_only_when_something_is_unread() {
+    let pool = pool().await;
+    let ch = channel("read");
+    let t = Utc::now() - Duration::hours(1);
+    persist_batch(&pool, &[env(&ch, 0, 0, t)]).await.expect("seed");
+    let scope = vec![ch.clone()];
+    let id = list_conversations(&pool, &scope, None, 1).await.unwrap().items[0].id;
+
+    let read = mark_read(&pool, &scope, id).await.unwrap().expect("in scope");
+    assert_eq!((read.unread_count, receipt(&pool, id).await.as_deref()), (0, Some("c0-m0")));
+    let again = mark_read(&pool, &scope, id).await.unwrap().expect("already read: still returned");
+    assert_eq!(again.unread_count, 0);
+    assert!(mark_read(&pool, &["other".to_string()], id).await.unwrap().is_none(), "out of scope");
+
+    // An agent reply moves the last message without touching unread: the watermark must still follow it.
+    let reply = database::outbound::create_reply(&pool, &scope, id, "cm-1", "hi", "trace-r").await.unwrap();
+    let database::outbound::CreateReply::Created(reply) = reply else { panic!("reply not created") };
+    mark_read(&pool, &scope, id).await.unwrap().expect("in scope");
+    assert_eq!(receipt(&pool, id).await, Some(reply.external_message_id));
+}

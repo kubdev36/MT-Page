@@ -259,49 +259,45 @@ pub async fn conversations_by_keys(
 }
 
 /// Move the read watermark to the last message (only forward) and reset unread. `None` if out of scope.
+/// One statement, no explicit transaction: the row lock lasts one round trip. A conversation already read
+/// up to its last message fails the WHERE, so it is neither written nor locked (no wait on the worker).
 pub async fn mark_read(
     pool: &PgPool,
     channels: &[String],
     conversation_id: i64,
 ) -> Result<Option<ConversationDto>, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let last = sqlx::query!(
-        "SELECT last_message_at, last_message_external_id FROM conversations
-         WHERE id = $1 AND channel_id = ANY($2) FOR UPDATE",
+    sqlx::query!(
+        "WITH c AS (
+             UPDATE conversations SET unread_count = 0, updated_at = now()
+             WHERE id = $1 AND channel_id = ANY($2)
+               AND (unread_count > 0
+                    OR (last_message_at IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM read_receipts r
+                        WHERE r.conversation_id = $1 AND r.reader_scope = $3
+                          AND (r.last_read_at, r.last_read_external_id)
+                              >= (conversations.last_message_at, conversations.last_message_external_id))))
+             RETURNING id, last_message_at, last_message_external_id
+         )
+         INSERT INTO read_receipts (conversation_id, reader_scope, last_read_at, last_read_external_id)
+         SELECT id, $3, last_message_at, last_message_external_id FROM c
+         WHERE last_message_at IS NOT NULL AND last_message_external_id IS NOT NULL
+         ON CONFLICT (conversation_id, reader_scope) DO UPDATE
+         SET last_read_at = EXCLUDED.last_read_at,
+             last_read_external_id = EXCLUDED.last_read_external_id,
+             updated_at = now()
+         WHERE (read_receipts.last_read_at, read_receipts.last_read_external_id)
+             < (EXCLUDED.last_read_at, EXCLUDED.last_read_external_id)",
         conversation_id,
         channels,
+        DEFAULT_READER,
     )
-    .fetch_optional(&mut *tx)
+    .execute(pool)
     .await?;
-    let Some(last) = last else {
-        return Ok(None);
-    };
 
-    if let (Some(at), Some(ext)) = (last.last_message_at, last.last_message_external_id) {
-        sqlx::query!(
-            "INSERT INTO read_receipts (conversation_id, reader_scope, last_read_at, last_read_external_id)
-             VALUES ($1, $2, $3, $4)
-             ON CONFLICT (conversation_id, reader_scope) DO UPDATE
-             SET last_read_at = EXCLUDED.last_read_at,
-                 last_read_external_id = EXCLUDED.last_read_external_id,
-                 updated_at = now()
-             WHERE (read_receipts.last_read_at, read_receipts.last_read_external_id)
-                 < (EXCLUDED.last_read_at, EXCLUDED.last_read_external_id)",
-            conversation_id,
-            DEFAULT_READER,
-            at,
-            ext,
-        )
-        .execute(&mut *tx)
+    let row = select_conversations!(" WHERE c.id = $1 AND c.channel_id = ANY($2)", conversation_id, channels)
+        .fetch_optional(pool)
         .await?;
-    }
-    sqlx::query!("UPDATE conversations SET unread_count = 0, updated_at = now() WHERE id = $1", conversation_id)
-        .execute(&mut *tx)
-        .await?;
-
-    let row = select_conversations!(" WHERE c.id = $1", conversation_id).fetch_one(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(Some(row.into()))
+    Ok(row.map(Into::into))
 }
 
 #[cfg(test)]

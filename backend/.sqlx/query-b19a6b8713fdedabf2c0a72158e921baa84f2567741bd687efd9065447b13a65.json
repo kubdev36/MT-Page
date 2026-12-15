@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH c AS (\n             UPDATE conversations SET unread_count = 0, updated_at = now()\n             WHERE id = $1 AND channel_id = ANY($2)\n               AND (unread_count > 0\n                    OR (last_message_at IS NOT NULL AND NOT EXISTS (\n                        SELECT 1 FROM read_receipts r\n                        WHERE r.conversation_id = $1 AND r.reader_scope = $3\n                          AND (r.last_read_at, r.last_read_external_id)\n                              >= (conversations.last_message_at, conversations.last_message_external_id))))\n             RETURNING id, last_message_at, last_message_external_id\n         )\n         INSERT INTO read_receipts (conversation_id, reader_scope, last_read_at, last_read_external_id)\n         SELECT id, $3, last_message_at, last_message_external_id FROM c\n         WHERE last_message_at IS NOT NULL AND last_message_external_id IS NOT NULL\n         ON CONFLICT (conversation_id, reader_scope) DO UPDATE\n         SET last_read_at = EXCLUDED.last_read_at,\n             last_read_external_id = EXCLUDED.last_read_external_id,\n             updated_at = now()\n         WHERE (read_receipts.last_read_at, read_receipts.last_read_external_id)\n             < (EXCLUDED.last_read_at, EXCLUDED.last_read_external_id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b19a6b8713fdedabf2c0a72158e921baa84f2567741bd687efd9065447b13a65"
+}

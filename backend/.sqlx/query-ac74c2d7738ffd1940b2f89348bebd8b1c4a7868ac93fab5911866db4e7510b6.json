@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT last_read_external_id FROM read_receipts WHERE conversation_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last_read_external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "read_receipts",
+            "name": "last_read_external_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ac74c2d7738ffd1940b2f89348bebd8b1c4a7868ac93fab5911866db4e7510b6"
+}
