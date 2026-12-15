@@ -4,7 +4,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 
 ```powershell
 .\scripts\start-all.ps1           # build, migrate, chạy API + worker + nền tảng giả
-.\tests\run-all.ps1               # chạy toàn bộ T01–T20, in bảng PASS/FAIL
+.\tests\run-all.ps1               # chạy toàn bộ T01–T21, in bảng PASS/FAIL
 # Chỉ còn một chế độ xử lý: write-behind (ADR-010)
 .\tests\failure\t02-kill-worker.ps1 -Count 5000   # chạy 1 bài, đổi tham số
 ```
@@ -26,6 +26,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 | `failure/` | T18 `t18-replies-flaky-platform.ps1` | Trả lời qua nền tảng chập chờn: 20 % yêu cầu lỗi 503, 10 % phản hồi bị mất (nền tảng đã nhận nhưng trả 503). Mỗi tin trả lời gửi 2 lần cùng lúc với cùng mã (bấm 2 lần). Mỗi tin lưu 1 lần, gửi hết, mỗi khách nhận đúng 1 lần, đúng thứ tự từng hội thoại |
 | `failure/` | T19 `t19-replies-crash-after-send.ps1` | Kill worker sau khi nền tảng đã nhận tin nhưng trước khi ghi "đã gửi" (`FAULT_SLEEP_AFTER_SEND_MS`). Sau 30 s worker mới gửi lại với cùng `Idempotency-Key`: không mất, khách không nhận trùng |
 | `failure/` | T20 `t20-replies-platform-down.ps1` | Nền tảng sập: tin nằm "đang gửi", không mất; lên lại thì gửi hết theo thứ tự; tin `#reject` (400) lỗi ngay. Hết lượt thử (`OUTBOUND_MAX_ATTEMPTS=2`) thì "Gửi lỗi"; bấm "Thử lại" (2 lần) thì gửi đúng 1 bản |
+| `failure/` | T21 `t21-worker-watchdog.ps1` | Worker treo mà không báo lỗi (khóa dòng heartbeat của nó trong `apalis.workers`): watchdog bỏ instance sau orphan timeout (10 s) và dựng instance mới; gửi tin trong lúc treo vẫn đủ, không trùng, webhook 0 lỗi |
 | `load/` | `bench-stages.ps1 [-Rate 100] [-Repeat 1]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
 | `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
 | `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): `notify` (cách cũ), `commit_delay`, `redis_wakeup` (mặc định hiện tại), `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG. Nên dọn `apalis.jobs` trước khi đo |

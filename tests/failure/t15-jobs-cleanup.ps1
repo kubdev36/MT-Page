@@ -6,6 +6,7 @@ param([int]$Count = 500, [int]$Batch = 100)
 Wait-Ready
 $run = New-RunId "t15"
 $probe = "t15-probe"
+$t0 = Invoke-Psql "SELECT now()"
 
 function Get-RunJobs([string]$Status) { [int](Invoke-Psql "SELECT count(*) FROM apalis.jobs WHERE status = '$Status' AND idempotency_key LIKE '%:$run-%'") }
 function Get-RunMessages { [int](Invoke-Psql "SELECT count(*) FROM messages WHERE external_message_id LIKE '$run-%'") }
@@ -16,6 +17,10 @@ $ok1 = $ok1 -and (Invoke-Sim @("verify", "--run", $run, "--wait", 60))
 $doneBefore = Get-RunJobs "Done"
 $msgsBefore = Get-RunMessages
 Write-Host "Done jobs of the run: $doneBefore, messages: $msgsBefore"
+
+# Earlier runs (k6 leaves hundreds of thousands) would make the first round outlast this test: drop their Done
+# jobs now, as a 10 s retention would. Rows not finished (Pending, Failed) are left alone.
+Invoke-Psql "DELETE FROM apalis.jobs WHERE status = 'Done' AND done_at < '$t0'" | Out-Null
 
 Write-Step "add probe rows the cleanup must keep (old Failed = DLQ, old Pending)"
 Invoke-Psql "DELETE FROM apalis.jobs WHERE job_type = '$probe'" | Out-Null

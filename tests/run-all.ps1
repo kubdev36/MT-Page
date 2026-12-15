@@ -16,6 +16,7 @@ $tests = @(
     "failure\t18-replies-flaky-platform.ps1",
     "failure\t19-replies-crash-after-send.ps1",
     "failure\t20-replies-platform-down.ps1",
+    "failure\t21-worker-watchdog.ps1",
     "failure\t12-read-merge-pending.ps1",
     "failure\t13-redis-subscriber-drop.ps1",
     "failure\t14-redis-down.ps1"

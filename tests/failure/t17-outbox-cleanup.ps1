@@ -6,6 +6,7 @@ param([int]$Count = 500, [int]$Batch = 100)
 Wait-Ready
 $run = New-RunId "t17"
 $probe = "t17-probe"
+$t0 = Invoke-Psql "SELECT now()"
 
 function Get-RunMessages([string]$R) { [int](Invoke-Psql "SELECT count(*) FROM messages WHERE external_message_id LIKE '$R-%'") }
 function Get-RunJobs([string]$Where = "") { [int](Invoke-Psql "SELECT count(*) FROM apalis.jobs WHERE idempotency_key LIKE '%:$run-%' $Where") }
@@ -19,6 +20,11 @@ $ok1 = $ok1 -and (Invoke-Sim @("verify", "--run", $run, "--wait", 60))
 $msgsBefore = Get-RunMessages $run
 $eventsBefore = Get-RunEvents $run
 Write-Host "messages: $msgsBefore, outbox events: $eventsBefore"
+
+# Earlier runs (k6 leaves hundreds of thousands) would make the first round outlast this test: drop their
+# published events and Done jobs now, as a 10 s retention would. Unpublished events and unfinished jobs stay.
+Invoke-Psql "DELETE FROM outbox_events WHERE published_at < '$t0'" | Out-Null
+Invoke-Psql "DELETE FROM apalis.jobs WHERE status = 'Done' AND done_at < '$t0'" | Out-Null
 
 Write-Step "add probe events the cleanup must keep (old unpublished, published inside the window)"
 Invoke-Psql "DELETE FROM outbox_events WHERE event_type = '$probe'" | Out-Null

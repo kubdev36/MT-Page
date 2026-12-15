@@ -7,6 +7,7 @@ mod dispatcher;
 mod ingest;
 mod sender;
 mod wakeup;
+mod watchdog;
 
 use std::{sync::Arc, time::Duration};
 
@@ -126,6 +127,8 @@ async fn run_instance(
         "worker instance starting"
     );
 
+    let heartbeat = Arc::new(watchdog::Heartbeat::new());
+    let beat = heartbeat.clone();
     let ctx = WorkerContext::new(worker_name.as_str());
     let worker = WorkerBuilder::new(&ctx)
         .backend(storage)
@@ -133,7 +136,12 @@ async fn run_instance(
         .concurrency(cfg.worker_concurrency)
         .parallelize(tokio::spawn)
         .data(deps)
-        .on_event(log_worker_event)
+        .on_event(move |ctx, ev| {
+            if matches!(ev, Event::HeartBeat) {
+                beat.beat();
+            }
+            log_worker_event(ctx, ev);
+        })
         .build(handle_ingest);
 
     // Graceful stop re-enqueues claimed-but-unstarted jobs; a killed process relies on the orphan timeout.
@@ -146,9 +154,20 @@ async fn run_instance(
         }
     });
 
-    let result = worker.run().await;
+    // A hung `run` can only be dropped: a graceful stop goes through the same stuck loop.
+    let silence_limit = cfg.queue_heartbeat * cfg.queue_missed_heartbeats as u32;
+    let result = tokio::select! {
+        r = worker.run() => r.map_err(|e| anyhow::anyhow!("{e:?}")),
+        silent = watchdog::wait_for_silence(&heartbeat, silence_limit) => {
+            tracing::error!(
+                stage = "watchdog.restart", worker_id = %worker_name, silent_ms = silent.as_millis() as u64,
+                "no heartbeat: the worker instance is hung, dropping it",
+            );
+            Err(anyhow::anyhow!("no heartbeat for {} ms", silent.as_millis()))
+        }
+    };
     stopper.abort();
-    result.map_err(|e| anyhow::anyhow!("{e:?}"))
+    result
 }
 
 fn log_worker_event(ctx: &WorkerContext, ev: &Event) {
