@@ -6,7 +6,7 @@ use std::{io, path::PathBuf};
 use tokio::{fs::File, io::AsyncWriteExt};
 
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
-/// File sent by a customer. Copied in pieces, never held in memory.
+/// File or video sent by a customer. Copied in pieces, never held in memory.
 pub const MAX_INBOUND_FILE_BYTES: usize = 50 * 1024 * 1024;
 /// File sent by an agent: Zalo's limit.
 pub const MAX_OUTBOUND_FILE_BYTES: usize = 5 * 1024 * 1024;
@@ -118,6 +118,17 @@ pub fn image_content_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Container only: whether a browser has the codec inside shows when it plays.
+pub fn video_content_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        Some(if &bytes[8..12] == b"qt  " { "video/quicktime" } else { "video/mp4" })
+    } else if bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        Some("video/webm")
+    } else {
+        None
+    }
+}
+
 /// Type of a file an agent may send, `None` = refused. These four are all that Zalo takes. The content must fit
 /// the extension, so a program renamed to .pdf is not passed on to a customer.
 pub fn document_type(name: &str, bytes: &[u8]) -> Option<&'static str> {
@@ -145,6 +156,16 @@ mod tests {
         assert_eq!(image_content_type(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
         for other in [&b""[..], b"RIFF", b"<svg onload=alert(1)>", b"<html>", b"%PDF-1.7"] {
             assert_eq!(image_content_type(other), None);
+        }
+    }
+
+    #[test]
+    fn detects_videos_by_content() {
+        assert_eq!(video_content_type(b"\0\0\0\x20ftypisom...."), Some("video/mp4"));
+        assert_eq!(video_content_type(b"\0\0\0\x14ftypqt  ...."), Some("video/quicktime"));
+        assert_eq!(video_content_type(&[0x1A, 0x45, 0xDF, 0xA3, 1]), Some("video/webm"));
+        for other in [&b""[..], b"\0\0\0\x20ftyp", b"<html>ftypisom", b"RIFF\0\0\0\0AVI LIST"] {
+            assert_eq!(video_content_type(other), None);
         }
     }
 

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE media SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $2)\n         WHERE id IN (\n             SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now()\n             ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED\n         )\n         RETURNING id, source_url AS \"source_url!\", kind <> 'file' AS \"is_image!\", attempts",
+  "query": "UPDATE media SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $2)\n         WHERE id IN (\n             SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now()\n             ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED\n         )\n         RETURNING id, source_url AS \"source_url!\", kind AS \"kind!\", attempts",
   "describe": {
     "columns": [
       {
@@ -27,9 +27,14 @@
       },
       {
         "ordinal": 2,
-        "name": "is_image!",
-        "type_info": "Bool",
-        "origin": "Expression"
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media",
+            "name": "kind"
+          }
+        }
       },
       {
         "ordinal": 3,
@@ -52,9 +57,9 @@
     "nullable": [
       false,
       true,
-      null,
+      false,
       false
     ]
   },
-  "hash": "680a712e01e808cd965484ed0032264ff97ec613706fd0f4c626ca23aab6331e"
+  "hash": "7f8047b8621dfc14de73dfce9a7ea43a9133ec6f2f86b4718e3eddff75943787"
 }

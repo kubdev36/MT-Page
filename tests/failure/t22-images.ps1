@@ -46,6 +46,10 @@ try {
     Set-Platform @{ down = $false; failRate = 0.3 }
     Wait-NoPending "$run-%" 120
     Set-Platform @{ failRate = 0 }
+    # Retry delays double: one that failed several times in a row may still have minutes to wait. Late is not lost.
+    $late = Invoke-Psql "SELECT count(*) || ' (attempts: ' || COALESCE(string_agg(d.attempts::text, ','), '-') || ')' $ofRun '$run-%' AND d.status = 'pending'"
+    Write-Host "still waiting after 120 s: $late"
+    Wait-NoPending "$run-%" 300
     $same = 0
     foreach ($line in @(Invoke-Psql "SELECT d.id || ' ' || d.source_url $ofRun '$run-%' AND d.status = 'stored'") | Where-Object { $_ }) {
         $id, $url = $line -split " "
@@ -126,6 +130,7 @@ try {
     Set-Platform @{ down = $false; failRate = 0.3 }
     Wait-NoPending "$run-stk%" 120
     Set-Platform @{ failRate = 0 }
+    Wait-NoPending "$run-stk%" 300 # late is not lost: retry delays double
     $stickerConv = Invoke-Psql "SELECT id FROM conversations WHERE external_conversation_id = '$run-conv-stk'"
     $stickerPreview = ((Invoke-RestMethod "$ApiUrl/conversations").items | Where-Object { $_.id -eq $stickerConv }).lastMessagePreview
     $shown = @((Invoke-RestMethod "$ApiUrl/conversations/$stickerConv/messages").items | Where-Object { $_.attachments[0].type -eq "sticker" })

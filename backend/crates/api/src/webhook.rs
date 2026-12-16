@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
 use chrono::Utc;
-use contracts::{AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, InboundAttachment, Link, MessageDto, MessageEnvelope, MessageState, MockWebhookRequest, RealtimeEvent};
+use contracts::{AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, InboundAttachment, Link, MessageDto, MessageEnvelope, MessageState, MockWebhookRequest, RealtimeEvent, Video};
 use queue::EnqueueOutcome;
 use realtime::PendingAdd;
 use serde::Serialize;
@@ -149,22 +149,31 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
 
 fn envelope_attachment(a: InboundAttachment) -> EnvelopeAttachment {
     let file = a.kind == AttachmentKind::File;
-    let (source_url, link) = match (a.kind, a.url) {
-        (AttachmentKind::Link, Some(url)) => {
-            let (description, thumbnail) = domain::clean_link(a.description.as_deref(), a.thumbnail);
-            let link = Link { url, description, has_thumbnail: thumbnail.is_some() };
-            (thumbnail, Some(link))
+    let (description, thumbnail) = domain::clean_extras(a.description.as_deref(), a.thumbnail);
+    let new_id = || ulid::Ulid::generate().to_string();
+    let (mut source_url, mut poster_url, mut link, mut video) = (a.url, None, None, None);
+    match a.kind {
+        AttachmentKind::Link => {
+            let has_thumbnail = thumbnail.is_some();
+            let page = std::mem::replace(&mut source_url, thumbnail);
+            link = page.map(|url| Link { url, description, has_thumbnail });
         }
-        (_, url) => (url, None),
-    };
+        AttachmentKind::Video => {
+            video = Some(Video { poster_id: thumbnail.is_some().then(new_id), description });
+            poster_url = thumbnail;
+        }
+        _ => {}
+    }
     EnvelopeAttachment {
-        id: ulid::Ulid::generate().to_string(),
+        id: new_id(),
         kind: a.kind,
         source_url,
         name: file.then(|| domain::clean_file_name(a.name.as_deref().unwrap_or_default())),
         size: a.size.filter(|_| file),
         coordinates: a.coordinates,
         link,
+        video,
+        poster_url,
     }
 }
 

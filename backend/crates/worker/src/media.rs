@@ -7,7 +7,7 @@ use std::{sync::Arc, time::Duration};
 
 use common::AppConfig;
 use database::media::{self as rows, DownloadJob};
-use media::{MAX_IMAGE_BYTES, MAX_INBOUND_FILE_BYTES, MediaStore, MediaWriter, image_content_type};
+use media::{MAX_IMAGE_BYTES, MAX_INBOUND_FILE_BYTES, MediaStore, MediaWriter, image_content_type, video_content_type};
 use reqwest::{StatusCode, Url};
 use sqlx::PgPool;
 use tokio::sync::{Semaphore, watch};
@@ -24,6 +24,7 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_ATTEMPTS: i32 = 12;
 /// Enough of an image to recognize it.
 const HEAD_BYTES: usize = 16;
+const SAVE_ONLY: &str = "application/octet-stream";
 const RETRY_MAX: Duration = Duration::from_secs(300);
 
 pub struct Downloader {
@@ -123,7 +124,7 @@ impl Downloader {
         }
         let disk = |e: std::io::Error| Transient(format!("cannot write the file: {e}"));
         let mut writer = self.store.create(&job.id).await.map_err(disk)?;
-        match copy(&mut response, &mut writer, job.is_image).await {
+        match copy(&mut response, &mut writer, &job.kind).await {
             Ok(done) => writer.commit().await.map(|()| done).map_err(disk),
             Err(e) => {
                 writer.discard().await;
@@ -137,10 +138,10 @@ impl Downloader {
 async fn copy(
     response: &mut reqwest::Response,
     writer: &mut MediaWriter,
-    is_image: bool,
+    kind: &str,
 ) -> Result<(&'static str, usize), DownloadError> {
     use DownloadError::{Permanent, Transient};
-    let limit = if is_image { MAX_IMAGE_BYTES } else { MAX_INBOUND_FILE_BYTES };
+    let limit = if matches!(kind, "file" | "video") { MAX_INBOUND_FILE_BYTES } else { MAX_IMAGE_BYTES };
     let (mut head, mut size) = (Vec::with_capacity(HEAD_BYTES), 0);
     while let Some(chunk) =
         response.chunk().await.map_err(|e| Transient(format!("read failed: {}", e.without_url())))?
@@ -153,10 +154,12 @@ async fn copy(
         head.extend(chunk.iter().take(HEAD_BYTES - head.len()));
         writer.write(&chunk).await.map_err(|e| Transient(format!("cannot write the file: {e}")))?;
     }
-    let content_type = match is_image {
-        true => image_content_type(&head).ok_or_else(|| Permanent("not a supported image".into()))?,
+    let content_type = match kind {
         // Not looked at: it is only ever offered for download.
-        false => "application/octet-stream",
+        "file" => SAVE_ONLY,
+        // One that browsers cannot play is still worth keeping.
+        "video" => video_content_type(&head).unwrap_or(SAVE_ONLY),
+        _ => image_content_type(&head).ok_or_else(|| Permanent("not a supported image".into()))?,
     };
     Ok((content_type, size))
 }

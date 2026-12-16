@@ -105,15 +105,15 @@
       ]
     },
     "nullable": [
-      false,
-      false,
-      false,
-      false,
+      true,
+      true,
+      true,
+      true,
       true,
       true,
       null,
-      false,
-      false
+      true,
+      true
     ]
   },
   "hash": "fa51fe156640c637fe769ad8909ab5fc51f076090e9839e248f97b5c0f85a398"

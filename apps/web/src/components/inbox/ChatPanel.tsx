@@ -51,6 +51,7 @@ import { FileBadge, MessageFiles } from "./MessageFiles";
 import { MessageImages, MessageSticker } from "./MessageImages";
 import { MessageLink } from "./MessageLink";
 import { MessageLocation, MessageStore } from "./MessageLocation";
+import { MessageVideo } from "./MessageVideo";
 import { StickerPicker } from "./StickerPicker";
 import { StorePicker } from "./StorePicker";
 import { channelLabel, clockTime, dayLabel, fileSize, relativeTime, shortDateTime } from "@/lib/format";
@@ -234,6 +235,7 @@ function Bubble({
   const files = m.attachments?.filter((a) => a.type === "file") ?? [];
   const stickers = m.attachments?.filter((a) => a.type === "sticker") ?? [];
   const locations = m.attachments?.filter((a) => a.type === "location") ?? [];
+  const videos = m.attachments?.filter((a) => a.type === "video") ?? [];
   const links = m.attachments?.filter((a) => a.type === "link") ?? [];
   const hasImages = images.length > 0;
   // The card says it already.
@@ -282,6 +284,9 @@ function Bubble({
             <MessageStore key={s.map} store={s} sentAt={m.sentAt} />
           ))}
           {locations.map((a) => a.coordinates && <MessageLocation key={a.id} at={a.coordinates} sentAt={m.sentAt} />)}
+          {videos.map((a) => (
+            <MessageVideo key={a.id} attachment={a} sentAt={m.sentAt} />
+          ))}
           {links.map((a) => a.link && <MessageLink key={a.id} attachment={a} link={a.link} sentAt={m.sentAt} />)}
           {files.length > 0 && <MessageFiles files={files} inbound={inbound} sentAt={m.sentAt} />}
         </div>

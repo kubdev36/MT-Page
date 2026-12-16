@@ -4,7 +4,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 
 ```powershell
 .\scripts\start-all.ps1           # build, migrate, chạy API + worker + nền tảng giả
-.\tests\run-all.ps1               # chạy toàn bộ T01–T26, in bảng PASS/FAIL
+.\tests\run-all.ps1               # chạy toàn bộ T01–T27, in bảng PASS/FAIL
 # Chỉ còn một chế độ xử lý: write-behind (ADR-010)
 .\tests\failure\t02-kill-worker.ps1 -Count 5000   # chạy 1 bài, đổi tham số
 ```
@@ -32,6 +32,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 | `failure/` | T24 `t24-files.ps1` | File hai chiều. Nền tảng sập: tin có file vẫn lưu ngay; lên lại với 30 % lỗi thì tải đủ, đúng từng byte, chỉ cho tải về với tên đã làm sạch. File không tải được (404, trên 50 MB, host không cho phép): tin vẫn còn, `GET /media` trả 410. Trả lời bằng file qua nền tảng chập chờn, mỗi tin gửi 2 lần: khách nhận đúng 1 bản, đúng tên. File sai loại, chương trình đổi đuôi thành .pdf, file quá 5 MB bị từ chối. Qua API kiểu Zalo với 40 % phản hồi bị mất: mỗi trả lời thành tin chữ rồi tin file, không trùng |
 | `failure/` | T25 `t25-location.ps1` | Khách gửi vị trí, mỗi tin gửi 2 lần: lưu 1 lần, đúng tọa độ, danh sách hội thoại ghi `[Vị trí]`, không tạo việc tải file. Tắt worker thì tin pending vẫn có tọa độ. Tọa độ ngoài phạm vi hoặc thiếu bị từ chối (400) |
 | `failure/` | T26 `t26-link.ps1` | Khách gửi liên kết, mỗi tin gửi 2 lần: lưu 1 lần, đủ địa chỉ và mô tả, danh sách hội thoại ghi `[Liên kết] ...`, ảnh nhỏ được tải về. Tắt worker thì tin pending vẫn có liên kết. Ảnh hỏng hoặc mô tả quá dài không làm mất tin. Địa chỉ không phải http(s) bị từ chối (400) |
+| `failure/` | T27 `t27-video.ps1` | Khách gửi video, mỗi tin gửi 2 lần, nền tảng sập rồi trả 30 % lỗi: lưu 1 lần, video và ảnh bìa tải về đúng từng byte. Đọc từng phần (`Range`) để tua. Video quá 50 MB, không còn hoặc không phải video: tin vẫn giữ |
 | `load/` | `bench-stages.ps1 [-Rate 100] [-Repeat 1]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
 | `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
 | `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): `notify` (cách cũ), `commit_delay`, `redis_wakeup` (mặc định hiện tại), `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG. Nên dọn `apalis.jobs` trước khi đo |

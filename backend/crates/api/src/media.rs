@@ -3,10 +3,12 @@
 //!   An image by default; `?type=file&name=...` for a file.
 //!   404 conversation, 409 still provisional, 413 too large (image 10 MB, file 5 MB), 415 not JPEG/PNG/GIF/WebP, or
 //!   not PDF/DOC/DOCX/CSV, 503 retry.
-//! `GET /media/{id}` (or HEAD): 200 the bytes, 404 unknown or not downloaded yet (retry), 410 could not be downloaded.
+//! `GET /media/{id}` (or HEAD): 200 the bytes, 206 or 416 for one `Range` (players need it to seek), 404 unknown or not downloaded yet (retry), 410 could not be downloaded.
+
+use std::{io::SeekFrom, str::FromStr};
 
 use actix_web::{
-    HttpResponse,
+    HttpRequest, HttpResponse,
     body::SizedStream,
     http::header::{self, Charset, ContentDisposition, DispositionParam, DispositionType, ExtendedValue},
     web,
@@ -15,7 +17,7 @@ use contracts::AttachmentKind;
 use database::media::MediaState;
 use media::{MAX_IMAGE_BYTES, MAX_OUTBOUND_FILE_BYTES};
 use serde::Deserialize;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::{
     conversations::{db_error, forbidden, not_found},
@@ -110,7 +112,12 @@ async fn upload(
 }
 
 #[actix_web::route("/media/{id}", method = "GET", method = "HEAD")]
-async fn download(state: web::Data<AppState>, path: web::Path<String>, q: web::Query<ScopeQuery>) -> HttpResponse {
+async fn download(
+    req: HttpRequest,
+    state: web::Data<AppState>,
+    path: web::Path<String>,
+    q: web::Query<ScopeQuery>,
+) -> HttpResponse {
     let scope = match state.scope(q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
@@ -118,18 +125,36 @@ async fn download(state: web::Data<AppState>, path: web::Path<String>, q: web::Q
     let id = path.into_inner();
     match common::timing::pg(database::media::find(&state.pg, &scope, &id)).await {
         Ok(Some(MediaState::Stored { content_type, file_name })) => match state.media.open(&id).await {
-            Ok((file, size)) => {
-                let mut response = HttpResponse::Ok();
+            Ok((mut file, size)) => {
+                let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
+                let (mut response, length) = match wanted(range, size) {
+                    Wanted::All => (HttpResponse::Ok(), size),
+                    Wanted::Part(first, last) => {
+                        if let Err(e) = file.seek(SeekFrom::Start(first)).await {
+                            tracing::error!(stage = "media.read_failed", media_id = %id, error = %e);
+                            return unavailable(HttpResponse::InternalServerError(), "the file is not readable");
+                        }
+                        let mut response = HttpResponse::PartialContent();
+                        response.insert_header((header::CONTENT_RANGE, format!("bytes {first}-{last}/{size}")));
+                        (response, last - first + 1)
+                    }
+                    Wanted::Nothing => {
+                        return HttpResponse::RangeNotSatisfiable()
+                            .insert_header((header::CONTENT_RANGE, format!("bytes */{size}")))
+                            .finish();
+                    }
+                };
                 // The bytes of an id never change. `private`: customer data, not for shared caches.
                 response
                     .insert_header((header::CACHE_CONTROL, "private, max-age=86400, immutable"))
+                    .insert_header((header::ACCEPT_RANGES, "bytes"))
                     .insert_header((header::X_CONTENT_TYPE_OPTIONS, "nosniff"));
                 match file_name {
                     None => response.content_type(content_type),
                     // A customer's file can be anything, HTML with scripts too: saved, never opened on our origin.
                     Some(name) => response.content_type("application/octet-stream").insert_header(save_as(name)),
                 };
-                response.body(SizedStream::new(size, chunks(file)))
+                response.body(SizedStream::new(length, chunks(file.take(length))))
             }
             Err(e) => {
                 tracing::error!(stage = "media.read_failed", media_id = %id, error = %e, "stored media has no readable file");
@@ -139,6 +164,24 @@ async fn download(state: web::Data<AppState>, path: web::Path<String>, q: web::Q
         Ok(Some(MediaState::Failed)) => unavailable(HttpResponse::Gone(), "the file could not be downloaded"),
         Ok(Some(MediaState::Pending)) | Ok(None) => unavailable(HttpResponse::NotFound(), "file not available yet"),
         Err(e) => db_error("media.read", e),
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Wanted {
+    All,
+    /// First and last byte.
+    Part(u64, u64),
+    Nothing,
+}
+
+/// A range we do not understand, or several at once, gets everything, as HTTP allows.
+fn wanted(range: Option<&str>, size: u64) -> Wanted {
+    match range.map(header::Range::from_str) {
+        Some(Ok(header::Range::Bytes(specs))) if specs.len() == 1 => {
+            specs[0].to_satisfiable_range(size).map_or(Wanted::Nothing, |(first, last)| Wanted::Part(first, last))
+        }
+        _ => Wanted::All,
     }
 }
 
@@ -153,7 +196,7 @@ fn save_as(name: String) -> ContentDisposition {
     }
 }
 
-fn chunks(file: tokio::fs::File) -> impl futures::Stream<Item = std::io::Result<web::Bytes>> {
+fn chunks(file: tokio::io::Take<tokio::fs::File>) -> impl futures::Stream<Item = std::io::Result<web::Bytes>> {
     futures::stream::try_unfold(file, |mut file| async move {
         let mut chunk = web::BytesMut::with_capacity(CHUNK_BYTES);
         let read = file.read_buf(&mut chunk).await?;
@@ -163,4 +206,25 @@ fn chunks(file: tokio::fs::File) -> impl futures::Stream<Item = std::io::Result<
 
 fn unavailable(mut response: actix_web::HttpResponseBuilder, error: &str) -> HttpResponse {
     response.insert_header((header::CACHE_CONTROL, "no-store")).json(serde_json::json!({ "error": error }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Wanted::*, wanted};
+
+    #[test]
+    fn one_range_is_served_within_the_file() {
+        assert_eq!(wanted(None, 10), All);
+        assert_eq!(wanted(Some("bytes=0-"), 10), Part(0, 9));
+        assert_eq!(wanted(Some("bytes=2-4"), 10), Part(2, 4));
+        assert_eq!(wanted(Some("bytes=8-99"), 10), Part(8, 9));
+        assert_eq!(wanted(Some("bytes=-3"), 10), Part(7, 9));
+        for nothing in ["bytes=10-", "bytes=99-100", "bytes=-0"] {
+            assert_eq!(wanted(Some(nothing), 10), Nothing, "{nothing}");
+        }
+        assert_eq!(wanted(Some("bytes=0-"), 0), Nothing);
+        for ignored in ["bytes=0-1,4-5", "bytes=x", "pages=1-2", ""] {
+            assert_eq!(wanted(Some(ignored), 10), All, "{ignored}");
+        }
+    }
 }

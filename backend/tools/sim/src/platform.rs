@@ -1,6 +1,6 @@
 //! Mock messaging platform for agent replies (ADR-009), in memory. The same `Idempotency-Key` is
 //! delivered once; a repeat returns the same providerMessageId. Content with `#reject` -> 400.
-//! `GET /images/{name}`, `GET /files/{name}` and `GET /api/emoticon/oasticker` = what a customer sent; `POST /media` = upload by us, its id is then used
+//! `GET /images/{name}`, `GET /files/{name}`, `GET /videos/{name}` and `GET /api/emoticon/oasticker` = what a customer sent; `POST /media` = upload by us, its id is then used
 //! in `/send`; `GET /media/{id}` returns the uploaded bytes.
 //! `POST /admin/config` changes behaviour at runtime: `down` (everything 503), `failRate`, `lostResponseRate`.
 //! The Zalo-style API is in `zalo.rs`; `down`, the rates and the latency apply to it too.
@@ -162,6 +162,7 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
         .service(image)
         .service(file)
         .service(sticker)
+        .service(video)
         .service(upload)
         .service(uploaded)
         .service(deliveries)
@@ -250,6 +251,20 @@ async fn sticker(state: Shared, q: web::Query<StickerQuery>) -> HttpResponse {
         return HttpResponse::NotFound().finish();
     }
     HttpResponse::Ok().content_type("image/png").body(crate::png::sticker(&q.eid))
+}
+
+/// Any name is the same ten seconds (H.264, AAC), except `missing*` (404) and `text*` (200 but not a video).
+#[get("/videos/{name}")]
+async fn video(state: Shared, name: web::Path<String>) -> HttpResponse {
+    if let Some(failure) = injected_failure(&state).await {
+        return failure;
+    }
+    if name.starts_with("missing") {
+        return HttpResponse::NotFound().finish();
+    }
+    let bytes: &'static [u8] =
+        if name.starts_with("text") { b"<script>not a video</script>" } else { include_bytes!("../assets/clip.mp4") };
+    HttpResponse::Ok().content_type("video/mp4").body(bytes)
 }
 
 /// Any name is a small PDF, except `missing*` (404) and `big*` (one byte over the 50 MB the worker takes).

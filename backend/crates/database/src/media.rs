@@ -1,4 +1,4 @@
-//! Rows of images, files and stickers (ADR-011, ADR-013, ADR-014). Inbound: `pending` -> `stored` | `failed`, downloaded by the worker.
+//! Rows of images, files, stickers and videos (ADR-011, ADR-013, ADR-014, ADR-017). Inbound: `pending` -> `stored` | `failed`, downloaded by the worker.
 //! Agent uploads are inserted as `stored` and linked to a message when the reply is created.
 
 use std::time::Duration;
@@ -20,13 +20,17 @@ pub(crate) async fn insert_pending(
     for (message_id, env) in messages {
         for a in &env.attachments {
             // A location has nothing to download, nor has a link without a picture.
-            let Some(url) = &a.source_url else { continue };
-            ids.push(a.id.as_str());
-            channels.push(env.channel_id.as_str());
-            message_ids.push(*message_id);
-            urls.push(url.as_str());
-            kinds.push(a.kind.as_str());
-            names.push(a.name.as_deref());
+            let main = a.source_url.as_ref().map(|url| (a.id.as_str(), url, a.kind));
+            let poster_id = a.video.as_ref().and_then(|v| v.poster_id.as_deref());
+            let poster = poster_id.zip(a.poster_url.as_ref()).map(|(id, url)| (id, url, AttachmentKind::Image));
+            for (id, url, kind) in main.into_iter().chain(poster) {
+                ids.push(id);
+                channels.push(env.channel_id.as_str());
+                message_ids.push(*message_id);
+                urls.push(url.as_str());
+                kinds.push(kind.as_str());
+                names.push(a.name.as_deref());
+            }
         }
     }
     if ids.is_empty() {
@@ -53,8 +57,8 @@ pub(crate) async fn insert_pending(
 pub struct DownloadJob {
     pub id: String,
     pub source_url: String,
-    /// Stickers and pictures of links included.
-    pub is_image: bool,
+    /// [`AttachmentKind::as_str`]; for a link, its picture.
+    pub kind: String,
     /// Attempts including this one.
     pub attempts: i32,
 }
@@ -67,7 +71,7 @@ pub async fn claim_downloads(pool: &PgPool, limit: i64) -> Result<Vec<DownloadJo
              SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now()
              ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED
          )
-         RETURNING id, source_url AS "source_url!", kind <> 'file' AS "is_image!", attempts"#,
+         RETURNING id, source_url AS "source_url!", kind AS "kind!", attempts"#,
         limit,
         DOWNLOAD_LEASE_SECS as f64,
     )
@@ -199,7 +203,7 @@ pub(crate) async fn link_uploads(
 pub enum MediaState {
     Pending,
     Failed,
-    /// `file_name`: `None` for an image.
+    /// `file_name`: only of a file.
     Stored { content_type: String, file_name: Option<String> },
 }
 

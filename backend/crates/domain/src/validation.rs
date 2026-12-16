@@ -48,8 +48,9 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
 }
 
 fn validate_attachment(a: &InboundAttachment) -> Result<(), String> {
-    if a.kind != AttachmentKind::Link && (a.description.is_some() || a.thumbnail.is_some()) {
-        return Err("only a link has a description and a thumbnail".to_string());
+    let described = matches!(a.kind, AttachmentKind::Link | AttachmentKind::Video);
+    if !described && (a.description.is_some() || a.thumbnail.is_some()) {
+        return Err("only a link or a video has a description and a thumbnail".to_string());
     }
     match (a.kind, &a.url, a.coordinates) {
         (AttachmentKind::Location, None, Some(at)) => {
@@ -74,9 +75,9 @@ fn validate_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// What a customer's link shows besides its address: the description on one line, and the address of its picture. They
-/// are extras: a bad one is dropped or shortened, the message is kept.
-pub fn clean_link(description: Option<&str>, thumbnail: Option<String>) -> (Option<String>, Option<String>) {
+/// Description (on one line) and address of the picture of a customer's link or video. They are extras: a bad one is
+/// dropped or shortened, the message is kept.
+pub fn clean_extras(description: Option<&str>, thumbnail: Option<String>) -> (Option<String>, Option<String>) {
     let text: String = description
         .unwrap_or_default()
         .chars()
@@ -244,10 +245,10 @@ mod tests {
         }
         assert!(check(InboundAttachment { kind: AttachmentKind::Image, ..link(Some("http://x/a.png")) }).is_err());
 
-        let (description, thumbnail) = clean_link(Some(" iPhone\r\n 17 \u{202E}Pro "), Some("https://x/a.jpg".into()));
+        let (description, thumbnail) = clean_extras(Some(" iPhone\r\n 17 \u{202E}Pro "), Some("https://x/a.jpg".into()));
         assert_eq!((description.as_deref(), thumbnail.as_deref()), (Some("iPhone 17 Pro"), Some("https://x/a.jpg")));
-        assert_eq!(clean_link(Some(" \u{200B}\n"), Some("ftp://x/a.jpg".into())), (None, None));
-        assert_eq!(clean_link(Some(&"đ".repeat(5000)), None).0.unwrap().chars().count(), MAX_DESCRIPTION_CHARS);
+        assert_eq!(clean_extras(Some(" \u{200B}\n"), Some("ftp://x/a.jpg".into())), (None, None));
+        assert_eq!(clean_extras(Some(&"đ".repeat(5000)), None).0.unwrap().chars().count(), MAX_DESCRIPTION_CHARS);
     }
 
     #[test]

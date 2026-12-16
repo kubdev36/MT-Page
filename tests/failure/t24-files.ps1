@@ -72,6 +72,7 @@ try {
     Set-Platform @{ down = $false; failRate = 0.3 }
     Wait-NoPending "$run-a%" 120
     Set-Platform @{ failRate = 0 }
+    Wait-NoPending "$run-a%" 300 # late is not lost: retry delays double
     $same = 0
     foreach ($line in @(Invoke-Psql "SELECT d.id || ' ' || d.source_url $ofRun '$run-a%' AND d.status = 'stored'") | Where-Object { $_ }) {
         $id, $url = $line -split " "

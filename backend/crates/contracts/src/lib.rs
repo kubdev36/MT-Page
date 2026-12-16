@@ -35,6 +35,8 @@ pub enum AttachmentKind {
     Location,
     /// From customers only. Its `media` row is the picture of the page, if it has one.
     Link,
+    /// From customers only.
+    Video,
 }
 
 impl AttachmentKind {
@@ -46,6 +48,7 @@ impl AttachmentKind {
             Self::Sticker => "sticker",
             Self::Location => "location",
             Self::Link => "link",
+            Self::Video => "video",
         }
     }
 }
@@ -70,6 +73,16 @@ pub struct Link {
     pub has_thumbnail: bool,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Video {
+    /// A picture of it, at `GET /media/{poster_id}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poster_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
 /// Attachment as the platform sends it. Platform URLs usually expire, so the worker copies the file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -84,9 +97,9 @@ pub struct InboundAttachment {
     pub size: Option<u64>,
     /// Locations only.
     pub coordinates: Option<Coordinates>,
-    /// Links only.
+    /// Links and videos only.
     pub description: Option<String>,
-    /// Links only: address of a picture.
+    /// Links and videos only: address of a picture.
     pub thumbnail: Option<String>,
 }
 
@@ -109,6 +122,11 @@ pub struct EnvelopeAttachment {
     pub coordinates: Option<Coordinates>,
     #[serde(default)]
     pub link: Option<Link>,
+    #[serde(default)]
+    pub video: Option<Video>,
+    /// Set together with `Video::poster_id`.
+    #[serde(default)]
+    pub poster_url: Option<String>,
 }
 
 /// What clients see; the bytes are at `GET /media/{id}`.
@@ -130,11 +148,15 @@ pub struct AttachmentDto {
     /// Always set for a link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Link>,
+    /// Always set for a video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<Video>,
 }
 
 pub const IMAGE_PREVIEW: &str = "[Hình ảnh]";
 pub const STICKER_PREVIEW: &str = "[Sticker]";
 pub const LOCATION_PREVIEW: &str = "[Vị trí]";
+pub const VIDEO_PREVIEW: &str = "[Video]";
 
 /// Conversation list preview. Same rule as the SQL function `message_preview` and the web UI.
 pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
@@ -144,6 +166,7 @@ pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
             AttachmentKind::File => format!("[File] {}", a.name.as_deref().unwrap_or_default()),
             AttachmentKind::Sticker => STICKER_PREVIEW.to_string(),
             AttachmentKind::Location => LOCATION_PREVIEW.to_string(),
+            AttachmentKind::Video => VIDEO_PREVIEW.to_string(),
             AttachmentKind::Link => {
                 let shown = a.link.as_ref().map(|l| l.description.as_ref().unwrap_or(&l.url));
                 format!("[Liên kết] {}", shown.map_or("", String::as_str))
@@ -189,6 +212,7 @@ impl MessageEnvelope {
                 size: a.size,
                 coordinates: a.coordinates,
                 link: a.link.clone(),
+                video: a.video.clone(),
             })
             .collect()
     }
@@ -447,6 +471,8 @@ mod tests {
         };
         assert_eq!(message_preview("", &link(Some("iPhone 17"))), "[Liên kết] iPhone 17");
         assert_eq!(message_preview("", &link(None)), "[Liên kết] https://a.vn/b");
+        let video = [AttachmentDto { kind: AttachmentKind::Video, ..image[0].clone() }];
+        assert_eq!(message_preview("", &video), VIDEO_PREVIEW);
         assert_eq!(message_preview("", &image), IMAGE_PREVIEW);
         assert_eq!(message_preview("xem giúp mình", &image), "xem giúp mình");
         assert_eq!(message_preview("hi", &[]), "hi");
