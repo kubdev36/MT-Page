@@ -8,6 +8,7 @@ mod replies;
 mod send;
 mod stages;
 mod verify;
+mod zalo;
 
 use clap::{Parser, Subcommand};
 

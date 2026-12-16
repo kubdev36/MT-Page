@@ -2,7 +2,9 @@
 //! delivered once; a repeat returns the same providerMessageId. Content with `#reject` -> 400.
 //! Images: `GET /images/{name}` = an image a customer sent; `POST /media` = upload by us, its id is then used
 //! in `/send`; `GET /media/{id}` returns the uploaded bytes.
-//! `POST /admin/config` changes behaviour at runtime: `down` (everything 503), `failRate`, `lostResponseRate`.
+//! `POST /admin/config` changes behaviour at runtime: `down` (everything 503), `failRate`, `lostResponseRate`,
+//! `idempotent` (off: a repeated key is delivered again, like a platform without idempotency keys).
+//! The Zalo-style API is in `zalo.rs`; `down`, the rates and the latency apply to it too.
 
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
@@ -11,6 +13,8 @@ use chrono::{DateTime, Utc};
 use clap::Args;
 use contracts::{PlatformSendRequest, PlatformSendResponse, PlatformUploadResponse};
 use serde::{Deserialize, Serialize};
+
+use crate::zalo;
 
 #[derive(Args)]
 pub struct PlatformArgs {
@@ -25,6 +29,15 @@ pub struct PlatformArgs {
     /// Processing time of one request.
     #[arg(long, default_value_t = 30)]
     pub latency_ms: u64,
+    /// Ignore `Idempotency-Key`: every accepted request is one more message for the customer.
+    #[arg(long)]
+    pub no_idempotency: bool,
+    /// OAs of the Zalo-style API. Their first tokens are `at-<oa>-1` and `rt-<oa>-1`.
+    #[arg(long, value_delimiter = ',', default_value = "oa-test-001,oa-test-002,oa-test-003")]
+    pub zalo_oas: Vec<String>,
+    /// Where the Zalo-style API sends its events.
+    #[arg(long)]
+    pub zalo_webhook: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,6 +47,7 @@ struct Behaviour {
     lost_response_rate: f64,
     latency_ms: u64,
     down: bool,
+    idempotent: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -43,6 +57,7 @@ struct BehaviourPatch {
     lost_response_rate: Option<f64>,
     latency_ms: Option<u64>,
     down: Option<bool>,
+    idempotent: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -77,7 +92,7 @@ struct Counters {
     image_uploads: u64,
 }
 
-struct Inner {
+pub struct Inner {
     behaviour: Behaviour,
     counters: Counters,
     by_key: HashMap<String, usize>,
@@ -97,26 +112,74 @@ impl Inner {
     }
 }
 
-type Shared = web::Data<Mutex<Inner>>;
+pub type Shared = web::Data<Mutex<Inner>>;
 
-pub async fn run(args: PlatformArgs) -> anyhow::Result<()> {
-    let seed = Utc::now().timestamp_nanos_opt().unwrap_or(1) as u64 | 1;
-    let state = web::Data::new(Mutex::new(Inner {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fault {
+    None,
+    Down,
+    /// Not executed, answered with an error.
+    Fail,
+    /// Executed, but the caller never learns it.
+    LoseResponse,
+}
+
+/// Waits the configured latency, then draws what goes wrong with this request.
+pub async fn next_fault(state: &Shared) -> Fault {
+    let latency = {
+        let s = state.lock().unwrap();
+        if s.behaviour.down {
+            return Fault::Down;
+        }
+        s.behaviour.latency_ms
+    };
+    tokio::time::sleep(Duration::from_millis(latency)).await;
+    let mut s = state.lock().unwrap();
+    let (fail_rate, lost_rate) = (s.behaviour.fail_rate, s.behaviour.lost_response_rate);
+    if s.roll() < fail_rate {
+        Fault::Fail
+    } else if s.roll() < lost_rate {
+        Fault::LoseResponse
+    } else {
+        Fault::None
+    }
+}
+
+pub fn new_state(args: &PlatformArgs) -> Shared {
+    web::Data::new(Mutex::new(Inner {
         behaviour: Behaviour {
             fail_rate: args.fail_rate,
             lost_response_rate: args.lost_response_rate,
             latency_ms: args.latency_ms,
             down: false,
+            idempotent: !args.no_idempotency,
         },
         counters: Counters::default(),
         by_key: HashMap::new(),
         deliveries: Vec::new(),
         media: HashMap::new(),
-        rng: seed,
-    }));
+        rng: Utc::now().timestamp_nanos_opt().unwrap_or(1) as u64 | 1,
+    }))
+}
+
+pub fn routes(cfg: &mut web::ServiceConfig) {
+    cfg.service(send)
+        .service(image)
+        .service(upload)
+        .service(uploaded)
+        .service(deliveries)
+        .service(config)
+        .service(reset)
+        .service(health);
+}
+
+pub async fn run(args: PlatformArgs) -> anyhow::Result<()> {
+    let state = new_state(&args);
+    let settings = zalo::Settings { webhook_url: args.zalo_webhook.clone(), ..Default::default() };
+    let zalo = web::Data::new(Mutex::new(zalo::Zalo::new(&args.zalo_oas, settings, format!("http://{}", args.bind))));
     println!(
-        "mock platform on http://{} fail_rate={} lost_response_rate={} latency_ms={}",
-        args.bind, args.fail_rate, args.lost_response_rate, args.latency_ms
+        "mock platform on http://{} fail_rate={} lost_response_rate={} latency_ms={} idempotent={}",
+        args.bind, args.fail_rate, args.lost_response_rate, args.latency_ms, !args.no_idempotency
     );
     let bind = args.bind.clone();
     // actix-web needs its own system, on a dedicated thread.
@@ -126,14 +189,9 @@ pub async fn run(args: PlatformArgs) -> anyhow::Result<()> {
                 App::new()
                     .app_data(state.clone())
                     .app_data(web::PayloadConfig::new(20 * 1024 * 1024))
-                    .service(send)
-                    .service(image)
-                    .service(upload)
-                    .service(uploaded)
-                    .service(deliveries)
-                    .service(config)
-                    .service(reset)
-                    .service(health)
+                    .app_data(zalo.clone())
+                    .configure(routes)
+                    .configure(zalo::routes)
             })
             .workers(2)
             .bind(&bind)?
@@ -233,7 +291,8 @@ async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendReque
         s.counters.rejected += 1;
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": "unknown mediaId" }));
     }
-    let provider_message_id = if let Some(&i) = s.by_key.get(&key) {
+    let known = s.by_key.get(&key).copied().filter(|_| s.behaviour.idempotent);
+    let provider_message_id = if let Some(i) = known {
         s.counters.duplicate_requests += 1;
         s.deliveries[i].requests += 1;
         s.deliveries[i].provider_message_id.clone()
@@ -302,12 +361,16 @@ async fn config(state: Shared, patch: web::Json<BehaviourPatch>) -> HttpResponse
     if let Some(v) = p.down {
         s.behaviour.down = v;
     }
+    if let Some(v) = p.idempotent {
+        s.behaviour.idempotent = v;
+    }
     println!("behaviour changed: {:?}", s.behaviour);
     HttpResponse::Ok().json(&s.behaviour)
 }
 
 #[post("/admin/reset")]
-async fn reset(state: Shared) -> HttpResponse {
+async fn reset(state: Shared, zalo: web::Data<Mutex<zalo::Zalo>>) -> HttpResponse {
+    zalo.lock().unwrap().reset();
     let mut s = state.lock().unwrap();
     s.counters = Counters::default();
     s.by_key.clear();

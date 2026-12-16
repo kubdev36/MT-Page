@@ -28,6 +28,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 | `failure/` | T20 `t20-replies-platform-down.ps1` | Nền tảng sập: tin nằm "đang gửi", không mất; lên lại thì gửi hết theo thứ tự; tin `#reject` (400) lỗi ngay. Hết lượt thử (`OUTBOUND_MAX_ATTEMPTS=2`) thì "Gửi lỗi"; bấm "Thử lại" (2 lần) thì gửi đúng 1 bản |
 | `failure/` | T21 `t21-worker-watchdog.ps1` | Worker treo mà không báo lỗi (khóa dòng heartbeat của nó trong `apalis.workers`): watchdog bỏ instance sau orphan timeout (10 s) và dựng instance mới; gửi tin trong lúc treo vẫn đủ, không trùng, webhook 0 lỗi |
 | `failure/` | T22 `t22-images.ps1` | Ảnh hai chiều. Nền tảng sập: tin có ảnh vẫn lưu ngay, ảnh chờ; lên lại với 30 % lỗi thì tải đủ, đúng từng byte. Ảnh không tải được (404, không phải ảnh, host không cho phép): tin vẫn còn, `GET /media` trả 410. Trả lời bằng ảnh qua nền tảng chập chờn, mỗi tin gửi 2 lần: khách nhận đúng 1 bản, đúng thứ tự, đúng từng byte. File không hợp lệ bị từ chối (415, 413, 400) |
+| `failure/` | T23 `t23-replies-no-idempotency.ps1` | **Hiện FAIL, chưa nằm trong `run-all.ps1`.** Trả lời qua nền tảng không chống trùng (giống Zalo) và làm mất 10 % phản hồi: không khách nào được nhận trùng. Sẽ PASS khi phần gửi không còn tự gửi lại lúc chưa rõ kết quả |
 | `load/` | `bench-stages.ps1 [-Rate 100] [-Repeat 1]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
 | `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
 | `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): `notify` (cách cũ), `commit_delay`, `redis_wakeup` (mặc định hiện tại), `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG. Nên dọn `apalis.jobs` trước khi đo |
@@ -38,5 +39,9 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 
 Khi `-Repeat` lớn hơn 1, bảng tổng kết lấy trung vị (median) của các lần chạy. Kết quả đầy đủ lưu CSV ở `backend/runs/`.
 | `integration/` | | Test Rust nằm cạnh crate: `cargo test --workspace -- --include-ignored` (cần Docker) |
+
+Nền tảng giả (`mtm-sim platform`) còn có **API kiểu Zalo OA**, viết theo tài liệu của Zalo: gửi tin, tải ảnh lên, lịch sử, thông tin khách, token và sự kiện webhook có chữ ký. Khác với `/send`, phần này không chống trùng, báo lỗi bằng trường `error` trong HTTP 200, và chỉ gửi lại webhook khi không mở được kết nối. Điều khiển qua `POST /admin/zalo/message` (giả khách nhắn), `POST /admin/zalo/config` và `GET /admin/zalo/state`. Worker chưa dùng API này.
+
+Chạy test trên một bộ riêng: đặt `MTM_API`, `MTM_PLATFORM`, `MTM_DB`, `MTM_LOGS` cùng các biến của backend (`DATABASE_URL`, `REDIS_URL`, `API_BIND`, `PLATFORM_URL`). Các bài có khởi động lại worker vẫn tắt mọi worker trên máy.
 
 Mỗi bài thoát với exit code 0 (PASS) hoặc 1 (FAIL). Log nằm ở `backend/logs/`, tập ID đã nhận 200 ở `backend/runs/<run>/accepted.txt`.

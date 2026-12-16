@@ -7,7 +7,7 @@ $Root    = Resolve-Path "$PSScriptRoot\.."
 $Backend = Join-Path $Root "backend"
 # MTM_* overrides let a test run against a second stack (other ports and database) next to the main one.
 $Bin     = if ($env:MTM_BIN) { $env:MTM_BIN } else { Join-Path $Backend "target\release" }
-$Logs    = Join-Path $Backend "logs"
+$Logs    = if ($env:MTM_LOGS) { $env:MTM_LOGS } else { Join-Path $Backend "logs" }
 $ApiUrl  = if ($env:MTM_API) { $env:MTM_API } else { "http://127.0.0.1:3001" }
 $DbName  = if ($env:MTM_DB) { $env:MTM_DB } else { "mtmpage" }
 $env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
@@ -60,20 +60,21 @@ function Stop-Backend {
     Get-Process mtm-api, mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 
-# Mock platform for agent replies. Stopped by command line so a test's `mtm-sim listen/send` survive.
+# Mock platform for agent replies. Only the one listening on our port is stopped: another stack may have its own,
+# and a test's `mtm-sim listen/send` must survive.
 $PlatformUrl = if ($env:MTM_PLATFORM) { $env:MTM_PLATFORM } else { "http://127.0.0.1:3002" }
 
 function Stop-Platform {
-    Get-CimInstance Win32_Process -Filter "Name = 'mtm-sim.exe'" |
-        Where-Object { $_.CommandLine -match '\splatform(\s|$)' } |
-        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Get-NetTCPConnection -State Listen -LocalPort ([uri]$PlatformUrl).Port -ErrorAction SilentlyContinue |
+        ForEach-Object { Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue } |
+        Where-Object { $_.Name -eq "mtm-sim" } | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
 # e.g. Start-Platform @("--fail-rate", "0.3"). Recorded deliveries start empty.
 function Start-Platform([string[]]$PlatformArgs = @()) {
     Stop-Platform
     Start-Sleep -Milliseconds 300
-    Start-Process -FilePath "$Bin\mtm-sim.exe" -ArgumentList (@("platform") + $PlatformArgs) -WorkingDirectory $Backend `
+    Start-Process -FilePath "$Bin\mtm-sim.exe" -ArgumentList (@("platform", "--bind", ([uri]$PlatformUrl).Authority) + $PlatformArgs) -WorkingDirectory $Backend `
         -WindowStyle Hidden -RedirectStandardOutput "$Logs\platform.out.log" -RedirectStandardError "$Logs\platform.err.log" | Out-Null
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $deadline) {

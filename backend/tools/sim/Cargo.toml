@@ -9,6 +9,7 @@ name = "mtm-sim"
 path = "src/main.rs"
 
 [dependencies]
+actix-multipart = "0.8"
 actix-web.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
@@ -19,6 +20,7 @@ futures.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.11"
 sqlx.workspace = true
 tokio.workspace = true
 tokio-tungstenite = "0.30"
