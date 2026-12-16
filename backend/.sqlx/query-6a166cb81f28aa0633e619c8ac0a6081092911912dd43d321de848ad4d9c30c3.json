@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE media SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $2)\n         WHERE id IN (\n             SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now()\n             ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED\n         )\n         RETURNING id, source_url AS \"source_url!\", kind = 'image' AS \"is_image!\", attempts",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "source_url!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media",
+            "name": "source_url"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_image!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "media",
+            "name": "attempts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null,
+      false
+    ]
+  },
+  "hash": "6a166cb81f28aa0633e619c8ac0a6081092911912dd43d321de848ad4d9c30c3"
+}

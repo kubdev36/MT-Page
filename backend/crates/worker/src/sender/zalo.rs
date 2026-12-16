@@ -5,13 +5,14 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use contracts::{AttachmentDto, AttachmentKind};
 use database::{
     media as media_rows,
     outbound::{self, OutboundJob},
 };
 
 use super::{Sender, backoff, short};
-use crate::zalo::{HistoryItem, MAX_IMAGE_BYTES, MAX_TEXT_CHARS, ZaloError};
+use crate::zalo::{HistoryItem, HistoryKind, MAX_IMAGE_BYTES, MAX_TEXT_CHARS, Uploaded, ZaloError};
 
 /// When to look: after the answer was lost, then after each lookup that did not find it. About 14 s in all.
 const CHECK_DELAYS: [Duration; 4] =
@@ -22,16 +23,25 @@ const CHECK_GIVE_UP: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 /// Our clock may be ahead of Zalo's.
 const CLOCK_SKEW: chrono::TimeDelta = chrono::TimeDelta::seconds(5);
 
-/// One Zalo message. A reply's text goes with its first image.
+/// One Zalo message.
+#[derive(Debug, PartialEq)]
 struct Part<'a> {
     text: &'a str,
-    /// Our media id.
-    image: Option<&'a str>,
+    attachment: Option<&'a AttachmentDto>,
+}
+
+/// Part `n` of a reply. The text goes with the first attachment, but a file cannot carry one: then the text is a part
+/// of its own. Same rule as the SQL function `reply_part_count`.
+fn part<'a>(text: &'a str, attachments: &'a [AttachmentDto], n: usize) -> Part<'a> {
+    let text_alone = !text.is_empty() && attachments.first().is_none_or(|a| a.kind == AttachmentKind::File);
+    match n.checked_sub(usize::from(text_alone)) {
+        None => Part { text, attachment: None },
+        Some(i) => Part { text: if n == 0 { text } else { "" }, attachment: attachments.get(i) },
+    }
 }
 
 fn next_part(job: &OutboundJob) -> Part<'_> {
-    let n = job.provider_part_ids.len();
-    Part { text: if n == 0 { &job.content } else { "" }, image: job.attachments.get(n).map(|a| a.id.as_str()) }
+    part(&job.content, &job.attachments, job.provider_part_ids.len())
 }
 
 #[derive(Debug, PartialEq)]
@@ -44,10 +54,11 @@ enum Found {
 
 /// `known` = ids that already belong to another reply.
 fn find_part(part: &Part, items: &[HistoryItem], known: &[String]) -> Found {
-    // A photo is compared by kind only: the docs do not say whether its caption is in the history.
-    let same = |i: &&HistoryItem| match part.image {
-        Some(_) => i.image,
-        None => !i.image && i.text.trim() == part.text.trim(),
+    // Photos and files are compared by kind only: the docs do not say what else the history has of them.
+    let same = |i: &&HistoryItem| match part.attachment.map(|a| a.kind) {
+        Some(AttachmentKind::Image) => i.kind == HistoryKind::Image,
+        Some(AttachmentKind::File) => i.kind == HistoryKind::File,
+        None => i.kind == HistoryKind::Other && i.text.trim() == part.text.trim(),
     };
     let mut matches = items.iter().filter(|i| i.from_oa && !known.contains(&i.id)).filter(same);
     match (matches.next(), matches.next()) {
@@ -80,7 +91,7 @@ impl Sender {
         if !outbound::begin_send(&self.pool, job.id, &self.claimer).await? {
             return Ok(false);
         }
-        match self.zalo.send(&job.channel_id, &job.recipient_id, part.text, attachment.as_deref()).await {
+        match self.zalo.send(&job.channel_id, &job.recipient_id, part.text, attachment.as_ref()).await {
             Ok(id) => {
                 self.fault_after_send(&job.message_key()).await;
                 tracing::info!(stage = "outbound.sent", message_key = %job.message_key(), trace_id = %job.trace_id,
@@ -97,34 +108,44 @@ impl Sender {
         }
     }
 
-    /// Everything that can fail before the customer may get anything. Returns Zalo's id of the part's image.
-    async fn prepare(&self, job: &OutboundJob, part: &Part<'_>) -> Result<Option<String>, ZaloError> {
+    /// Everything that can fail before the customer may get anything. Returns the part's upload.
+    async fn prepare(&self, job: &OutboundJob, part: &Part<'_>) -> Result<Option<Uploaded>, ZaloError> {
         if part.text.chars().count() > MAX_TEXT_CHARS {
             return Err(ZaloError::Refused(format!("tin dài quá {MAX_TEXT_CHARS} ký tự, Zalo không nhận")));
         }
         if job.provider_part_ids.is_empty() {
             // All of them before the first one goes out, so the customer does not get half a reply.
             for a in job.attachments.iter() {
-                self.image_for_zalo(&a.id).await?;
+                self.read_for_zalo(a).await?;
             }
         }
-        let Some(media_id) = part.image else { return Ok(None) };
+        let Some(a) = part.attachment else { return Ok(None) };
+        let uploaded = |id| match a.kind {
+            AttachmentKind::Image => Some(Uploaded::Image(id)),
+            AttachmentKind::File => Some(Uploaded::File(id)),
+        };
         let db = |e: sqlx::Error| ZaloError::NotSent(short(format!("database: {e}")));
-        if let Some(id) = media_rows::provider_attachment(&self.pool, media_id).await.map_err(db)? {
-            return Ok(Some(id));
+        if let Some(id) = media_rows::provider_attachment(&self.pool, &a.id).await.map_err(db)? {
+            return Ok(uploaded(id));
         }
-        let (bytes, content_type) = self.image_for_zalo(media_id).await?;
+        let (bytes, content_type) = self.read_for_zalo(a).await?;
         self.zalo.acquire(&job.channel_id)?;
-        let id = self.zalo.upload_image(&job.channel_id, bytes, content_type).await?;
-        media_rows::set_provider_attachment(&self.pool, media_id, Some(&id)).await.map_err(db)?;
-        Ok(Some(id))
+        let id = self.zalo.upload(&job.channel_id, bytes, content_type, a.name.as_deref()).await?;
+        media_rows::set_provider_attachment(&self.pool, &a.id, Some(&id)).await.map_err(db)?;
+        Ok(uploaded(id))
     }
 
-    async fn image_for_zalo(&self, media_id: &str) -> Result<(Vec<u8>, &'static str), ZaloError> {
-        let bytes = self.media.read(media_id).await.map_err(|e| {
-            let msg = short(format!("không đọc được ảnh {media_id}: {e}"));
+    async fn read_for_zalo(&self, a: &AttachmentDto) -> Result<(Vec<u8>, &'static str), ZaloError> {
+        let bytes = self.media.read(&a.id).await.map_err(|e| {
+            let msg = short(format!("không đọc được tệp {}: {e}", a.id));
             if e.kind() == std::io::ErrorKind::NotFound { ZaloError::Refused(msg) } else { ZaloError::NotSent(msg) }
         })?;
+        if a.kind == AttachmentKind::File {
+            // The API has checked the size and the type with the same rules.
+            return media::document_type(a.name.as_deref().unwrap_or_default(), &bytes)
+                .map(|t| (bytes, t))
+                .ok_or_else(|| ZaloError::Refused("Zalo chỉ nhận file PDF, DOC, DOCX và CSV".into()));
+        }
         match media::image_content_type(&bytes) {
             Some(_) if bytes.len() > MAX_IMAGE_BYTES => Err(ZaloError::Refused(format!(
                 "ảnh nặng {:.1} MB, Zalo chỉ nhận tối đa 1 MB",
@@ -144,10 +165,10 @@ impl Sender {
                 return outbound::postpone(&self.pool, job.id, &self.claimer, false, wait).await;
             }
             ZaloError::UploadExpired => {
-                if let Some(id) = part.image {
-                    media_rows::set_provider_attachment(&self.pool, id, None).await?;
+                if let Some(a) = part.attachment {
+                    media_rows::set_provider_attachment(&self.pool, &a.id, None).await?;
                 }
-                (true, "ảnh đã tải lên Zalo hết hạn (-100)".to_string())
+                (true, "ảnh hoặc file đã tải lên Zalo hết hạn (-100)".to_string())
             }
             ZaloError::NotSent(e) | ZaloError::Unknown(e) => (true, e),
             ZaloError::Refused(e) => (false, e),
@@ -214,22 +235,51 @@ impl Sender {
 mod tests {
     use super::*;
 
-    fn item(id: &str, from_oa: bool, image: bool, text: &str) -> HistoryItem {
-        HistoryItem { id: id.into(), from_oa, time: Utc::now(), image, text: text.into() }
+    use HistoryKind::{File, Image, Other};
+
+    fn item(id: &str, from_oa: bool, kind: HistoryKind, text: &str) -> HistoryItem {
+        HistoryItem { id: id.into(), from_oa, time: Utc::now(), kind, text: text.into() }
+    }
+
+    fn attachment(id: &str, kind: AttachmentKind) -> AttachmentDto {
+        AttachmentDto { id: id.into(), kind, name: None, size: None }
+    }
+
+    #[test]
+    fn a_text_goes_with_an_image_but_before_a_file() {
+        let image = [attachment("i1", AttachmentKind::Image), attachment("f1", AttachmentKind::File)];
+        assert_eq!(part("hi", &image, 0), Part { text: "hi", attachment: Some(&image[0]) });
+        assert_eq!(part("hi", &image, 1), Part { text: "", attachment: Some(&image[1]) });
+
+        let file = [attachment("f1", AttachmentKind::File), attachment("f2", AttachmentKind::File)];
+        assert_eq!(part("hi", &file, 0), Part { text: "hi", attachment: None });
+        assert_eq!(part("hi", &file, 1), Part { text: "", attachment: Some(&file[0]) });
+        assert_eq!(part("hi", &file, 2), Part { text: "", attachment: Some(&file[1]) });
+        assert_eq!(part("", &file, 0), Part { text: "", attachment: Some(&file[0]) });
+        assert_eq!(part("hi", &[], 0), Part { text: "hi", attachment: None });
+    }
+
+    #[test]
+    fn a_file_is_not_mistaken_for_a_photo() {
+        let file = attachment("f1", AttachmentKind::File);
+        let part = Part { text: "", attachment: Some(&file) };
+        let items = [item("p", true, Image, ""), item("t", true, Other, ""), item("f", true, File, "")];
+        assert_eq!(find_part(&part, &items, &[]), Found::Yes("f".into()));
+        assert_eq!(find_part(&part, &items[..2], &[]), Found::No);
     }
 
     #[test]
     fn finds_our_text_only() {
-        let part = Part { text: "Dạ còn ạ", image: None };
-        let items = [item("c", false, false, "Dạ còn ạ"), item("p", true, true, "Dạ còn ạ"), item("m", true, false, "Dạ còn ạ ")];
+        let part = Part { text: "Dạ còn ạ", attachment: None };
+        let items = [item("c", false, Other, "Dạ còn ạ"), item("p", true, Image, "Dạ còn ạ"), item("m", true, Other, "Dạ còn ạ ")];
         assert_eq!(find_part(&part, &items, &[]), Found::Yes("m".into()));
         assert_eq!(find_part(&part, &items[..2], &[]), Found::No);
     }
 
     #[test]
     fn a_message_of_another_reply_is_not_ours() {
-        let part = Part { text: "ok", image: None };
-        let items = [item("m2", true, false, "ok"), item("m1", true, false, "ok")];
+        let part = Part { text: "ok", attachment: None };
+        let items = [item("m2", true, Other, "ok"), item("m1", true, Other, "ok")];
         assert_eq!(find_part(&part, &items, &["m1".into()]), Found::Yes("m2".into()));
         assert_eq!(find_part(&part, &items, &["m1".into(), "m2".into()]), Found::No);
         assert_eq!(find_part(&part, &items, &[]), Found::Ambiguous);

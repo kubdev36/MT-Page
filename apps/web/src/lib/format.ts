@@ -46,6 +46,13 @@ export function fullTime(iso: string | null) {
   return iso ? new Date(iso).toLocaleString("vi-VN") : "—";
 }
 
+/** "820 B", "37.97 KB", "4.20 MB" */
+export function fileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(2)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+}
+
 /** "15/12 12:07" */
 export function shortDateTime(iso: string) {
   const d = new Date(iso);

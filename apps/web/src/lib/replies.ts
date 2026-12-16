@@ -1,18 +1,18 @@
 "use client";
 
 import type { QueryClient } from "@tanstack/react-query";
-import { api, type ConversationDto, HttpError, type MessageDto } from "./api";
+import { api, type AttachmentDto, type ConversationDto, HttpError, type MessageDto } from "./api";
 import { upsertTimeline } from "./realtime";
 
 const CLIENT_RETRIES = 4;
 
 /** `url` = object URL of the file, for the preview. */
-export type PickedImage = { file: File; url: string };
+export type PickedFile = { file: File; type: AttachmentDto["type"]; url: string };
 
-/** Images of replies the server has not stored yet, by clientMessageId, with the upload id once uploaded. */
-const unsentImages = new Map<string, (PickedImage & { id?: string })[]>();
+/** Attachments of replies the server has not stored yet, by clientMessageId, with the upload id once uploaded. */
+const unsentFiles = new Map<string, (PickedFile & { id?: string })[]>();
 
-/** Replies of one conversation are stored one at a time, so a text cannot overtake an image still uploading. */
+/** Replies of one conversation are stored one at a time, so a text cannot overtake a file still uploading. */
 const queues = new Map<number, Promise<void>>();
 
 /**
@@ -23,10 +23,10 @@ export async function sendReply(
   qc: QueryClient,
   conversation: ConversationDto,
   content: string,
-  images: PickedImage[] = [],
+  files: PickedFile[] = [],
   clientMessageId: string = crypto.randomUUID(),
 ) {
-  if (images.length > 0) unsentImages.set(clientMessageId, images);
+  if (files.length > 0) unsentFiles.set(clientMessageId, files);
   const local = localReply(conversation, clientMessageId, content);
   upsertTimeline(qc, conversation.id, local);
 
@@ -40,15 +40,15 @@ export async function sendReply(
 
 /** Never rejects: a failure is shown on the bubble. */
 async function storeReply(qc: QueryClient, conversation: ConversationDto, local: MessageDto, clientMessageId: string) {
-  const images = unsentImages.get(clientMessageId) ?? [];
+  const files = unsentFiles.get(clientMessageId) ?? [];
   for (let attempt = 0; ; attempt++) {
     try {
       const ids: string[] = [];
-      for (const image of images) ids.push((image.id ??= (await api.uploadImage(conversation.id, image.file)).id));
+      for (const f of files) ids.push((f.id ??= (await api.upload(conversation.id, f.file, f.type)).id));
       const stored = await api.sendReply(conversation.id, clientMessageId, local.content, ids);
       upsertTimeline(qc, conversation.id, stored);
-      unsentImages.delete(clientMessageId);
-      for (const image of images) URL.revokeObjectURL(image.url);
+      unsentFiles.delete(clientMessageId);
+      for (const f of files) URL.revokeObjectURL(f.url);
       return;
     } catch (e) {
       const retryable = e instanceof HttpError && e.retryable;
@@ -68,7 +68,7 @@ async function storeReply(qc: QueryClient, conversation: ConversationDto, local:
 export async function retryReply(qc: QueryClient, conversation: ConversationDto, m: MessageDto) {
   if (m.id == null) {
     const clientMessageId = m.externalMessageId.replace(/^out-/, "");
-    await sendReply(qc, conversation, m.content, unsentImages.get(clientMessageId), clientMessageId);
+    await sendReply(qc, conversation, m.content, unsentFiles.get(clientMessageId), clientMessageId);
     return;
   }
   try {
@@ -100,7 +100,12 @@ function localReply(c: ConversationDto, clientMessageId: string, content: string
     senderId: "agent",
     direction: "outbound",
     content,
-    attachments: (unsentImages.get(clientMessageId) ?? []).map((i) => ({ id: i.url, type: "image", localUrl: i.url })),
+    attachments: (unsentFiles.get(clientMessageId) ?? []).map((f) => ({
+      id: f.url,
+      type: f.type,
+      localUrl: f.url,
+      ...(f.type === "file" && { name: f.file.name, size: f.file.size }),
+    })),
     sentAt: now,
     receivedAt: now,
     persistedAt: null,

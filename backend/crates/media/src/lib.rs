@@ -1,11 +1,15 @@
-//! Image files on local disk, named by media id. The API and the worker must share the directory;
-//! with several machines, replace this with object storage (same three operations).
+//! Images and files on local disk, named by media id. The API and the worker must share the directory;
+//! with several machines, replace this with object storage (same operations).
 
 use std::{io, path::PathBuf};
 
-use tokio::io::AsyncWriteExt;
+use tokio::{fs::File, io::AsyncWriteExt};
 
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+/// File sent by a customer. Copied in pieces, never held in memory.
+pub const MAX_INBOUND_FILE_BYTES: usize = 50 * 1024 * 1024;
+/// File sent by an agent: Zalo's limit.
+pub const MAX_OUTBOUND_FILE_BYTES: usize = 5 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct MediaStore {
@@ -25,31 +29,76 @@ impl MediaStore {
         Ok(self.dir.join(id))
     }
 
-    /// On disk when it returns, and never visible half written (temp file + rename).
-    pub async fn write(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
+    /// End it with [`MediaWriter::commit`] or [`MediaWriter::discard`].
+    pub async fn create(&self, id: &str) -> io::Result<MediaWriter> {
         let path = self.path(id)?;
         tokio::fs::create_dir_all(&self.dir).await?;
         let tmp = self.dir.join(format!("{id}.{}.tmp", ulid::Ulid::generate()));
-        let written = async {
-            let mut file = tokio::fs::File::create(&tmp).await?;
-            file.write_all(bytes).await?;
-            file.sync_all().await?;
-            drop(file);
-            tokio::fs::rename(&tmp, &path).await
+        Ok(MediaWriter { file: File::create(&tmp).await?, tmp, path })
+    }
+
+    pub async fn write(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
+        let mut writer = self.create(id).await?;
+        match writer.write(bytes).await {
+            Ok(()) => writer.commit().await,
+            Err(e) => {
+                writer.discard().await;
+                Err(e)
+            }
         }
-        .await;
-        if written.is_err() {
-            let _ = tokio::fs::remove_file(&tmp).await;
-        }
-        written
     }
 
     pub async fn read(&self, id: &str) -> io::Result<Vec<u8>> {
         tokio::fs::read(self.path(id)?).await
     }
 
+    /// For reading in pieces. Returns the size too.
+    pub async fn open(&self, id: &str) -> io::Result<(File, u64)> {
+        let file = File::open(self.path(id)?).await?;
+        let size = file.metadata().await?.len();
+        Ok((file, size))
+    }
+
     pub async fn remove(&self, id: &str) -> io::Result<()> {
         tokio::fs::remove_file(self.path(id)?).await
+    }
+}
+
+/// Writes to a temp file, so nobody sees half of it.
+pub struct MediaWriter {
+    file: File,
+    tmp: PathBuf,
+    path: PathBuf,
+}
+
+impl MediaWriter {
+    pub async fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.file.write_all(bytes).await
+    }
+
+    /// On disk when it returns.
+    pub async fn commit(mut self) -> io::Result<()> {
+        let synced = async {
+            // `sync_all` alone does not report the error of the last write.
+            self.file.flush().await?;
+            self.file.sync_all().await
+        }
+        .await;
+        drop(self.file);
+        let done = match synced {
+            Ok(()) => tokio::fs::rename(&self.tmp, &self.path).await,
+            e => e,
+        };
+        if done.is_err() {
+            let _ = tokio::fs::remove_file(&self.tmp).await;
+        }
+        done
+    }
+
+    pub async fn discard(mut self) {
+        let _ = self.file.flush().await;
+        drop(self.file);
+        let _ = tokio::fs::remove_file(&self.tmp).await;
     }
 }
 
@@ -69,6 +118,21 @@ pub fn image_content_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Type of a file an agent may send, `None` = refused. These four are all that Zalo takes. The content must fit
+/// the extension, so a program renamed to .pdf is not passed on to a customer.
+pub fn document_type(name: &str, bytes: &[u8]) -> Option<&'static str> {
+    let (_, extension) = name.rsplit_once('.')?;
+    match extension.to_ascii_lowercase().as_str() {
+        "pdf" if bytes.starts_with(b"%PDF-") => Some("application/pdf"),
+        "doc" if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) => Some("application/msword"),
+        "docx" if bytes.starts_with(b"PK\x03\x04") => {
+            Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        }
+        "csv" if !bytes.is_empty() && !bytes.contains(&0) => Some("text/csv"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,6 +146,35 @@ mod tests {
         for other in [&b""[..], b"RIFF", b"<svg onload=alert(1)>", b"<html>", b"%PDF-1.7"] {
             assert_eq!(image_content_type(other), None);
         }
+    }
+
+    #[test]
+    fn documents_need_a_fitting_extension_and_content() {
+        assert_eq!(document_type("Báo giá.PDF", b"%PDF-1.7 ..."), Some("application/pdf"));
+        assert_eq!(document_type("a.csv", "tên,giá\n".as_bytes()), Some("text/csv"));
+        assert!(document_type("a.docx", b"PK\x03\x04...").is_some());
+        for (name, bytes) in [
+            ("virus.pdf", &b"MZ\x90\0"[..]),
+            ("a.pdf.exe", b"%PDF-1.7"),
+            ("a.csv", b"a\0b"),
+            ("a.csv", b""),
+            ("pdf", b"%PDF-1.7"),
+            ("a.xlsx", b"PK\x03\x04"),
+        ] {
+            assert_eq!(document_type(name, bytes), None, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_discarded_copy_leaves_nothing() {
+        let dir = std::env::temp_dir().join(format!("mtm-media-{}", ulid::Ulid::generate()));
+        let store = MediaStore::new(&dir);
+        let mut writer = store.create("01ABC").await.unwrap();
+        writer.write(b"half").await.unwrap();
+        assert!(store.open("01ABC").await.is_err(), "not visible before commit");
+        writer.discard().await;
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

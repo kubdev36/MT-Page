@@ -32,8 +32,7 @@ macro_rules! update_conversations {
                 + r#" RETURNING c.id, c.channel_id, c.external_conversation_id,
                      (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS "external_customer_id!",
                      c.last_message_at, c.last_message_external_id,
-                     (SELECT CASE WHEN content = '' AND attachments <> '[]' THEN '[Hình ảnh]' ELSE content END
-                      FROM messages WHERE id = c.last_message_id) AS last_message_preview,
+                     (SELECT message_preview(content, attachments) FROM messages WHERE id = c.last_message_id) AS last_message_preview,
                      c.unread_count, c.updated_at"#
             $(, $arg)*
         )

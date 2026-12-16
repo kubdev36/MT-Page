@@ -29,6 +29,8 @@ pub const OA_SECRET: &str = "zalo-oa-secret-test";
 
 const MAX_TEXT_CHARS: usize = 2000;
 const MAX_IMAGE_BYTES: usize = 1024 * 1024;
+const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
+const FILE_TYPES: [&str; 4] = ["pdf", "doc", "docx", "csv"];
 const UPLOADS_PER_MONTH: u32 = 5000;
 const HISTORY_PAGE: u64 = 10;
 const FREE_WINDOW_HOURS: i64 = 48;
@@ -75,8 +77,30 @@ struct Message {
     admin_id: Option<String>,
     text: String,
     image_url: Option<String>,
+    file: Option<SentFile>,
     quote_message_id: Option<String>,
     time: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SentFile {
+    name: String,
+    size: usize,
+    url: String,
+}
+
+struct Upload {
+    oa_id: String,
+    /// `None` for an image.
+    file_name: Option<String>,
+    bytes: web::Bytes,
+}
+
+/// What the customer will see.
+#[derive(Debug, PartialEq)]
+enum Attached {
+    Image(String),
+    File(String),
 }
 
 struct Oa {
@@ -128,8 +152,8 @@ pub struct Zalo {
     base_url: String,
     oas: HashMap<String, Oa>,
     messages: Vec<Message>,
-    /// attachment id -> (OA, bytes)
-    uploads: HashMap<String, (String, web::Bytes)>,
+    /// By attachment id (images) or token (files).
+    uploads: HashMap<String, Upload>,
     counters: Counters,
     /// Zalo turns the webhook off after the last retry; a person must turn it on again.
     webhook_disabled: bool,
@@ -179,9 +203,13 @@ struct Attachment {
 
 #[derive(Deserialize)]
 struct AttachmentPayload {
+    #[serde(default)]
     template_type: String,
     #[serde(default)]
     elements: Vec<Element>,
+    /// Files.
+    #[serde(default)]
+    token: String,
 }
 
 #[derive(Deserialize)]
@@ -235,8 +263,8 @@ impl Zalo {
         Ok(id.clone())
     }
 
-    /// Everything Zalo can refuse before sending. Returns the image URL the customer will see.
-    fn check_send(&self, oa_id: &str, req: &SendRequest, now: DateTime<Utc>) -> Result<Option<String>, ApiError> {
+    /// Everything Zalo can refuse before sending. Returns the attachment.
+    fn check_send(&self, oa_id: &str, req: &SendRequest, now: DateTime<Utc>) -> Result<Option<Attached>, ApiError> {
         let (user, m) = (&req.recipient.user_id, &req.message);
         if user.is_empty() || (m.text.trim().is_empty() && m.attachment.is_none()) {
             return Err(INVALID);
@@ -244,7 +272,11 @@ impl Zalo {
         if m.text.chars().count() > MAX_TEXT_CHARS {
             return Err(TOO_LARGE);
         }
-        let image = m.attachment.as_ref().map(|a| self.check_attachment(oa_id, a)).transpose()?;
+        let attached = m.attachment.as_ref().map(|a| self.check_attachment(oa_id, a)).transpose()?;
+        // ASSUMPTION: the docs show no text next to a file.
+        if matches!(attached, Some(Attached::File(_))) && !m.text.is_empty() {
+            return Err(INVALID);
+        }
         if let Some(quoted) = &m.quote_message_id
             && !self.messages.iter().any(|x| &x.message_id == quoted && &x.user_id == user)
         {
@@ -254,22 +286,37 @@ impl Zalo {
         if now - *last > chrono::Duration::hours(REPLY_WINDOW_HOURS) {
             return Err(WINDOW_CLOSED);
         }
-        Ok(image)
+        Ok(attached)
     }
 
-    fn check_attachment(&self, oa_id: &str, a: &Attachment) -> Result<String, ApiError> {
+    fn check_attachment(&self, oa_id: &str, a: &Attachment) -> Result<Attached, ApiError> {
+        let known = |id: &str, file: bool| {
+            self.uploads.get(id).is_some_and(|u| u.oa_id == oa_id && u.file_name.is_some() == file)
+        };
+        if a.kind == "file" {
+            let token = &a.payload.token;
+            return if known(token, true) { Ok(Attached::File(token.clone())) } else { Err(INVALID) };
+        }
         if a.kind != "template" || a.payload.template_type != "media" {
             return Err(INVALID);
         }
         // Zalo takes one image per message.
         let [element] = a.payload.elements.as_slice() else { return Err(INVALID) };
         match (element.media_type.as_str(), &element.attachment_id, &element.url) {
-            ("image", Some(id), None) if self.uploads.get(id).is_some_and(|(owner, _)| owner == oa_id) => {
-                Ok(format!("{}/zalo/uploads/{id}", self.base_url))
-            }
-            ("image", None, Some(url)) => Ok(url.clone()),
+            ("image", Some(id), None) if known(id, false) => Ok(Attached::Image(self.upload_url(id))),
+            ("image", None, Some(url)) => Ok(Attached::Image(url.clone())),
             _ => Err(INVALID),
         }
+    }
+
+    fn upload_url(&self, id: &str) -> String {
+        format!("{}/zalo/uploads/{id}", self.base_url)
+    }
+
+    fn sent_file(&self, token: &str) -> SentFile {
+        let upload = &self.uploads[token];
+        let name = upload.file_name.clone().unwrap_or_default();
+        SentFile { name, size: upload.bytes.len(), url: self.upload_url(token) }
     }
 
     fn record(&mut self, mut m: Message) -> Message {
@@ -307,7 +354,9 @@ fn history_item(m: &Message) -> Value {
     let (from, to) = if m.src == 0 { (&m.oa_id, &m.user_id) } else { (&m.user_id, &m.oa_id) };
     let mut item = json!({
         "src": m.src, "time": m.time.timestamp_millis(), "message_id": m.message_id, "message": m.text,
-        "type": if m.image_url.is_some() { "photo" } else { "text" }, "from_id": from, "to_id": to,
+        "from_id": from, "to_id": to,
+        // ASSUMPTION: the docs list no type for a file message.
+        "type": if m.image_url.is_some() { "photo" } else if m.file.is_some() { "file" } else { "text" },
     });
     if let Some(url) = &m.image_url {
         item["url"] = json!(url);
@@ -329,13 +378,19 @@ fn signature(body: &str, timestamp: &str) -> String {
 /// Returns the body and its timestamp.
 fn event_of(m: &Message) -> (String, String) {
     let timestamp = Utc::now().timestamp_millis().to_string();
-    let kind = if m.image_url.is_some() { "image" } else { "text" };
+    let kind = if m.image_url.is_some() { "image" } else if m.file.is_some() { "file" } else { "text" };
     let mut message = json!({ "msg_id": m.message_id });
     if !m.text.is_empty() {
         message["text"] = json!(m.text);
     }
     if let Some(url) = &m.image_url {
         message["attachments"] = json!([{ "type": "image", "payload": { "url": url, "thumbnail": url } }]);
+    }
+    if let Some(f) = &m.file {
+        let extension = f.name.rsplit('.').next();
+        message["attachments"] = json!([{ "type": "file", "payload": {
+            "size": f.size.to_string(), "name": f.name, "type": extension, "url": f.url,
+        }}]);
     }
     if let Some(quoted) = &m.quote_message_id {
         message["quote_msg_id"] = json!(quoted);
@@ -406,6 +461,7 @@ fn emit(state: &ZaloData, m: &Message, delay: Duration) {
 pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.service(send)
         .service(upload_image)
+        .service(upload_file)
         .service(conversation)
         .service(user_detail)
         .service(access_token)
@@ -457,7 +513,7 @@ async fn send(req: HttpRequest, faults: Shared, state: ZaloData, body: web::Byte
     let Ok(input) = serde_json::from_slice::<SendRequest>(&body) else { return refuse(&state, INVALID) };
     let now = Utc::now();
     let checked = state.lock().unwrap().check_send(&oa_id, &input, now);
-    let image_url = match checked {
+    let attached = match checked {
         Ok(v) => v,
         Err(e) => return refuse(&state, e),
     };
@@ -467,6 +523,11 @@ async fn send(req: HttpRequest, faults: Shared, state: ZaloData, body: web::Byte
     let (message, echo, free) = {
         let mut s = state.lock().unwrap();
         let last = s.oas[&oa_id].last_interaction[&input.recipient.user_id];
+        let (image_url, file) = match attached {
+            Some(Attached::Image(url)) => (Some(url), None),
+            Some(Attached::File(token)) => (None, Some(s.sent_file(&token))),
+            None => (None, None),
+        };
         let message = s.record(Message {
             message_id: String::new(),
             oa_id,
@@ -475,6 +536,7 @@ async fn send(req: HttpRequest, faults: Shared, state: ZaloData, body: web::Byte
             admin_id: None,
             text: input.message.text,
             image_url,
+            file,
             quote_message_id: input.message.quote_message_id,
             time: now,
         });
@@ -500,25 +562,44 @@ async fn send(req: HttpRequest, faults: Shared, state: ZaloData, body: web::Byte
 }
 
 #[post("/v2.0/oa/upload/image")]
-async fn upload_image(req: HttpRequest, faults: Shared, state: ZaloData, mut form: Multipart) -> HttpResponse {
+async fn upload_image(req: HttpRequest, faults: Shared, state: ZaloData, form: Multipart) -> HttpResponse {
+    upload(req, faults, state, form, false).await
+}
+
+#[post("/v2.0/oa/upload/file")]
+async fn upload_file(req: HttpRequest, faults: Shared, state: ZaloData, form: Multipart) -> HttpResponse {
+    upload(req, faults, state, form, true).await
+}
+
+async fn upload(req: HttpRequest, faults: Shared, state: ZaloData, mut form: Multipart, as_file: bool) -> HttpResponse {
     let (oa_id, fault) = match enter(&req, &faults, &state).await {
         Ok(v) => v,
         Err(answer) => return answer,
     };
-    let mut bytes = web::BytesMut::new();
+    let limit = if as_file { MAX_FILE_BYTES } else { MAX_IMAGE_BYTES };
+    let (mut bytes, mut name) = (web::BytesMut::new(), String::new());
     while let Ok(Some(mut field)) = form.try_next().await {
         let is_file = field.name() == Some("file");
+        if let Some(given) = field.content_disposition().and_then(|d| d.get_filename()).filter(|_| is_file) {
+            name = given.to_string();
+        }
         while let Ok(Some(chunk)) = field.try_next().await {
             // Past the limit the rest is read and dropped.
-            if is_file && bytes.len() <= MAX_IMAGE_BYTES {
+            if is_file && bytes.len() <= limit {
                 bytes.extend_from_slice(&chunk);
             }
         }
     }
-    if bytes.len() > MAX_IMAGE_BYTES {
+    if bytes.len() > limit {
         return refuse(&state, TOO_LARGE);
     }
-    if !bytes.starts_with(&[0xFF, 0xD8, 0xFF]) && !bytes.starts_with(b"\x89PNG") {
+    let accepted = if as_file {
+        let extension = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        FILE_TYPES.contains(&extension.as_str()) && !bytes.is_empty()
+    } else {
+        bytes.starts_with(&[0xFF, 0xD8, 0xFF]) || bytes.starts_with(b"\x89PNG")
+    };
+    if !accepted {
         return refuse(&state, INVALID);
     }
     if fault == Fault::Fail {
@@ -529,13 +610,14 @@ async fn upload_image(req: HttpRequest, faults: Shared, state: ZaloData, mut for
         let used = &mut s.oas.get_mut(&oa_id).expect("authorized OA").uploads;
         (*used < UPLOADS_PER_MONTH).then(|| *used += 1).map(|()| {
             let id = s.next_id("za");
-            s.uploads.insert(id.clone(), (oa_id, bytes.freeze()));
+            s.uploads.insert(id.clone(), Upload { oa_id, file_name: as_file.then_some(name), bytes: bytes.freeze() });
             id
         })
     };
     match id {
         None => refuse(&state, OUT_OF_QUOTA),
         Some(_) if fault == Fault::LoseResponse => broken_answer(),
+        Some(id) if as_file => success(json!({ "token": id })),
         Some(id) => success(json!({ "attachment_id": id })),
     }
 }
@@ -627,11 +709,11 @@ async fn access_token(req: HttpRequest, faults: Shared, state: ZaloData, form: w
     )
 }
 
-/// What a customer sees when opening an image we sent.
+/// What a customer sees when opening an image or a file we sent.
 #[get("/zalo/uploads/{id}")]
 async fn uploaded(state: ZaloData, id: web::Path<String>) -> HttpResponse {
     match state.lock().unwrap().uploads.get(id.as_str()) {
-        Some((_, bytes)) => HttpResponse::Ok().content_type("application/octet-stream").body(bytes.clone()),
+        Some(u) => HttpResponse::Ok().content_type("application/octet-stream").body(u.bytes.clone()),
         None => HttpResponse::NotFound().finish(),
     }
 }
@@ -669,6 +751,7 @@ async fn admin_message(state: ZaloData, body: web::Json<AdminMessage>) -> HttpRe
             admin_id: b.admin_id,
             text: b.text,
             image_url: b.image_url,
+            file: None,
             quote_message_id: None,
             time: Utc::now() - chrono::Duration::hours(b.hours_ago),
         })

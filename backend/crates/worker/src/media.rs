@@ -1,24 +1,29 @@
-//! Downloads inbound images into the media store (ADR-011). The `media` rows are the queue: a claim is a
-//! lease, so a killed worker loses nothing, and downloading an image twice is harmless.
+//! Downloads inbound images and files into the media store (ADR-011, ADR-013). The `media` rows are the queue: a claim is a
+//! lease, so a killed worker loses nothing, and downloading twice is harmless.
 //! Only hosts in `MEDIA_ALLOWED_HOSTS` are contacted and redirects are not followed: the URL comes from
 //! a webhook body and must not be able to reach internal services.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use common::AppConfig;
 use database::media::{self as rows, DownloadJob};
-use media::{MAX_IMAGE_BYTES, MediaStore, image_content_type};
+use media::{MAX_IMAGE_BYTES, MAX_INBOUND_FILE_BYTES, MediaStore, MediaWriter, image_content_type};
 use reqwest::{StatusCode, Url};
 use sqlx::PgPool;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 
 const POLL: Duration = Duration::from_millis(300);
+/// While there may be more to claim than free slots.
+const BUSY_POLL: Duration = Duration::from_millis(20);
 const ERROR_BACKOFF: Duration = Duration::from_secs(1);
-const BATCH: i64 = 16;
+/// Downloads at the same time.
+const PARALLEL: usize = 16;
 /// Whole download. Well below `DOWNLOAD_LEASE_SECS`.
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45);
 /// With the delays below, about 20 minutes of platform outage.
 const MAX_ATTEMPTS: i32 = 12;
+/// Enough of an image to recognize it.
+const HEAD_BYTES: usize = 16;
 const RETRY_MAX: Duration = Duration::from_secs(300);
 
 pub struct Downloader {
@@ -30,7 +35,7 @@ pub struct Downloader {
 
 enum DownloadError {
     Transient(String),
-    /// Refused host, 4xx, not an image, too large: retrying cannot help.
+    /// Refused host, 4xx, an image that is none, too large: retrying cannot help.
     Permanent(String),
 }
 
@@ -44,18 +49,33 @@ impl Downloader {
     }
 
     pub async fn run(self, mut shutdown: watch::Receiver<bool>) {
-        tracing::info!(stage = "media.start", allowed_hosts = ?self.allowed_hosts, "image downloader started");
+        tracing::info!(stage = "media.start", allowed_hosts = ?self.allowed_hosts, "media downloader started");
+        let this = Arc::new(self);
+        let slots = Arc::new(Semaphore::new(PARALLEL));
         let mut wait = POLL;
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
                 _ = shutdown.wait_for(|stop| *stop) => return,
             }
-            wait = match rows::claim_downloads(&self.pool, BATCH).await {
+            // Each download has its own slot: a large file must not hold back the images behind it.
+            let free = slots.available_permits();
+            if free == 0 {
+                wait = BUSY_POLL;
+                continue;
+            }
+            wait = match rows::claim_downloads(&this.pool, free as i64).await {
                 Ok(jobs) => {
-                    let full = jobs.len() as i64 == BATCH;
-                    futures::future::join_all(jobs.iter().map(|job| self.process(job))).await;
-                    if full { Duration::ZERO } else { POLL }
+                    let more = jobs.len() == free;
+                    for job in jobs {
+                        let slot = slots.clone().acquire_owned().await.expect("never closed");
+                        let this = this.clone();
+                        tokio::spawn(async move {
+                            this.process(&job).await;
+                            drop(slot);
+                        });
+                    }
+                    if more { BUSY_POLL } else { POLL }
                 }
                 Err(e) => {
                     tracing::warn!(stage = "media.error", error = %e, "claim failed, backing off");
@@ -101,20 +121,44 @@ impl Downloader {
             let error = format!("HTTP {}", status.as_u16());
             return Err(if retryable { Transient(error) } else { Permanent(error) });
         }
-        // Counted while reading: Content-Length may be missing or wrong.
-        let mut bytes = Vec::new();
-        while let Some(chunk) =
-            response.chunk().await.map_err(|e| Transient(format!("read failed: {}", e.without_url())))?
-        {
-            if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
-                return Err(Permanent(format!("larger than {MAX_IMAGE_BYTES} bytes")));
+        let disk = |e: std::io::Error| Transient(format!("cannot write the file: {e}"));
+        let mut writer = self.store.create(&job.id).await.map_err(disk)?;
+        match copy(&mut response, &mut writer, job.is_image).await {
+            Ok(done) => writer.commit().await.map(|()| done).map_err(disk),
+            Err(e) => {
+                writer.discard().await;
+                Err(e)
             }
-            bytes.extend_from_slice(&chunk);
         }
-        let content_type = image_content_type(&bytes).ok_or_else(|| Permanent("not a supported image".into()))?;
-        self.store.write(&job.id, &bytes).await.map_err(|e| Transient(format!("cannot write the file: {e}")))?;
-        Ok((content_type, bytes.len()))
     }
+}
+
+/// In pieces, so a large file does not fill the memory.
+async fn copy(
+    response: &mut reqwest::Response,
+    writer: &mut MediaWriter,
+    is_image: bool,
+) -> Result<(&'static str, usize), DownloadError> {
+    use DownloadError::{Permanent, Transient};
+    let limit = if is_image { MAX_IMAGE_BYTES } else { MAX_INBOUND_FILE_BYTES };
+    let (mut head, mut size) = (Vec::with_capacity(HEAD_BYTES), 0);
+    while let Some(chunk) =
+        response.chunk().await.map_err(|e| Transient(format!("read failed: {}", e.without_url())))?
+    {
+        // Counted while reading: Content-Length may be missing or wrong.
+        size += chunk.len();
+        if size > limit {
+            return Err(Permanent(format!("larger than {limit} bytes")));
+        }
+        head.extend(chunk.iter().take(HEAD_BYTES - head.len()));
+        writer.write(&chunk).await.map_err(|e| Transient(format!("cannot write the file: {e}")))?;
+    }
+    let content_type = match is_image {
+        true => image_content_type(&head).ok_or_else(|| Permanent("not a supported image".into()))?,
+        // Not looked at: it is only ever offered for download.
+        false => "application/octet-stream",
+    };
+    Ok((content_type, size))
 }
 
 /// An entry is `host` (default port only) or `host:port`.

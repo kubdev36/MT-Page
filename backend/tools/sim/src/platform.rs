@@ -1,6 +1,6 @@
 //! Mock messaging platform for agent replies (ADR-009), in memory. The same `Idempotency-Key` is
 //! delivered once; a repeat returns the same providerMessageId. Content with `#reject` -> 400.
-//! Images: `GET /images/{name}` = an image a customer sent; `POST /media` = upload by us, its id is then used
+//! `GET /images/{name}` and `GET /files/{name}` = what a customer sent; `POST /media` = upload by us, its id is then used
 //! in `/send`; `GET /media/{id}` returns the uploaded bytes.
 //! `POST /admin/config` changes behaviour at runtime: `down` (everything 503), `failRate`, `lostResponseRate`.
 //! The Zalo-style API is in `zalo.rs`; `down`, the rates and the latency apply to it too.
@@ -63,8 +63,10 @@ struct Delivery {
     conversation_id: String,
     recipient_id: String,
     content: String,
-    /// Ids of uploaded images, see `GET /media/{id}`.
+    /// Ids of uploaded images and files, see `GET /media/{id}`.
     media_ids: Vec<String>,
+    /// Names of the files among them.
+    file_names: Vec<String>,
     provider_message_id: String,
     /// Send requests received for this key (> 1 = retries the idempotency key absorbed).
     requests: u32,
@@ -158,6 +160,7 @@ pub fn new_state(args: &PlatformArgs) -> Shared {
 pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.service(send)
         .service(image)
+        .service(file)
         .service(upload)
         .service(uploaded)
         .service(deliveries)
@@ -231,6 +234,40 @@ async fn image(state: Shared, name: web::Path<String>) -> HttpResponse {
     HttpResponse::Ok().content_type("image/png").body(crate::png::image(&name))
 }
 
+/// Any name is a small PDF, except `missing*` (404) and `big*` (one byte over the 50 MB the worker takes).
+#[get("/files/{name}")]
+async fn file(state: Shared, name: web::Path<String>) -> HttpResponse {
+    if let Some(failure) = injected_failure(&state).await {
+        return failure;
+    }
+    if name.starts_with("missing") {
+        return HttpResponse::NotFound().finish();
+    }
+    let bytes = if name.starts_with("big") { vec![0; 50 * 1024 * 1024 + 1] } else { pdf(&name) };
+    HttpResponse::Ok().content_type("application/octet-stream").body(bytes)
+}
+
+/// One page that shows `text` (ASCII).
+fn pdf(text: &str) -> Vec<u8> {
+    let text: String = text.chars().filter(|c| c.is_ascii_alphanumeric() || " .-_".contains(*c)).collect();
+    let page = format!("BT /F1 18 Tf 40 780 Td ({text}) Tj ET");
+    let objects = [
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>".to_string(),
+        format!("<</Length {}>>stream\n{page}\nendstream", page.len()),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_string(),
+    ];
+    let (mut out, mut xref) = ("%PDF-1.4\n".to_string(), "0000000000 65535 f \n".to_string());
+    for (i, object) in objects.iter().enumerate() {
+        xref += &format!("{:010} 00000 n \n", out.len());
+        out += &format!("{} 0 obj\n{object}\nendobj\n", i + 1);
+    }
+    let start = out.len();
+    out += &format!("xref\n0 6\n{xref}trailer<</Size 6/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n");
+    out.into_bytes()
+}
+
 #[post("/media")]
 async fn upload(state: Shared, body: web::Bytes) -> HttpResponse {
     if let Some(failure) = injected_failure(&state).await {
@@ -302,6 +339,7 @@ async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendReque
             recipient_id: body.recipient_id.clone(),
             content: body.content.clone(),
             media_ids,
+            file_names: body.attachments.iter().filter_map(|a| a.name.clone()).collect(),
             provider_message_id: id.clone(),
             requests: 1,
             delivered_at: Utc::now(),

@@ -26,7 +26,7 @@ pub struct Sender {
     http: reqwest::Client,
     zalo: ZaloApi,
     media: MediaStore,
-    /// Image upload plus send. Keeps the whole attempt below the claim timeout.
+    /// Uploads plus send. Keeps the whole attempt below the claim timeout.
     timeout: Duration,
     upload_url: String,
     send_url: String,
@@ -169,7 +169,7 @@ impl Sender {
         // Uploaded again on every attempt: only the message itself is deduplicated by the platform.
         let mut attachments = Vec::with_capacity(job.attachments.len());
         for a in job.attachments.iter() {
-            attachments.push(PlatformAttachment { kind: a.kind, media_id: self.upload(&a.id).await? });
+            attachments.push(PlatformAttachment { kind: a.kind, media_id: self.upload(&a.id).await?, name: a.name.clone() });
         }
         let body = PlatformSendRequest {
             channel_id: job.channel_id.clone(),
@@ -185,7 +185,7 @@ impl Sender {
 
     async fn upload(&self, media_id: &str) -> Result<String, SendError> {
         let bytes = self.media.read(media_id).await.map_err(|e| {
-            let msg = short(format!("cannot read image {media_id}: {e}"));
+            let msg = short(format!("cannot read attachment {media_id}: {e}"));
             if e.kind() == std::io::ErrorKind::NotFound { SendError::Permanent(msg) } else { SendError::Transient(msg) }
         })?;
         let content_type = media::image_content_type(&bytes).unwrap_or("application/octet-stream");

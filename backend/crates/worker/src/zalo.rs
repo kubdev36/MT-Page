@@ -29,7 +29,7 @@ pub enum ZaloError {
     NotSent(String),
     /// Surely not executed: the OA is at its request limit.
     Limited(Duration),
-    /// Surely not executed: the uploaded image is gone, upload it again.
+    /// Surely not executed: the upload is gone, upload it again.
     UploadExpired,
     /// Zalo refused it; the same request cannot succeed. The reason is for the agent.
     Refused(String),
@@ -42,8 +42,25 @@ pub struct HistoryItem {
     pub id: String,
     pub from_oa: bool,
     pub time: DateTime<Utc>,
-    pub image: bool,
+    pub kind: HistoryKind,
     pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryKind {
+    Image,
+    /// ASSUMPTION: the docs list no type for a file message. If Zalo uses another word, a file whose answer was lost
+    /// is not found and is left to the agent; it is never sent twice.
+    File,
+    /// Text, and everything the sender does not produce.
+    Other,
+}
+
+/// An upload's id at Zalo.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Uploaded {
+    Image(String),
+    File(String),
 }
 
 pub struct ZaloApi {
@@ -83,27 +100,39 @@ impl ZaloApi {
     }
 
     /// Returns Zalo's message id.
-    pub async fn send(&self, oa: &str, user: &str, text: &str, image: Option<&str>) -> Result<String, ZaloError> {
-        let body = message_body(user, text, image);
+    pub async fn send(&self, oa: &str, user: &str, text: &str, with: Option<&Uploaded>) -> Result<String, ZaloError> {
+        let body = message_body(user, text, with);
         let data = self.call(oa, self.http.post(format!("{}/v3.0/oa/message/cs", self.base)).json(&body)).await?;
         // "Success" without an id is not proof enough to call it sent.
         string(&data["message_id"]).ok_or_else(|| ZaloError::Unknown("Zalo trả lời thiếu mã tin nhắn".into()))
     }
 
-    /// Returns the attachment id. The customer sees nothing, so an unknown outcome only costs one upload.
-    pub async fn upload_image(&self, oa: &str, bytes: Vec<u8>, content_type: &str) -> Result<String, ZaloError> {
-        let name = if content_type == "image/png" { "image.png" } else { "image.jpg" };
+    /// `file_name`: `None` for an image. Returns Zalo's id of the upload. The customer sees nothing yet, so an unknown
+    /// outcome only costs one upload.
+    pub async fn upload(
+        &self,
+        oa: &str,
+        bytes: Vec<u8>,
+        content_type: &str,
+        file_name: Option<&str>,
+    ) -> Result<String, ZaloError> {
+        let (path, id_field, name) = match file_name {
+            Some(name) => ("file", "token", name),
+            None if content_type == "image/png" => ("image", "attachment_id", "image.png"),
+            None => ("image", "attachment_id", "image.jpg"),
+        };
         let file = reqwest::multipart::Part::bytes(bytes)
-            .file_name(name)
+            .file_name(name.to_string())
             .mime_str(content_type)
             .map_err(|e| ZaloError::NotSent(e.to_string()))?;
-        let form = reqwest::multipart::Form::new().part("file", file);
-        let request = self.http.post(format!("{}/v2.0/oa/upload/image", self.base)).multipart(form);
+        // The name as plain UTF-8, like `curl -F` in Zalo's docs: a percent-encoded one could reach the customer as is.
+        let form = reqwest::multipart::Form::new().percent_encode_noop().part("file", file);
+        let request = self.http.post(format!("{}/v2.0/oa/upload/{path}", self.base)).multipart(form);
         let data = self.call(oa, request).await.map_err(|e| match e {
             ZaloError::Unknown(e) => ZaloError::NotSent(e),
             e => e,
         })?;
-        string(&data["attachment_id"]).ok_or_else(|| ZaloError::NotSent("Zalo trả lời thiếu mã ảnh".into()))
+        string(&data[id_field]).ok_or_else(|| ZaloError::NotSent("Zalo trả lời thiếu mã tệp đã tải lên".into()))
     }
 
     /// Messages between the OA and the user since `since`, newest first.
@@ -153,15 +182,19 @@ impl ZaloApi {
     }
 }
 
-fn message_body(user: &str, text: &str, image: Option<&str>) -> Value {
+fn message_body(user: &str, text: &str, with: Option<&Uploaded>) -> Value {
     let mut message = json!({});
     if !text.is_empty() {
         message["text"] = json!(text);
     }
-    if let Some(id) = image {
-        message["attachment"] = json!({ "type": "template", "payload": {
-            "template_type": "media", "elements": [{ "media_type": "image", "attachment_id": id }],
-        }});
+    match with {
+        Some(Uploaded::Image(id)) => {
+            message["attachment"] = json!({ "type": "template", "payload": {
+                "template_type": "media", "elements": [{ "media_type": "image", "attachment_id": id }],
+            }});
+        }
+        Some(Uploaded::File(token)) => message["attachment"] = json!({ "type": "file", "payload": { "token": token } }),
+        None => {}
     }
     json!({ "recipient": { "user_id": user }, "message": message })
 }
@@ -208,7 +241,11 @@ fn history_item(v: &Value) -> Option<HistoryItem> {
         id: string(&v["message_id"])?,
         from_oa: string(&v["src"])? == "0",
         time: DateTime::from_timestamp_millis(string(&v["time"])?.parse().ok()?)?,
-        image: v["type"] == "photo",
+        kind: match v["type"].as_str() {
+            Some("photo") => HistoryKind::Image,
+            Some("file") => HistoryKind::File,
+            _ => HistoryKind::Other,
+        },
         text: v["message"].as_str().unwrap_or_default().to_string(),
     })
 }
@@ -290,19 +327,22 @@ mod tests {
 
     #[test]
     fn body_has_one_image_and_its_caption() {
-        let b = message_body("u1", "Dạ đây ạ", Some("att"));
+        let image = Uploaded::Image("att".into());
+        let b = message_body("u1", "Dạ đây ạ", Some(&image));
         assert_eq!(b["recipient"]["user_id"], "u1");
         assert_eq!(b["message"]["text"], "Dạ đây ạ");
         assert_eq!(b["message"]["attachment"]["payload"]["elements"][0]["attachment_id"], "att");
-        assert!(message_body("u1", "", Some("att"))["message"].get("text").is_none());
+        assert!(message_body("u1", "", Some(&image))["message"].get("text").is_none());
         assert!(message_body("u1", "hi", None)["message"].get("attachment").is_none());
+        let file = message_body("u1", "", Some(&Uploaded::File("tok".into())));
+        assert_eq!(file["message"], json!({ "attachment": { "type": "file", "payload": { "token": "tok" } } }));
     }
 
     #[test]
     fn history_accepts_numbers_as_strings() {
         let item = history_item(&json!({ "src": "0", "time": "1765850000000", "message_id": "m1", "type": "photo" }));
         let item = item.expect("parse");
-        assert!(item.from_oa && item.image && item.text.is_empty());
+        assert!(item.from_oa && item.kind == HistoryKind::Image && item.text.is_empty());
         assert!(history_item(&json!({ "src": 0, "message_id": "m1" })).is_none());
     }
 }

@@ -1,9 +1,9 @@
-//! Image rows (ADR-011). Inbound: `pending` -> `stored` | `failed`, downloaded by the worker.
+//! Rows of images and files (ADR-011, ADR-013). Inbound: `pending` -> `stored` | `failed`, downloaded by the worker.
 //! Agent uploads are inserted as `stored` and linked to a message when the reply is created.
 
 use std::time::Duration;
 
-use contracts::{AttachmentDto, MessageEnvelope};
+use contracts::{AttachmentDto, AttachmentKind, MessageEnvelope};
 use sqlx::{PgPool, Postgres, Transaction};
 
 /// A claimed download is retried after this if nobody recorded its result (worker died).
@@ -16,25 +16,31 @@ pub(crate) async fn insert_pending(
     messages: &[(i64, &MessageEnvelope)],
 ) -> Result<(), sqlx::Error> {
     let (mut ids, mut channels, mut message_ids, mut urls) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut kinds, mut names) = (Vec::new(), Vec::new());
     for (message_id, env) in messages {
         for a in &env.attachments {
             ids.push(a.id.as_str());
             channels.push(env.channel_id.as_str());
             message_ids.push(*message_id);
             urls.push(a.source_url.as_str());
+            kinds.push(a.kind.as_str());
+            names.push(a.name.as_deref());
         }
     }
     if ids.is_empty() {
         return Ok(());
     }
     sqlx::query!(
-        "INSERT INTO media (id, channel_id, message_id, source_url, status)
-         SELECT id, ch, msg, url, 'pending'
-         FROM UNNEST($1::text[], $2::text[], $3::int8[], $4::text[]) AS t(id, ch, msg, url)",
+        "INSERT INTO media (id, channel_id, message_id, source_url, kind, name, status)
+         SELECT id, ch, msg, url, kind, name, 'pending'
+         FROM UNNEST($1::text[], $2::text[], $3::int8[], $4::text[], $5::text[], $6::text[])
+             AS t(id, ch, msg, url, kind, name)",
         &ids as &[&str],
         &channels as &[&str],
         &message_ids,
         &urls as &[&str],
+        &kinds as &[&str],
+        &names as &[Option<&str>],
     )
     .execute(&mut **tx)
     .await?;
@@ -45,6 +51,7 @@ pub(crate) async fn insert_pending(
 pub struct DownloadJob {
     pub id: String,
     pub source_url: String,
+    pub is_image: bool,
     /// Attempts including this one.
     pub attempts: i32,
 }
@@ -57,7 +64,7 @@ pub async fn claim_downloads(pool: &PgPool, limit: i64) -> Result<Vec<DownloadJo
              SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now()
              ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED
          )
-         RETURNING id, source_url AS "source_url!", attempts"#,
+         RETURNING id, source_url AS "source_url!", kind = 'image' AS "is_image!", attempts"#,
         limit,
         DOWNLOAD_LEASE_SECS as f64,
     )
@@ -65,7 +72,7 @@ pub async fn claim_downloads(pool: &PgPool, limit: i64) -> Result<Vec<DownloadJo
     .await
 }
 
-/// Call after the file is on disk. Harmless if a second worker downloaded the same image.
+/// Call after the file is on disk. Harmless if a second worker downloaded it too.
 pub async fn mark_stored(pool: &PgPool, id: &str, content_type: &str, size: i64) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "UPDATE media SET status = 'stored', content_type = $2, size_bytes = $3, stored_at = now(), last_error = NULL
@@ -99,7 +106,7 @@ pub async fn mark_failed(pool: &PgPool, id: &str, error: &str) -> Result<(), sql
     Ok(())
 }
 
-/// Id the image already has at a platform that keeps uploads (Zalo).
+/// Id an upload already has at a platform that keeps uploads (Zalo).
 pub async fn provider_attachment(pool: &PgPool, id: &str) -> Result<Option<String>, sqlx::Error> {
     let found = sqlx::query_scalar!("SELECT provider_attachment_id FROM media WHERE id = $1", id).fetch_optional(pool).await?;
     Ok(found.flatten())
@@ -111,28 +118,55 @@ pub async fn set_provider_attachment(pool: &PgPool, id: &str, attachment_id: Opt
     Ok(())
 }
 
-/// An agent upload whose file is already on disk.
+/// An agent upload whose bytes are already on disk. `file_name`: set for a file, `None` for an image.
 pub async fn insert_upload(
     pool: &PgPool,
     id: &str,
     channel_id: &str,
     content_type: &str,
     size: i64,
+    file_name: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "INSERT INTO media (id, channel_id, status, content_type, size_bytes, stored_at)
-         VALUES ($1, $2, 'stored', $3, $4, now())",
+        "INSERT INTO media (id, channel_id, status, content_type, size_bytes, stored_at, kind, name)
+         VALUES ($1, $2, 'stored', $3, $4, now(), CASE WHEN $5::text IS NULL THEN 'image' ELSE 'file' END, $5)",
         id,
         channel_id,
         content_type,
         size,
+        file_name,
     )
     .execute(pool)
     .await?;
     Ok(())
 }
 
-/// `false` = some image is unknown, of another channel, or already sent; the caller must roll back.
+/// Describes uploads for a reply, in the order of `ids`. `None` = one is unknown. Whether the reply may use them is
+/// decided later, in its transaction (`link_uploads`).
+pub async fn uploads(pool: &PgPool, ids: &[String]) -> Result<Option<Vec<AttachmentDto>>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let rows = sqlx::query!(
+        "SELECT id, kind, name, size_bytes FROM media WHERE id = ANY($1) AND source_url IS NULL",
+        ids,
+    )
+    .fetch_all(pool)
+    .await?;
+    let describe = |id: &String| {
+        let r = rows.iter().find(|r| &r.id == id)?;
+        let file = r.kind == AttachmentKind::File.as_str();
+        Some(AttachmentDto {
+            id: id.clone(),
+            kind: if file { AttachmentKind::File } else { AttachmentKind::Image },
+            name: r.name.clone(),
+            size: r.size_bytes.filter(|_| file).map(|n| n as u64),
+        })
+    };
+    Ok(ids.iter().map(describe).collect())
+}
+
+/// `false` = some attachment is unknown, of another channel, or already sent; the caller must roll back.
 pub(crate) async fn link_uploads(
     tx: &mut Transaction<'_, Postgres>,
     channel_id: &str,
@@ -159,20 +193,21 @@ pub(crate) async fn link_uploads(
 pub enum MediaState {
     Pending,
     Failed,
-    Stored { content_type: String },
+    /// `file_name`: `None` for an image.
+    Stored { content_type: String, file_name: Option<String> },
 }
 
 /// `None` = unknown or out of the caller's scope.
 pub async fn find(pool: &PgPool, channels: &[String], id: &str) -> Result<Option<MediaState>, sqlx::Error> {
     let row = sqlx::query!(
-        "SELECT status, content_type FROM media WHERE id = $1 AND channel_id = ANY($2)",
+        "SELECT status, content_type, name FROM media WHERE id = $1 AND channel_id = ANY($2)",
         id,
         channels,
     )
     .fetch_optional(pool)
     .await?;
     Ok(row.map(|r| match (r.status.as_str(), r.content_type) {
-        ("stored", Some(content_type)) => MediaState::Stored { content_type },
+        ("stored", Some(content_type)) => MediaState::Stored { content_type, file_name: r.name },
         ("failed", _) => MediaState::Failed,
         _ => MediaState::Pending,
     }))

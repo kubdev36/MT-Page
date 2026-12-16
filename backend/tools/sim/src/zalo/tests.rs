@@ -117,11 +117,16 @@ async fn rate_limit_is_per_oa() {
 }
 
 async fn upload(url: &str, bytes: &[u8]) -> Value {
-    let mut body = b"--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\n\r\n".to_vec();
+    upload_to(url, "image", "a.png", bytes).await
+}
+
+async fn upload_to(url: &str, path: &str, name: &str, bytes: &[u8]) -> Value {
+    let mut body =
+        format!("--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n").into_bytes();
     body.extend_from_slice(bytes);
     body.extend_from_slice(b"\r\n--B--\r\n");
     let request = reqwest::Client::new()
-        .post(format!("{url}/v2.0/oa/upload/image"))
+        .post(format!("{url}/v2.0/oa/upload/{path}"))
         .header("access_token", TOKEN)
         .header("Content-Type", "multipart/form-data; boundary=B")
         .body(body);
@@ -150,6 +155,23 @@ async fn one_small_image_per_message() {
     let path = newest["url"].as_str().unwrap().strip_prefix("http://sim").unwrap();
     let seen = reqwest::get(format!("{url}{path}")).await.unwrap().bytes().await.unwrap();
     assert!(seen == png, "the customer sees the uploaded bytes");
+}
+
+#[actix_web::test]
+async fn a_file_goes_alone_and_only_in_four_types() {
+    let (url, zalo) = serve(&[], Settings::default()).await;
+    customer_writes(&url, "u1", 0).await;
+    assert_eq!(upload_to(&url, "file", "a.xlsx", b"PK").await["error"], -201);
+    assert_eq!(upload_to(&url, "file", "a.pdf", &vec![b'x'; MAX_FILE_BYTES + 1]).await["error"], -210);
+    let answer = upload_to(&url, "file", "Báo giá.pdf", b"%PDF-1.4").await;
+    let token = answer["data"]["token"].as_str().unwrap();
+
+    let mut message = json!({ "attachment": { "type": "file", "payload": { "token": token } } });
+    assert_eq!(send_as(&url, TOKEN, "u1", message.clone()).await.unwrap()["error"], 0);
+    assert_eq!(history(&url, "u1").await[0]["type"], "file");
+    assert_eq!(zalo.lock().unwrap().messages.last().unwrap().file.as_ref().unwrap().name, "Báo giá.pdf");
+    message["text"] = json!("Dạ đây ạ");
+    assert_eq!(send_as(&url, TOKEN, "u1", message).await.unwrap()["error"], -201);
 }
 
 async fn refresh(url: &str) -> Value {

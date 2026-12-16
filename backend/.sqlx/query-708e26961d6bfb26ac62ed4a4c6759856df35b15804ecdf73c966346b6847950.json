@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT status, content_type FROM media WHERE id = $1 AND channel_id = ANY($2)",
+  "query": "SELECT status, content_type, name FROM media WHERE id = $1 AND channel_id = ANY($2)",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "content_type"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media",
+            "name": "name"
+          }
+        }
       }
     ],
     "parameters": {
@@ -34,8 +45,9 @@
     },
     "nullable": [
       false,
+      true,
       true
     ]
   },
-  "hash": "ab8fa67b221d4b6172be6201450e9b543402a67392f84575e995269d1c74460e"
+  "hash": "708e26961d6bfb26ac62ed4a4c6759856df35b15804ecdf73c966346b6847950"
 }

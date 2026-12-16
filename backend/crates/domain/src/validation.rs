@@ -57,6 +57,31 @@ fn validate_url(a: &InboundAttachment) -> Result<(), String> {
     Ok(())
 }
 
+const MAX_FILE_NAME_CHARS: usize = 150;
+
+/// The sender's file name, safe to show and to save under: no path, no control characters, and no direction marks,
+/// which can make "fdp.exe" read as "exe.pdf". Never fails: a bad name must not lose the customer's message.
+pub fn clean_file_name(name: &str) -> String {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let unsafe_char = |c: char| {
+        c.is_control()
+            || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+    };
+    let clean: String = name.chars().filter(|c| !unsafe_char(*c)).collect();
+    let clean = clean.trim().trim_end_matches('.');
+    let length = clean.chars().count();
+    if clean.is_empty() {
+        return "file".to_string();
+    }
+    if length <= MAX_FILE_NAME_CHARS {
+        return clean.to_string();
+    }
+    // Shorten the middle: the end has the extension.
+    let end: String = clean.chars().skip(length - 20).collect();
+    clean.chars().take(MAX_FILE_NAME_CHARS - 21).collect::<String>() + "…" + &end
+}
+
 pub const MAX_REPLY_CHARS: usize = 2000;
 /// Client message ids: 8..=64 of `[A-Za-z0-9_-]` (a UUID fits).
 pub const CLIENT_ID_LEN: std::ops::RangeInclusive<usize> = 8..=64;
@@ -103,7 +128,7 @@ mod tests {
     fn image_without_text_is_accepted_and_its_url_is_checked() {
         let with_url = |url: &str| MockWebhookRequest {
             content: String::new(),
-            attachments: vec![InboundAttachment { kind: AttachmentKind::Image, url: url.into() }],
+            attachments: vec![InboundAttachment { kind: AttachmentKind::Image, url: url.into(), name: None, size: None }],
             ..sample()
         };
         assert!(validate_inbound(&with_url("http://127.0.0.1:3002/images/a.png"), Utc::now()).is_ok());
@@ -113,6 +138,19 @@ mod tests {
         let mut many = with_url("http://x/a.png");
         many.attachments = vec![many.attachments[0].clone(); MAX_ATTACHMENTS + 1];
         assert!(validate_inbound(&many, Utc::now()).is_err());
+    }
+
+    #[test]
+    fn file_names_are_made_safe() {
+        assert_eq!(clean_file_name("Báo giá iPhone 17.pdf"), "Báo giá iPhone 17.pdf");
+        assert_eq!(clean_file_name("..\\..\\Windows/evil.exe"), "evil.exe");
+        assert_eq!(clean_file_name("a\r\nSet-Cookie: \"x\".pdf"), "aSet-Cookie x.pdf");
+        assert_eq!(clean_file_name("hoa\u{202E}fdp.exe"), "hoafdp.exe");
+        for empty in ["", " ", "..", "a/", "\u{202E}"] {
+            assert_eq!(clean_file_name(empty), "file", "{empty:?}");
+        }
+        let long = clean_file_name(&format!("{}.docx", "ă".repeat(400)));
+        assert!(long.chars().count() == MAX_FILE_NAME_CHARS && long.ends_with(".docx"));
     }
 
     fn sample() -> MockWebhookRequest {

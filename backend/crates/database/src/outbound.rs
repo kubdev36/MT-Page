@@ -22,7 +22,7 @@ pub enum CreateReply {
     Existing(MessageDto),
     /// Conversation unknown or outside the caller's channel scope.
     NotFound,
-    /// An image is unknown, of another channel, or already sent. Nothing stored.
+    /// An attachment is unknown, of another channel, or already sent. Nothing stored.
     InvalidAttachment,
 }
 
@@ -236,7 +236,7 @@ pub async fn mark_part_sent(pool: &PgPool, id: i64, claimer: &str, provider_mess
              delivery_attempts = CASE WHEN p.last THEN m.delivery_attempts ELSE 0 END,
              send_started_at = NULL, delivery_checks = 0, delivery_error = NULL,
              claimed_by = NULL, claimed_at = NULL, delivery_version = m.delivery_version + 1
-         FROM (SELECT cardinality(provider_part_ids) + 1 >= jsonb_array_length(attachments) AS last
+         FROM (SELECT cardinality(provider_part_ids) + 1 >= reply_part_count(content, attachments) AS last
                FROM messages WHERE id = $1) p
          WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
          RETURNING ",
@@ -419,7 +419,7 @@ pub async fn confirm_sent(pool: &PgPool, channels: &[String], id: i64) -> Result
              provider_part_ids = m.provider_part_ids || ''::text,
              delivery_attempts = CASE WHEN p.last THEN m.delivery_attempts ELSE 0 END,
              delivery_error = NULL, delivery_version = m.delivery_version + 1
-         FROM (SELECT cardinality(provider_part_ids) + 1 >= jsonb_array_length(attachments) AS last
+         FROM (SELECT cardinality(provider_part_ids) + 1 >= reply_part_count(content, attachments) AS last
                FROM messages WHERE id = $1) p
          WHERE m.id = $1 AND m.delivery_status = 'unknown' AND m.channel_id = ANY($2)
          RETURNING ",

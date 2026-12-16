@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE media SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $2)\n         WHERE id IN (\n             SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now()\n             ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED\n         )\n         RETURNING id, source_url AS \"source_url!\", attempts",
+  "query": "SELECT id, kind, name, size_bytes FROM media WHERE id = ANY($1) AND source_url IS NULL",
   "describe": {
     "columns": [
       {
@@ -16,38 +16,49 @@
       },
       {
         "ordinal": 1,
-        "name": "source_url!",
+        "name": "kind",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "media",
-            "name": "source_url"
+            "name": "kind"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "attempts",
-        "type_info": "Int4",
+        "name": "name",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "media",
-            "name": "attempts"
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "size_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media",
+            "name": "size_bytes"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
-        "Int8",
-        "Float8"
+        "TextArray"
       ]
     },
     "nullable": [
       false,
+      false,
       true,
-      false
+      true
     ]
   },
-  "hash": "7efc08f1eeb5ac04315b14a48043a796b85b2e50a2407358c872ef12cab7e9ef"
+  "hash": "b4d33aca53e2f69c582c4b100b25c6c29e51f7da94d8c504dec2c70a69d04574"
 }

@@ -1,4 +1,5 @@
 import {
+  Bot,
   Check,
   CheckCheck,
   CircleAlert,
@@ -21,10 +22,11 @@ import {
   Send,
   Settings,
   SlidersHorizontal,
+  Smile,
   Sparkles,
-  Sticker,
   Tag,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -33,32 +35,48 @@ import {
   type ConversationDto,
   convKey,
   type DeliveryDto,
+  FILE_EXTENSIONS,
   IMAGE_TYPES,
+  MAX_ATTACHMENTS,
+  MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
-  MAX_IMAGES,
   type MessageDto,
 } from "@/lib/api";
 import { useMessages } from "@/lib/queries";
-import { confirmSent, type PickedImage, retryReply, sendReply } from "@/lib/replies";
+import { confirmSent, type PickedFile, retryReply, sendReply } from "@/lib/replies";
 import { Avatar } from "./Avatar";
+import { FileBadge, MessageFiles } from "./MessageFiles";
 import { MessageImages } from "./MessageImages";
-import { channelLabel, clockTime, dayLabel, relativeTime, shortDateTime } from "@/lib/format";
+import { channelLabel, clockTime, dayLabel, fileSize, relativeTime, shortDateTime } from "@/lib/format";
 
 /** Same limit as the API (domain::MAX_REPLY_CHARS). */
 const MAX_REPLY_CHARS = 2000;
 const GROUP_GAP_MS = 5 * 60_000;
 
+/** Display only: tagging is not part of the POC, so every tag is shown as not applied. */
 const TAGS: [string, string][] = [
-  ["KHÁCH MỚI", "bg-sky-200 text-sky-800"],
+  ["NH ANDROID", "bg-lime-300 text-green-900"],
+  ["KHÁCH PHÁ", "bg-rose-500 text-white"],
+  ["HẾT HÀNG", "bg-teal-400 text-white"],
+  ["NH IPHONE NEW", "bg-red-600 text-white"],
+  ["NH MÁY CŨ", "bg-lime-200 text-green-900"],
+  ["NH SAM SUNG", "bg-yellow-200 text-yellow-900"],
+  ["NH ÂM THANH", "bg-pink-400 text-white"],
+  ["NON IPHONE NEW", "bg-emerald-300 text-teal-900"],
+  ["NH PHỤ KIỆN", "bg-emerald-200 text-emerald-900"],
+  ["NH GIA DỤNG", "bg-lime-600 text-white"],
+  ["Macbook Neo", "bg-teal-500 text-white"],
+  ["NH SỬA CHỮA", "bg-pink-400 text-yellow-100"],
+  ["NH ICT", "bg-rose-300 text-rose-950"],
+  ["ĐÃ TẠO ĐƠN", "bg-emerald-600 text-white"],
+  ["HOÀN CỌC", "bg-rose-400 text-white"],
+  ["18 SR LIKE NEW", "bg-emerald-400 text-white"],
+  ["MÁY CŨ KHÔNG THU", "bg-stone-500 text-white"],
+  ["KHÁCH TC- ĐM", "bg-orange-400 text-white"],
+  ["KHÁCH CHẤT LƯỢNG", "bg-orange-400 text-white"],
   ["KHÁCH TIỀM NĂNG", "bg-orange-500 text-white"],
-  ["ĐÃ TẠO ĐƠN", "bg-emerald-200 text-emerald-800"],
-  ["KHÁCH CHỐT ĐƠN", "bg-rose-200 text-rose-800"],
-  ["HỎI GIÁ", "bg-amber-200 text-amber-800"],
-  ["HẾT HÀNG", "bg-lime-200 text-lime-800"],
-  ["BẢO HÀNH", "bg-violet-200 text-violet-800"],
-  ["HOÀN CỌC", "bg-yellow-200 text-yellow-800"],
-  ["KHÁCH ĐẶT HẸN", "bg-pink-200 text-pink-800"],
-  ["KHÁCH SPAM", "bg-slate-300 text-slate-700"],
+  ["KHÁCH CHỐT ĐƠN", "bg-orange-400 text-white"],
+  ["KHÁCH ĐẶT HẸN", "bg-orange-300 text-white"],
 ];
 
 export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
@@ -82,6 +100,7 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
       if (atEnd.current) bottom.scrollIntoView({ block: "end" });
     });
     observer.observe(content);
+    observer.observe(content.parentElement!); // gets shorter when files are picked below
     return () => observer.disconnect();
   }, [content, bottom]);
 
@@ -161,34 +180,25 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-slate-200 bg-white">
-        <div className="flex items-center justify-end gap-3 px-3 py-1 text-slate-500">
-          <span className="rounded border border-slate-300 px-1.5 text-[10px]">Alt + phím</span>
-          <Tag className="size-3.5" />
-          <Settings className="size-3.5" />
+      <div className="shrink-0 bg-slate-100">
+        <div className="flex items-center justify-end gap-4 px-3 py-1.5 text-slate-700">
+          <span className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] leading-none text-slate-500">Alt + phím</span>
+          <Tag className="size-4" />
+          <Settings className="size-4" />
         </div>
-        <div className="flex flex-wrap" title="Gắn thẻ: ngoài phạm vi POC">
+        {/* Each row fills the whole width, except the last one: the empty item takes its free space. */}
+        <div className="flex cursor-not-allowed flex-wrap bg-white" title="Gắn thẻ: ngoài phạm vi POC">
           {TAGS.map(([name, color]) => (
-            <span key={name} className={cn("cursor-not-allowed px-2 py-0.5 text-xs font-medium opacity-80", color)}>
+            <span key={name} className={cn("grow px-1.5 py-0.5 text-center text-xs font-medium whitespace-nowrap opacity-45", color)}>
               {name}
             </span>
           ))}
+          <span className="grow-[9999]" />
         </div>
       </div>
 
       {/* Keyed by conversation: switching conversations clears the draft. */}
       <Composer key={convKey(conversation)} conversation={conversation} />
-      <div className="flex h-11 shrink-0 items-center border-t border-slate-200 bg-slate-50 px-3 text-slate-500">
-        <SlidersHorizontal className="size-4" />
-        <div className="flex-1" />
-        <div className="flex gap-4">
-          {[MessageSquareText, Paperclip, Sticker, CreditCard, MapPin, Mic].map((Icon, i) => (
-            <button key={i} disabled title="Ngoài phạm vi POC">
-              <Icon className="size-5" />
-            </button>
-          ))}
-        </div>
-      </div>
     </section>
   );
 }
@@ -214,7 +224,9 @@ function Bubble({
   const inbound = m.direction === "inbound";
   const delivery = m.delivery;
   const failed = delivery?.status === "failed";
-  const hasImages = !!m.attachments?.length;
+  const images = m.attachments?.filter((a) => a.type === "image") ?? [];
+  const files = m.attachments?.filter((a) => a.type === "file") ?? [];
+  const hasImages = images.length > 0;
   const info = delivery
     ? `gửi: ${delivery.status} · lần thử ${delivery.attempts}${delivery.error ? ` · ${delivery.error}` : ""}`
     : m.state;
@@ -229,17 +241,25 @@ function Bubble({
         {inbound ? avatar : <MessageMeta message={m} />}
         <div
           title={`${clockTime(m.sentAt)} · ${info} · trace ${m.traceId}`}
-          className={cn(
-            "max-w-[65%] shrink-0 overflow-hidden rounded-md text-[15px] leading-[1.45] shadow-sm",
-            !hasImages && "px-3 py-2",
-            // As wide as the image: a long caption wraps under it.
-            hasImages && m.content && "w-min min-w-48",
-            inbound ? "bg-white text-zinc-900" : "bg-[#0090f0] text-white",
-            failed && "opacity-70",
-          )}
+          className={cn("flex max-w-[65%] shrink-0 flex-col gap-1", inbound ? "items-start" : "items-end", failed && "opacity-70")}
         >
-          {hasImages && <MessageImages attachments={m.attachments!} />}
-          {m.content && <p className={cn("whitespace-pre-wrap break-words", hasImages && "px-3 py-2")}>{m.content}</p>}
+          {(hasImages || m.content) && (
+            <div
+              className={cn(
+                "max-w-full overflow-hidden rounded-lg text-[15px] leading-[1.45] shadow-sm",
+                !hasImages && "px-3 py-2",
+                // As wide as the image: a long caption wraps under it.
+                hasImages && m.content && "w-min min-w-48",
+                "border text-zinc-900",
+                // Same colours as the file cards.
+                inbound ? "border-slate-200 bg-white" : "border-[#c5dcfb] bg-[#e5efff]",
+              )}
+            >
+              {hasImages && <MessageImages attachments={images} />}
+              {m.content && <p className={cn("whitespace-pre-wrap break-words", hasImages && "px-3 py-2")}>{m.content}</p>}
+            </div>
+          )}
+          {files.length > 0 && <MessageFiles files={files} inbound={inbound} sentAt={m.sentAt} />}
         </div>
         {inbound ? <MessageMeta message={m} /> : avatar}
       </div>
@@ -314,52 +334,84 @@ function DeliveryLine({ delivery }: { delivery: DeliveryDto }) {
   );
 }
 
+/** `null` = cannot be sent. The API also checks the content. */
+function attachmentType(file: File): PickedFile["type"] | null {
+  if (IMAGE_TYPES.includes(file.type)) return file.size <= MAX_IMAGE_BYTES ? "image" : null;
+  const known = FILE_EXTENSIONS.some((e) => file.name.toLowerCase().endsWith(e));
+  return known && file.size > 0 && file.size <= MAX_FILE_BYTES ? "file" : null;
+}
+
 /** Enter sends, Shift+Enter adds a line; Enter is ignored while an IME is composing Vietnamese. */
 function Composer({ conversation }: { conversation: ConversationDto }) {
   const qc = useQueryClient();
   const [text, setText] = useState("");
-  const [images, setImages] = useState<PickedImage[]>([]);
+  const [picked, setPicked] = useState<PickedFile[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   // Not committed yet: no DB id to reply to.
   const provisional = conversation.id < 0;
-  const empty = !text.trim() && images.length === 0;
+  const empty = !text.trim() && picked.length === 0;
+
+  useEffect(() => {
+    const focus = (e: KeyboardEvent) => {
+      if (e.key !== "F6") return;
+      e.preventDefault(); // the browser would go to its address bar
+      input.current?.focus();
+    };
+    window.addEventListener("keydown", focus);
+    return () => window.removeEventListener("keydown", focus);
+  }, []);
 
   const addFiles = (files: File[]) => {
-    const usable = files.filter((f) => IMAGE_TYPES.includes(f.type) && f.size <= MAX_IMAGE_BYTES);
-    const added = usable.slice(0, MAX_IMAGES - images.length);
+    const typed = files.map((file) => ({ file, type: attachmentType(file) }));
+    const usable = typed.filter((f): f is { file: File; type: PickedFile["type"] } => f.type !== null);
+    const added = usable.slice(0, MAX_ATTACHMENTS - picked.length);
     setNotice(
       usable.length < files.length
-        ? "Chỉ gửi được ảnh JPEG, PNG, GIF, WebP, tối đa 10 MB mỗi ảnh."
+        ? "Chỉ gửi được ảnh JPEG, PNG, GIF, WebP (tối đa 10 MB) và file PDF, DOC, DOCX, CSV (tối đa 5 MB)."
         : added.length < usable.length
-          ? `Mỗi tin gửi được tối đa ${MAX_IMAGES} ảnh.`
+          ? `Mỗi tin gửi được tối đa ${MAX_ATTACHMENTS} ảnh và file.`
           : null,
     );
-    setImages([...images, ...added.map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+    const all = [...picked, ...added.map((f) => ({ ...f, url: URL.createObjectURL(f.file) }))];
+    // Images first, as the bubble shows them: the text then goes with the first one.
+    setPicked([...all.filter((f) => f.type === "image"), ...all.filter((f) => f.type === "file")]);
   };
-  const remove = (image: PickedImage) => {
-    URL.revokeObjectURL(image.url);
-    setImages(images.filter((i) => i !== image));
+  const remove = (item: PickedFile) => {
+    URL.revokeObjectURL(item.url);
+    setPicked(picked.filter((i) => i !== item));
   };
   const send = () => {
     if (empty || provisional) return;
     setText("");
-    setImages([]);
+    setPicked([]);
     setNotice(null);
-    void sendReply(qc, conversation, text.trim(), images);
+    void sendReply(qc, conversation, text.trim(), picked);
   };
 
   return (
-    <div className="shrink-0 bg-white px-3 py-3">
-      {images.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-2 pl-10">
-          {images.map((image) => (
-            <div key={image.url} className="relative">
-              {/* eslint-disable-next-line @next/next/no-img-element -- local file */}
-              <img src={image.url} alt={image.file.name} className="size-16 rounded border border-slate-200 object-cover" />
+    <div className="shrink-0 bg-white">
+      {picked.length > 0 && (
+        <div className="flex flex-wrap gap-2 px-3 pt-3">
+          {picked.map((item) => (
+            <div key={item.url} className="relative">
+              {item.type === "image" ? (
+                // eslint-disable-next-line @next/next/no-img-element -- local file
+                <img src={item.url} alt={item.file.name} className="size-16 rounded border border-slate-200 object-cover" />
+              ) : (
+                <div title={item.file.name} className="flex h-16 w-56 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-2">
+                  <FileBadge name={item.file.name} />
+                  <div className="min-w-0 text-xs">
+                    <div className="truncate font-medium">{item.file.name}</div>
+                    <div className="text-slate-500">{fileSize(item.file.size)}</div>
+                  </div>
+                </div>
+              )}
               <button
-                onClick={() => remove(image)}
-                title="Bỏ ảnh"
+                onClick={() => remove(item)}
+                title={item.type === "image" ? "Bỏ ảnh" : "Bỏ file"}
                 className="absolute -top-1.5 -right-1.5 rounded-full bg-slate-700 p-0.5 text-white hover:bg-slate-900"
               >
                 <X className="size-3" />
@@ -368,60 +420,99 @@ function Composer({ conversation }: { conversation: ConversationDto }) {
           ))}
         </div>
       )}
-      {notice && <p className="mb-1 pl-10 text-xs text-red-600">{notice}</p>}
-      <div className="flex items-end gap-3">
-        <span className="mb-2 flex size-7 shrink-0 items-center justify-center rounded-full bg-[#0068ff] text-[8px] font-bold text-white">
-          OA
-        </span>
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onPaste={(e) => {
-            const files = [...e.clipboardData.files];
-            if (files.length === 0) return;
-            e.preventDefault();
-            addFiles(files);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      {notice && <p className="px-3 pt-2 text-xs text-red-600">{notice}</p>}
+      <div className="flex">
+        <div className="flex min-w-0 flex-1 gap-3 px-3 py-2.5">
+          <span className="flex size-8 shrink-0 flex-col items-center justify-center rounded-full border-2 border-[#0068ff] leading-none font-bold text-[#0068ff]">
+            <span className="text-[10px]">OA</span>
+            <span className="text-[7px]">Zalo</span>
+          </span>
+          <textarea
+            ref={input}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              const files = [...e.clipboardData.files];
+              if (files.length === 0) return;
               e.preventDefault();
-              send();
+              addFiles(files);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            rows={3}
+            maxLength={MAX_REPLY_CHARS}
+            disabled={provisional}
+            placeholder={
+              provisional
+                ? "Đang tạo hội thoại…"
+                : `Trả lời từ Minh Tuấn Mobile (${conversation.channelId})\n[F6] Nhấn Enter để gửi, Shift + Enter để xuống dòng`
             }
-          }}
-          rows={2}
-          maxLength={MAX_REPLY_CHARS}
-          disabled={provisional}
-          placeholder={provisional ? "Đang tạo hội thoại…" : `Trả lời từ ${channelLabel(conversation.channelId)} (Enter để gửi)`}
-          className="max-h-40 min-h-12 flex-1 resize-none text-sm leading-6 outline-none placeholder:text-slate-400 disabled:bg-white"
-        />
-        <input
-          ref={fileInput}
-          type="file"
-          accept={IMAGE_TYPES.join(",")}
-          multiple
-          hidden
-          onChange={(e) => {
-            addFiles([...(e.target.files ?? [])]);
-            e.target.value = ""; // picking the same file again must fire onChange
-          }}
-        />
-        <button
-          onClick={() => fileInput.current?.click()}
-          disabled={provisional}
-          title="Gửi ảnh (hoặc dán ảnh vào ô nhập)"
-          className="mb-2 text-[#0068ff] disabled:text-slate-300"
-        >
-          <ImageIcon className="size-5" />
-        </button>
+            className="max-h-40 min-h-15 flex-1 resize-none text-sm leading-5 outline-none placeholder:text-slate-500 disabled:bg-white"
+          />
+        </div>
         <button
           onClick={send}
           disabled={provisional || empty}
           title="Gửi"
-          className="mb-2 text-[#0068ff] disabled:text-slate-300"
+          className="flex w-12 shrink-0 items-center justify-center bg-slate-100 text-[#0068ff] hover:bg-slate-200 disabled:text-slate-400 disabled:hover:bg-slate-100"
         >
           <Send className="size-5" />
         </button>
       </div>
+
+      <div className="flex h-12 items-center justify-between bg-slate-100 px-3 text-slate-800">
+        <SlidersHorizontal className="size-5 text-slate-500" />
+        <div className="flex items-center gap-6">
+          <OutOfScope icon={MessageSquareText} title="Tin nhắn mẫu" />
+          <button onClick={() => imageInput.current?.click()} disabled={provisional} title="Gửi ảnh (hoặc dán ảnh vào ô nhập)" className={TOOL}>
+            <ImageIcon className="size-5" />
+          </button>
+          <button
+            onClick={() => fileInput.current?.click()}
+            disabled={provisional}
+            title="Gửi file PDF, DOC, DOCX, CSV (tối đa 5 MB)"
+            className={TOOL}
+          >
+            <Paperclip className="size-5" />
+          </button>
+          <OutOfScope icon={Smile} title="Biểu tượng cảm xúc" />
+          <OutOfScope icon={Bot} title="Trả lời tự động" />
+          <OutOfScope icon={CreditCard} title="Thanh toán" />
+          <OutOfScope icon={MapPin} title="Vị trí" />
+          <OutOfScope icon={Mic} title="Ghi âm" />
+        </div>
+        {[
+          { ref: imageInput, accept: IMAGE_TYPES },
+          { ref: fileInput, accept: FILE_EXTENSIONS },
+        ].map(({ ref, accept }, i) => (
+          <input
+            key={i}
+            ref={ref}
+            type="file"
+            accept={accept.join(",")}
+            multiple
+            hidden
+            onChange={(e) => {
+              addFiles([...(e.target.files ?? [])]);
+              e.target.value = ""; // picking the same file again must fire onChange
+            }}
+          />
+        ))}
+      </div>
     </div>
+  );
+}
+
+const TOOL = "transition hover:text-[#0068ff] disabled:text-slate-300";
+
+function OutOfScope({ icon: Icon, title }: { icon: LucideIcon; title: string }) {
+  return (
+    <button disabled title={`${title}: ngoài phạm vi POC`} className="cursor-not-allowed">
+      <Icon className="size-5" />
+    </button>
   );
 }

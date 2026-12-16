@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO media (id, channel_id, message_id, source_url, kind, name, status)\n         SELECT id, ch, msg, url, kind, name, 'pending'\n         FROM UNNEST($1::text[], $2::text[], $3::int8[], $4::text[], $5::text[], $6::text[])\n             AS t(id, ch, msg, url, kind, name)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "Int8Array",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1d8df0ff432984855fe12cf941dd1bf93aad43a27773c46633a15eb64fe51c9f"
+}

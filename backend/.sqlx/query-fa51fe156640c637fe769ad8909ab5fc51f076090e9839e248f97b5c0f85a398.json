@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    CASE WHEN m.content = '' AND m.attachments <> '[]' THEN '[Hình ảnh]' ELSE m.content END\n                        AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.id = $1 AND c.channel_id = ANY($2)",
+  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.id = $1 AND c.channel_id = ANY($2)",
   "describe": {
     "columns": [
       {
@@ -116,5 +116,5 @@
       false
     ]
   },
-  "hash": "d842906c1d322e8d9901b7e10c9568f06b2ef425ba659a555a49f8761b7d27cf"
+  "hash": "fa51fe156640c637fe769ad8909ab5fc51f076090e9839e248f97b5c0f85a398"
 }

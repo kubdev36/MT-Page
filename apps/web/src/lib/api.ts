@@ -22,7 +22,11 @@ export type MessageDto = {
 
 export type AttachmentDto = {
   id: string;
-  type: "image";
+  type: "image" | "file";
+  /** Files only. */
+  name?: string;
+  /** Bytes. Files only, when known. */
+  size?: number;
   /** Object URL of a picked file, only in a reply the server has not stored yet. */
   localUrl?: string;
 };
@@ -113,8 +117,8 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ clientMessageId, content, ...(attachmentIds.length > 0 && { attachmentIds }) }),
     }),
-  uploadImage: (conversationId: number, file: File) =>
-    http<{ id: string }>(`/conversations/${conversationId}/media?${scope()}`, {
+  upload: (conversationId: number, file: File, type: AttachmentDto["type"]) =>
+    http<{ id: string }>(`/conversations/${conversationId}/media?${scope()}&type=${type}&name=${encodeURIComponent(file.name)}`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
       body: file,
@@ -125,16 +129,32 @@ export const api = {
     http<MessageDto>(`/messages/${messageId}/confirm-sent?${scope()}`, { method: "POST" }),
 };
 
-/** Same limits as the API (media::MAX_IMAGE_BYTES, domain::MAX_ATTACHMENTS, media::image_content_type). */
+/** Same limits as the API (media crate, domain::MAX_ATTACHMENTS). */
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-export const MAX_IMAGES = 10;
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_ATTACHMENTS = 10;
 export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+/** By extension: browsers often do not know the type of these. */
+export const FILE_EXTENSIONS = [".pdf", ".doc", ".docx", ".csv"];
 
 export const mediaUrl = (id: string, attempt = 0) =>
   `/api/media/${encodeURIComponent(id)}?${scope()}${attempt > 0 ? `&try=${attempt}` : ""}`;
 
+export async function fileStatus(id: string): Promise<"ready" | "waiting" | "gone" | "error"> {
+  try {
+    const { ok, status } = await fetch(mediaUrl(id), { method: "HEAD", cache: "no-store" });
+    return ok ? "ready" : status === 404 ? "waiting" : status === 410 ? "gone" : "error";
+  } catch {
+    return "error";
+  }
+}
+
 /** Must match the backend's contracts::message_preview. */
-export const messagePreview = (m: MessageDto) => (m.content === "" && m.attachments?.length ? "[Hình ảnh]" : m.content);
+export function messagePreview(m: MessageDto) {
+  const first = m.attachments?.[0];
+  if (m.content !== "" || !first) return m.content;
+  return first.type === "file" ? `[File] ${first.name ?? ""}` : "[Hình ảnh]";
+}
 
 /** Same order as the backend: last_message_at DESC, id DESC. */
 export function sortConversations(list: ConversationDto[]): ConversationDto[] {

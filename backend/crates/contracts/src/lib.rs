@@ -22,10 +22,23 @@ pub struct MockWebhookRequest {
     pub attachments: Vec<InboundAttachment>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum AttachmentKind {
+    #[default]
     Image,
+    /// Anything else: only offered for download, never shown.
+    File,
+}
+
+impl AttachmentKind {
+    /// As in JSON and in `media.kind`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::File => "file",
+        }
+    }
 }
 
 /// Attachment as the platform sends it. Platform URLs usually expire, so the worker copies the file.
@@ -35,6 +48,10 @@ pub struct InboundAttachment {
     #[serde(rename = "type")]
     pub kind: AttachmentKind,
     pub url: String,
+    /// Files only.
+    pub name: Option<String>,
+    /// Files only, as the platform says.
+    pub size: Option<u64>,
 }
 
 /// The id is chosen at the webhook, before the file is downloaded, so it is the same in the pending and
@@ -46,6 +63,11 @@ pub struct EnvelopeAttachment {
     #[serde(rename = "type")]
     pub kind: AttachmentKind,
     pub source_url: String,
+    /// Always set for a file.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
 }
 
 /// What clients see; the bytes are at `GET /media/{id}`.
@@ -55,13 +77,25 @@ pub struct AttachmentDto {
     pub id: String,
     #[serde(rename = "type")]
     pub kind: AttachmentKind,
+    /// Always set for a file, never for an image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Bytes. Files only, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
 }
 
-/// Conversation list preview of a message without text. Also in the preview SQL (database crate) and the web UI.
 pub const IMAGE_PREVIEW: &str = "[Hình ảnh]";
 
+/// Conversation list preview. Same rule as the SQL function `message_preview` and the web UI.
 pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
-    if content.is_empty() && !attachments.is_empty() { IMAGE_PREVIEW.to_string() } else { content.to_string() }
+    match attachments.first() {
+        Some(a) if content.is_empty() => match a.kind {
+            AttachmentKind::Image => IMAGE_PREVIEW.to_string(),
+            AttachmentKind::File => format!("[File] {}", a.name.as_deref().unwrap_or_default()),
+        },
+        _ => content.to_string(),
+    }
 }
 
 /// Queue job payload. Stable identity = (channel_id, external_message_id).
@@ -91,7 +125,10 @@ impl MessageEnvelope {
     }
 
     pub fn attachment_dtos(&self) -> Vec<AttachmentDto> {
-        self.attachments.iter().map(|a| AttachmentDto { id: a.id.clone(), kind: a.kind }).collect()
+        self.attachments
+            .iter()
+            .map(|a| AttachmentDto { id: a.id.clone(), kind: a.kind, name: a.name.clone(), size: a.size })
+            .collect()
     }
 }
 
@@ -147,9 +184,11 @@ pub struct PlatformAttachment {
     pub kind: AttachmentKind,
     /// From [`PlatformUploadResponse`].
     pub media_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
-/// Answer of the platform's `POST /media` (image bytes as the body).
+/// Answer of the platform's `POST /media` (the bytes as the body).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformUploadResponse {
@@ -329,8 +368,10 @@ mod tests {
     }
 
     #[test]
-    fn preview_names_the_image_only_without_text() {
-        let image = [AttachmentDto { id: "1".into(), kind: AttachmentKind::Image }];
+    fn preview_names_the_attachment_only_without_text() {
+        let image = [AttachmentDto { id: "1".into(), kind: AttachmentKind::Image, name: None, size: None }];
+        let file = [AttachmentDto { kind: AttachmentKind::File, name: Some("a.pdf".into()), ..image[0].clone() }];
+        assert_eq!(message_preview("", &file), "[File] a.pdf");
         assert_eq!(message_preview("", &image), IMAGE_PREVIEW);
         assert_eq!(message_preview("xem giúp mình", &image), "xem giúp mình");
         assert_eq!(message_preview("hi", &[]), "hi");

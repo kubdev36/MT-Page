@@ -50,6 +50,8 @@ fn image_message(channel: &str, n: u32, images: u32) -> MessageEnvelope {
                 id: format!("{channel}-{n}-{i}"),
                 kind: AttachmentKind::Image,
                 source_url: format!("http://127.0.0.1:3002/images/{n}-{i}.png"),
+                name: None,
+                size: None,
             })
             .collect(),
     }
@@ -94,6 +96,51 @@ async fn both_ingest_paths_schedule_each_image_once_and_preview_it() {
 
 #[tokio::test]
 #[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn files_keep_their_name_and_rust_and_sql_agree_on_previews_and_parts() {
+    let pool = pool().await;
+    let channel = unique("file");
+    let scope = [channel.clone()];
+    let mut inbound = image_message(&channel, 1, 1);
+    let a = &mut inbound.attachments[0];
+    (a.kind, a.name, a.size) = (AttachmentKind::File, Some("Báo giá.pdf".into()), Some(7));
+    persist_batch(&pool, &[inbound.clone()]).await.unwrap();
+    let conversation = list_conversations(&pool, &scope, None, 10).await.unwrap().items.remove(0);
+    assert_eq!(conversation.last_message_preview.as_deref(), Some("[File] Báo giá.pdf"));
+    let stored = list_messages(&pool, &scope, conversation.id, None, 10).await.unwrap().unwrap().items.remove(0);
+    assert_eq!(stored.attachments, inbound.attachment_dtos());
+
+    let (file_id, image_id) = (format!("{channel}-f"), format!("{channel}-i"));
+    media::insert_upload(&pool, &file_id, &channel, "application/pdf", 9, Some("a.pdf")).await.unwrap();
+    media::insert_upload(&pool, &image_id, &channel, "image/png", 10, None).await.unwrap();
+    assert!(media::uploads(&pool, &[file_id.clone(), "nope".into()]).await.unwrap().is_none());
+    assert!(media::uploads(&pool, &[inbound.attachments[0].id.clone()]).await.unwrap().is_none(), "a customer's file");
+    let file_first = media::uploads(&pool, &[file_id, image_id]).await.unwrap().unwrap();
+    assert_eq!(file_first[0].name.as_deref(), Some("a.pdf"));
+    assert_eq!((file_first[0].size, file_first[1].size), (Some(9), None));
+    let image_first: Vec<AttachmentDto> = file_first.iter().rev().cloned().collect();
+
+    for (text, attachments, parts) in [
+        ("hi", vec![], 1),
+        ("hi", file_first.clone(), 3),
+        ("", file_first, 2),
+        ("hi", image_first.clone(), 2),
+        ("", image_first, 2),
+    ] {
+        let sql = sqlx::query!(
+            r#"SELECT message_preview($1, $2) AS "preview!", reply_part_count($1, $2) AS "parts!""#,
+            text,
+            sqlx::types::Json(&attachments) as _,
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(sql.preview, contracts::message_preview(text, &attachments));
+        assert_eq!(sql.parts, parts, "{text:?} {attachments:?}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
 async fn a_claim_is_a_lease_that_expires() {
     let _guard = CLAIMS.lock().await;
     let pool = pool().await;
@@ -133,8 +180,8 @@ async fn a_reply_uses_each_upload_once_and_only_from_its_channel() {
     let upload = |id: String, channel: String| {
         let pool = pool.clone();
         async move {
-            media::insert_upload(&pool, &id, &channel, "image/png", 10).await.unwrap();
-            vec![AttachmentDto { id, kind: AttachmentKind::Image }]
+            media::insert_upload(&pool, &id, &channel, "image/png", 10, None).await.unwrap();
+            vec![AttachmentDto { id, kind: AttachmentKind::Image, name: None, size: None }]
         }
     };
     let mine = upload(format!("{channel}-mine"), channel.clone()).await;

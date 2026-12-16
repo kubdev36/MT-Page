@@ -4,7 +4,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 
 ```powershell
 .\scripts\start-all.ps1           # build, migrate, chạy API + worker + nền tảng giả
-.\tests\run-all.ps1               # chạy toàn bộ T01–T22, in bảng PASS/FAIL
+.\tests\run-all.ps1               # chạy toàn bộ T01–T24, in bảng PASS/FAIL
 # Chỉ còn một chế độ xử lý: write-behind (ADR-010)
 .\tests\failure\t02-kill-worker.ps1 -Count 5000   # chạy 1 bài, đổi tham số
 ```
@@ -29,6 +29,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 | `failure/` | T21 `t21-worker-watchdog.ps1` | Worker treo mà không báo lỗi (khóa dòng heartbeat của nó trong `apalis.workers`): watchdog bỏ instance sau orphan timeout (10 s) và dựng instance mới; gửi tin trong lúc treo vẫn đủ, không trùng, webhook 0 lỗi |
 | `failure/` | T22 `t22-images.ps1` | Ảnh hai chiều. Nền tảng sập: tin có ảnh vẫn lưu ngay, ảnh chờ; lên lại với 30 % lỗi thì tải đủ, đúng từng byte. Ảnh không tải được (404, không phải ảnh, host không cho phép): tin vẫn còn, `GET /media` trả 410. Trả lời bằng ảnh qua nền tảng chập chờn, mỗi tin gửi 2 lần: khách nhận đúng 1 bản, đúng thứ tự, đúng từng byte. File không hợp lệ bị từ chối (415, 413, 400) |
 | `failure/` | T23 `t23-replies-zalo.ps1` | Trả lời qua API kiểu Zalo, nơi gửi hai lần là khách nhận hai tin. (A) 10 % phản hồi bị mất, 5 % lỗi, nhiều tin hơn giới hạn 100 lượt/phút của OA; (B) kill worker sau khi Zalo nhận tin, trước khi ghi "đã gửi": không tin nào bị gửi trùng, đúng thứ tự; tin Zalo báo lỗi -200 để nhân viên gửi lại. (C) Mất phản hồi mà lịch sử không có tin: thành "chưa rõ đã gửi", hệ thống không tự gửi lại, nhân viên chọn gửi lại hoặc đánh dấu đã gửi. (D) 1 tin có chữ và 3 ảnh thành 3 tin đúng thứ tự; ảnh trên 1 MB bị từ chối ngay. Khoảng 4 phút |
+| `failure/` | T24 `t24-files.ps1` | File hai chiều. Nền tảng sập: tin có file vẫn lưu ngay; lên lại với 30 % lỗi thì tải đủ, đúng từng byte, chỉ cho tải về với tên đã làm sạch. File không tải được (404, trên 50 MB, host không cho phép): tin vẫn còn, `GET /media` trả 410. Trả lời bằng file qua nền tảng chập chờn, mỗi tin gửi 2 lần: khách nhận đúng 1 bản, đúng tên. File sai loại, chương trình đổi đuôi thành .pdf, file quá 5 MB bị từ chối. Qua API kiểu Zalo với 40 % phản hồi bị mất: mỗi trả lời thành tin chữ rồi tin file, không trùng |
 | `load/` | `bench-stages.ps1 [-Rate 100] [-Repeat 1]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
 | `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
 | `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): `notify` (cách cũ), `commit_delay`, `redis_wakeup` (mặc định hiện tại), `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG. Nên dọn `apalis.jobs` trước khi đo |
@@ -40,7 +41,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 Khi `-Repeat` lớn hơn 1, bảng tổng kết lấy trung vị (median) của các lần chạy. Kết quả đầy đủ lưu CSV ở `backend/runs/`.
 | `integration/` | | Test Rust nằm cạnh crate: `cargo test --workspace -- --include-ignored` (cần Docker) |
 
-Nền tảng giả (`mtm-sim platform`) còn có **API kiểu Zalo OA**, viết theo tài liệu của Zalo: gửi tin, tải ảnh lên, lịch sử, thông tin khách, token và sự kiện webhook có chữ ký. Khác với `/send`, phần này không chống trùng, báo lỗi bằng trường `error` trong HTTP 200, và chỉ gửi lại webhook khi không mở được kết nối. Điều khiển qua `POST /admin/zalo/message` (giả khách nhắn), `POST /admin/zalo/config` và `GET /admin/zalo/state`. Worker dùng API này cho các kênh có trong `ZALO_ACCESS_TOKENS`.
+Nền tảng giả (`mtm-sim platform`) còn có **API kiểu Zalo OA**, viết theo tài liệu của Zalo: gửi tin, tải ảnh và file lên, lịch sử, thông tin khách, token và sự kiện webhook có chữ ký. Khác với `/send`, phần này không chống trùng, báo lỗi bằng trường `error` trong HTTP 200, và chỉ gửi lại webhook khi không mở được kết nối. Điều khiển qua `POST /admin/zalo/message` (giả khách nhắn), `POST /admin/zalo/config` và `GET /admin/zalo/state`. Worker dùng API này cho các kênh có trong `ZALO_ACCESS_TOKENS`.
 
 Chạy test trên một bộ riêng: đặt `MTM_BIN` (thư mục chứa file chạy riêng), `MTM_API`, `MTM_PLATFORM`, `MTM_DB`, `MTM_LOGS` cùng các biến của backend (`DATABASE_URL`, `REDIS_URL`, `API_BIND`, `PLATFORM_URL`). Các bài chỉ tắt API và worker chạy từ `MTM_BIN`, nên có `MTM_BIN` riêng thì bộ chính không bị ảnh hưởng.
 

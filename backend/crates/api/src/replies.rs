@@ -1,11 +1,11 @@
 //! Agent replies (ADR-009). `POST /conversations/{id}/messages`:
 //! - 201 stored, `sending`; 200 same `clientMessageId` already stored.
-//! - 400 invalid or an image that cannot be used, 403 out of scope, 404 unknown conversation.
+//! - 400 invalid or an attachment that cannot be used, 403 out of scope, 404 unknown conversation.
 //! - 409 conversation still provisional: retry shortly.
 //! - 503 DB unavailable: retry with the SAME `clientMessageId`.
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
-use contracts::{AttachmentDto, AttachmentKind, SendReplyRequest};
+use contracts::SendReplyRequest;
 use database::outbound::{self, CreateReply, ReplyChange};
 use serde::Deserialize;
 
@@ -44,8 +44,11 @@ async fn send_reply(
     if conversation_id < 0 {
         return not_stored_yet();
     }
-    let attachments: Vec<AttachmentDto> =
-        input.attachment_ids.into_iter().map(|id| AttachmentDto { id, kind: AttachmentKind::Image }).collect();
+    let attachments = match common::timing::pg(database::media::uploads(&state.pg, &input.attachment_ids)).await {
+        Ok(Some(v)) => v,
+        Ok(None) => return unusable_attachment(),
+        Err(e) => return db_error("reply.store", e),
+    };
 
     match common::timing::pg(outbound::create_reply(
         &state.pg,
@@ -70,7 +73,7 @@ async fn send_reply(
             HttpResponse::Ok().json(message)
         }
         Ok(CreateReply::NotFound) => not_found(),
-        Ok(CreateReply::InvalidAttachment) => bad_request("an image is unknown or was already sent".to_string()),
+        Ok(CreateReply::InvalidAttachment) => unusable_attachment(),
         Err(e) => db_error("reply.store", e),
     }
 }
@@ -114,6 +117,10 @@ pub(crate) fn not_stored_yet() -> HttpResponse {
         "error": "conversation is not stored yet, retry shortly",
         "retryable": true
     }))
+}
+
+fn unusable_attachment() -> HttpResponse {
+    bad_request("an attachment is unknown or was already sent".to_string())
 }
 
 fn bad_request(error: String) -> HttpResponse {

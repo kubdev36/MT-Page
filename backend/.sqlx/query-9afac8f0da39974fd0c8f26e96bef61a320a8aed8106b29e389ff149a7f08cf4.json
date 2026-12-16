@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE conversations c SET\n             unread_count = c.unread_count + CASE WHEN EXISTS (\n                 SELECT 1 FROM read_receipts r\n                 WHERE r.conversation_id = c.id AND r.reader_scope = $5\n                   AND (r.last_read_at, r.last_read_external_id) >= ($2, $3)\n             ) THEN 0 ELSE 1 END,\n             last_message_id = CASE WHEN c.last_message_at IS NULL\n                 OR ($2, $3) > (c.last_message_at, c.last_message_external_id) THEN $4 ELSE c.last_message_id END,\n             last_message_external_id = CASE WHEN c.last_message_at IS NULL\n                 OR ($2, $3) > (c.last_message_at, c.last_message_external_id) THEN $3 ELSE c.last_message_external_id END,\n             last_message_at = CASE WHEN c.last_message_at IS NULL\n                 OR ($2, $3) > (c.last_message_at, c.last_message_external_id) THEN $2 ELSE c.last_message_at END,\n             updated_at = now()\n         WHERE c.id = $1 RETURNING c.id, c.channel_id, c.external_conversation_id,\n                     (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS \"external_customer_id!\",\n                     c.last_message_at, c.last_message_external_id,\n                     (SELECT CASE WHEN content = '' AND attachments <> '[]' THEN '[Hình ảnh]' ELSE content END\n                      FROM messages WHERE id = c.last_message_id) AS last_message_preview,\n                     c.unread_count, c.updated_at",
+  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.channel_id = ANY($1)\n            AND ($2::text IS NULL\n                 OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))\n          ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC\n          LIMIT $4",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
+        "name": "id!",
         "type_info": "Int8",
         "origin": {
           "Table": {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "channel_id",
+        "name": "channel_id!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "external_conversation_id",
+        "name": "external_conversation_id!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -40,11 +40,16 @@
         "ordinal": 3,
         "name": "external_customer_id!",
         "type_info": "Text",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "customers",
+            "name": "external_customer_id"
+          }
+        }
       },
       {
         "ordinal": 4,
-        "name": "last_message_at",
+        "name": "last_message_at?",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -55,7 +60,7 @@
       },
       {
         "ordinal": 5,
-        "name": "last_message_external_id",
+        "name": "last_message_external_id?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -66,13 +71,13 @@
       },
       {
         "ordinal": 6,
-        "name": "last_message_preview",
+        "name": "last_message_preview?",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
         "ordinal": 7,
-        "name": "unread_count",
+        "name": "unread_count!",
         "type_info": "Int4",
         "origin": {
           "Table": {
@@ -83,7 +88,7 @@
       },
       {
         "ordinal": 8,
-        "name": "updated_at",
+        "name": "updated_at!",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -95,18 +100,17 @@
     ],
     "parameters": {
       "Left": [
-        "Int8",
-        "Timestamptz",
+        "TextArray",
         "Text",
         "Int8",
-        "Text"
+        "Int8"
       ]
     },
     "nullable": [
       false,
       false,
       false,
-      null,
+      false,
       true,
       true,
       null,
@@ -114,5 +118,5 @@
       false
     ]
   },
-  "hash": "75fc58f90890dd5eb671a4ec9d7ff48d690d2ebceeb94b35a1d3971957f238e6"
+  "hash": "9afac8f0da39974fd0c8f26e96bef61a320a8aed8106b29e389ff149a7f08cf4"
 }
