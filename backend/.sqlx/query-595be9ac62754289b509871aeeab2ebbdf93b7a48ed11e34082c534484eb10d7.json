@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,\n                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at)\n         SELECT ch, ext, conv, sender, 'inbound', content, sent, received, source, trace, raw, picked\n         FROM UNNEST($1::text[], $2::text[], $3::int8[], $4::text[], $5::text[],\n                     $6::timestamptz[], $7::timestamptz[], $8::text[], $9::text[], $10::jsonb[],\n                     $11::timestamptz[])\n              AS t(ch, ext, conv, sender, content, sent, received, source, trace, raw, picked)\n         ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING\n         RETURNING id, channel_id, external_message_id, persisted_at",
+  "query": "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,\n                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at, attachments)\n         SELECT ch, ext, conv, sender, 'inbound', content, sent, received, source, trace, raw, picked, att\n         FROM UNNEST($1::text[], $2::text[], $3::int8[], $4::text[], $5::text[],\n                     $6::timestamptz[], $7::timestamptz[], $8::text[], $9::text[], $10::jsonb[],\n                     $11::timestamptz[], $12::jsonb[])\n              AS t(ch, ext, conv, sender, content, sent, received, source, trace, raw, picked, att)\n         ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING\n         RETURNING id, channel_id, external_message_id, persisted_at",
   "describe": {
     "columns": [
       {
@@ -60,7 +60,8 @@
         "TextArray",
         "TextArray",
         "JsonbArray",
-        "TimestamptzArray"
+        "TimestamptzArray",
+        "JsonbArray"
       ]
     },
     "nullable": [
@@ -70,5 +71,5 @@
       false
     ]
   },
-  "hash": "f3d7656abfe1687309a98a3a5a1af664258d87c19d1f5b087cca75e29071b78e"
+  "hash": "595be9ac62754289b509871aeeab2ebbdf93b7a48ed11e34082c534484eb10d7"
 }

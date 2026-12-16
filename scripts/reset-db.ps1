@@ -5,5 +5,6 @@ param([switch]$Yes)
 if (-not $Yes) { Write-Host "This deletes all messages, conversations and queue jobs. Re-run with -Yes."; exit 1 }
 
 Invoke-Psql "TRUNCATE read_receipts, outbox_events, messages, conversations, customers RESTART IDENTITY CASCADE; DELETE FROM apalis.jobs; DELETE FROM apalis.workers;"
+Remove-Item (Join-Path $Backend "media") -Recurse -Force -ErrorAction SilentlyContinue   # images, see MEDIA_DIR
 Remove-Item (Join-Path $Backend "runs") -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host "database reset (refresh the web UI)"

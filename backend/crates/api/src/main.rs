@@ -4,6 +4,7 @@ mod conversations;
 mod read_merge;
 mod replies;
 mod health;
+mod media;
 mod state;
 mod webhook;
 mod ws;
@@ -80,7 +81,9 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     let waker = (cfg.queue_wakeup == QueueWakeup::Redis).then(|| realtime::QueueWaker::spawn(redis.clone()));
     let outbound_waker = realtime::QueueWaker::spawn_on(redis.clone(), contracts::OUTBOUND_WAKE_CHANNEL);
     tokio::spawn(sync_notify_trigger(pg.clone(), cfg.queue_wakeup));
-    let state = web::Data::new(AppState { pg, redis, cfg: Arc::new(cfg), storage, hub, pending, waker, outbound_waker });
+    let media = ::media::MediaStore::new(&cfg.media_dir);
+    let state =
+        web::Data::new(AppState { pg, redis, cfg: Arc::new(cfg), storage, hub, pending, waker, outbound_waker, media });
 
     HttpServer::new(move || {
         let pool = state.pg.clone();
@@ -120,6 +123,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
             .configure(webhook::routes)
             .configure(conversations::routes)
             .configure(replies::routes)
+            .configure(media::routes)
             .configure(ws::routes)
     })
     .bind(&bind)

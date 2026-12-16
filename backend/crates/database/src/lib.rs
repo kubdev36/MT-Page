@@ -12,7 +12,9 @@ macro_rules! query_messages {
                 + r#"m.id, m.channel_id, m.conversation_id,
                    (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)
                        AS "external_conversation_id!",
-                   m.external_message_id, m.sender_id, m.direction, m.content, m.sent_at, m.received_at,
+                   m.external_message_id, m.sender_id, m.direction, m.content,
+                   m.attachments AS "attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>",
+                   m.sent_at, m.received_at,
                    m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,
                    m.delivery_error, m.delivered_at, m.provider_message_id"#
                 + $tail
@@ -30,7 +32,8 @@ macro_rules! update_conversations {
                 + r#" RETURNING c.id, c.channel_id, c.external_conversation_id,
                      (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS "external_customer_id!",
                      c.last_message_at, c.last_message_external_id,
-                     (SELECT content FROM messages WHERE id = c.last_message_id) AS last_message_preview,
+                     (SELECT CASE WHEN content = '' AND attachments <> '[]' THEN '[Hình ảnh]' ELSE content END
+                      FROM messages WHERE id = c.last_message_id) AS last_message_preview,
                      c.unread_count, c.updated_at"#
             $(, $arg)*
         )
@@ -40,6 +43,7 @@ macro_rules! update_conversations {
 pub mod errors;
 pub mod ingest;
 pub mod ingest_batch;
+pub mod media;
 pub mod outbound;
 pub mod outbox;
 pub mod read;

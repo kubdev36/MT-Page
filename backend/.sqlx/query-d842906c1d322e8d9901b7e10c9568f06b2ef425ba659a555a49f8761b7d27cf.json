@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    m.content AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.id = $1 AND c.channel_id = ANY($2)",
+  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    CASE WHEN m.content = '' AND m.attachments <> '[]' THEN '[Hình ảnh]' ELSE m.content END\n                        AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.id = $1 AND c.channel_id = ANY($2)",
   "describe": {
     "columns": [
       {
@@ -73,12 +73,7 @@
         "ordinal": 6,
         "name": "last_message_preview?",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "messages",
-            "name": "content"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 7,
@@ -116,10 +111,10 @@
       false,
       true,
       true,
-      true,
+      null,
       false,
       false
     ]
   },
-  "hash": "ca32740a1a8e18271179de6476e10c3c48cf6d58250b8c1fa8b2a62a8c18e995"
+  "hash": "d842906c1d322e8d9901b7e10c9568f06b2ef425ba659a555a49f8761b7d27cf"
 }

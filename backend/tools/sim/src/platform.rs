@@ -1,13 +1,15 @@
 //! Mock messaging platform for agent replies (ADR-009), in memory. The same `Idempotency-Key` is
 //! delivered once; a repeat returns the same providerMessageId. Content with `#reject` -> 400.
-//! `POST /admin/config` changes behaviour at runtime: `down` (every send 503), `failRate`, `lostResponseRate`.
+//! Images: `GET /images/{name}` = an image a customer sent; `POST /media` = upload by us, its id is then used
+//! in `/send`; `GET /media/{id}` returns the uploaded bytes.
+//! `POST /admin/config` changes behaviour at runtime: `down` (everything 503), `failRate`, `lostResponseRate`.
 
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, get, post, web};
 use chrono::{DateTime, Utc};
 use clap::Args;
-use contracts::{PlatformSendRequest, PlatformSendResponse};
+use contracts::{PlatformSendRequest, PlatformSendResponse, PlatformUploadResponse};
 use serde::{Deserialize, Serialize};
 
 #[derive(Args)]
@@ -52,6 +54,8 @@ struct Delivery {
     conversation_id: String,
     recipient_id: String,
     content: String,
+    /// Ids of uploaded images, see `GET /media/{id}`.
+    media_ids: Vec<String>,
     provider_message_id: String,
     /// Send requests received for this key (> 1 = retries the idempotency key absorbed).
     requests: u32,
@@ -69,6 +73,8 @@ struct Counters {
     lost_responses: u64,
     rejected: u64,
     refused_while_down: u64,
+    image_downloads: u64,
+    image_uploads: u64,
 }
 
 struct Inner {
@@ -76,6 +82,7 @@ struct Inner {
     counters: Counters,
     by_key: HashMap<String, usize>,
     deliveries: Vec<Delivery>,
+    media: HashMap<String, web::Bytes>,
     rng: u64,
 }
 
@@ -104,6 +111,7 @@ pub async fn run(args: PlatformArgs) -> anyhow::Result<()> {
         counters: Counters::default(),
         by_key: HashMap::new(),
         deliveries: Vec::new(),
+        media: HashMap::new(),
         rng: seed,
     }));
     println!(
@@ -117,7 +125,11 @@ pub async fn run(args: PlatformArgs) -> anyhow::Result<()> {
             HttpServer::new(move || {
                 App::new()
                     .app_data(state.clone())
+                    .app_data(web::PayloadConfig::new(20 * 1024 * 1024))
                     .service(send)
+                    .service(image)
+                    .service(upload)
+                    .service(uploaded)
                     .service(deliveries)
                     .service(config)
                     .service(reset)
@@ -131,6 +143,61 @@ pub async fn run(args: PlatformArgs) -> anyhow::Result<()> {
     })
     .await??;
     Ok(())
+}
+
+/// Failure injection shared by the image endpoints; `/send` has its own because it also loses responses.
+async fn injected_failure(state: &Shared) -> Option<HttpResponse> {
+    let latency = {
+        let mut s = state.lock().unwrap();
+        if s.behaviour.down {
+            s.counters.refused_while_down += 1;
+            return Some(HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "platform is down" })));
+        }
+        s.behaviour.latency_ms
+    };
+    tokio::time::sleep(Duration::from_millis(latency)).await;
+    let mut s = state.lock().unwrap();
+    let fail_rate = s.behaviour.fail_rate;
+    (s.roll() < fail_rate).then(|| {
+        s.counters.injected_failures += 1;
+        HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "temporary failure (injected)" }))
+    })
+}
+
+/// Any name is an image, except `missing*` (404) and `text*` (200 but not an image).
+#[get("/images/{name}")]
+async fn image(state: Shared, name: web::Path<String>) -> HttpResponse {
+    if let Some(failure) = injected_failure(&state).await {
+        return failure;
+    }
+    if name.starts_with("missing") {
+        return HttpResponse::NotFound().finish();
+    }
+    if name.starts_with("text") {
+        return HttpResponse::Ok().content_type("image/png").body("<script>not an image</script>");
+    }
+    state.lock().unwrap().counters.image_downloads += 1;
+    HttpResponse::Ok().content_type("image/png").body(crate::png::image(&name))
+}
+
+#[post("/media")]
+async fn upload(state: Shared, body: web::Bytes) -> HttpResponse {
+    if let Some(failure) = injected_failure(&state).await {
+        return failure;
+    }
+    let mut s = state.lock().unwrap();
+    s.counters.image_uploads += 1;
+    let media_id = format!("up-{:07}", s.counters.image_uploads);
+    s.media.insert(media_id.clone(), body);
+    HttpResponse::Ok().json(PlatformUploadResponse { media_id })
+}
+
+#[get("/media/{id}")]
+async fn uploaded(state: Shared, id: web::Path<String>) -> HttpResponse {
+    match state.lock().unwrap().media.get(id.as_str()) {
+        Some(bytes) => HttpResponse::Ok().content_type("application/octet-stream").body(bytes.clone()),
+        None => HttpResponse::NotFound().finish(),
+    }
 }
 
 #[post("/send")]
@@ -161,6 +228,11 @@ async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendReque
         s.counters.rejected += 1;
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": "content refused by the platform" }));
     }
+    let media_ids: Vec<String> = body.attachments.iter().map(|a| a.media_id.clone()).collect();
+    if media_ids.iter().any(|id| !s.media.contains_key(id)) {
+        s.counters.rejected += 1;
+        return HttpResponse::BadRequest().json(serde_json::json!({ "error": "unknown mediaId" }));
+    }
     let provider_message_id = if let Some(&i) = s.by_key.get(&key) {
         s.counters.duplicate_requests += 1;
         s.deliveries[i].requests += 1;
@@ -177,6 +249,7 @@ async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendReque
             conversation_id: body.conversation_id.clone(),
             recipient_id: body.recipient_id.clone(),
             content: body.content.clone(),
+            media_ids,
             provider_message_id: id.clone(),
             requests: 1,
             delivered_at: Utc::now(),
@@ -239,6 +312,7 @@ async fn reset(state: Shared) -> HttpResponse {
     s.counters = Counters::default();
     s.by_key.clear();
     s.deliveries.clear();
+    s.media.clear();
     HttpResponse::Ok().json(serde_json::json!({ "reset": true }))
 }
 

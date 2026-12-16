@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE media SET message_id = $1\n         WHERE id = ANY($2) AND channel_id = $3 AND status = 'stored' AND message_id IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dffd2192494124c5149cb159ffd4b29fb9b1df56090b2309d7c0349f06747108"
+}

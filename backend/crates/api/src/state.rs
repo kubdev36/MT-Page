@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use common::AppConfig;
+use media::MediaStore;
 use queue::IngestStorage;
 use sqlx::PgPool;
 
@@ -18,6 +19,7 @@ pub struct AppState {
     /// None = the apalis NOTIFY trigger wakes workers.
     pub waker: Option<QueueWaker>,
     pub outbound_waker: QueueWaker,
+    pub media: MediaStore,
 }
 
 impl AppState {

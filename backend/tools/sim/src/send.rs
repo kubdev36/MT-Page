@@ -40,6 +40,12 @@ pub struct SendArgs {
     /// Readable sample customer questions instead of "Tin thử N" (for the live demo).
     #[arg(long)]
     pub demo: bool,
+    /// Every K-th message carries an image, half of them without text. 0 = no images.
+    #[arg(long, default_value_t = 0)]
+    pub image_every: usize,
+    /// Platform that serves the images.
+    #[arg(long, default_value = "http://127.0.0.1:3002")]
+    pub platform: String,
 }
 
 const DEMO_TEXTS: &[&str] = &[
@@ -99,19 +105,27 @@ pub async fn run(api: &str, args: SendArgs) -> anyhow::Result<()> {
             }
         }
         let permit = sem.clone().acquire_owned().await?;
-        let body = serde_json::json!({
+        let with_image = args.image_every > 0 && i.is_multiple_of(args.image_every);
+        let image_only = with_image && (i / args.image_every).is_multiple_of(2);
+        let mut body = serde_json::json!({
             "platform": "mock",
             "channelId": args.channel,
             "messageId": format!("{run}-{i:06}"),
             "senderId": format!("{run}-cust-{:03}", i % args.conversations),
             "conversationId": format!("{run}-conv-{:03}", i % args.conversations),
-            "content": if args.demo {
+            "content": if image_only {
+                String::new()
+            } else if args.demo {
                 DEMO_TEXTS[(i / args.conversations.max(1)) % DEMO_TEXTS.len()].to_string()
             } else {
                 format!("Tin thử {i} của {run}")
             },
             "sentAt": (base + chrono::Duration::milliseconds(i as i64)).to_rfc3339(),
         });
+        if with_image {
+            let url = format!("{}/images/{run}-{i:06}.png", args.platform);
+            body["attachments"] = serde_json::json!([{ "type": "image", "url": url }]);
+        }
         let client = client.clone();
         let url = url.clone();
         let message_id = format!("{run}-{i:06}");

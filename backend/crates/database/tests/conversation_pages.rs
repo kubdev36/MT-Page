@@ -37,6 +37,7 @@ fn env(channel: &str, conv: u32, n: u32, sent_at: DateTime<Utc>) -> MessageEnvel
         received_at: Utc::now(),
         raw_payload: serde_json::json!({}),
         source: "test".into(),
+        attachments: Vec::new(),
     }
 }
 
@@ -168,7 +169,7 @@ async fn mark_read_writes_only_when_something_is_unread() {
     assert!(mark_read(&pool, &["other".to_string()], id).await.unwrap().is_none(), "out of scope");
 
     // An agent reply moves the last message without touching unread: the watermark must still follow it.
-    let reply = database::outbound::create_reply(&pool, &scope, id, "cm-1", "hi", "trace-r").await.unwrap();
+    let reply = database::outbound::create_reply(&pool, &scope, id, "cm-1", "hi", &[], "trace-r").await.unwrap();
     let database::outbound::CreateReply::Created(reply) = reply else { panic!("reply not created") };
     mark_read(&pool, &scope, id).await.unwrap().expect("in scope");
     assert_eq!(receipt(&pool, id).await, Some(reply.external_message_id));

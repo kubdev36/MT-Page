@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE messages m SET delivery_error = $3, claimed_by = NULL, claimed_at = NULL,\n             next_attempt_at = now() + make_interval(secs => $4), delivery_version = m.delivery_version + 1\n         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content, m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id",
+  "query": "UPDATE messages m SET delivery_error = $3, claimed_by = NULL, claimed_at = NULL,\n             next_attempt_at = now() + make_interval(secs => $4), delivery_version = m.delivery_version + 1\n         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id",
   "describe": {
     "columns": [
       {
@@ -88,6 +88,17 @@
       },
       {
         "ordinal": 8,
+        "name": "attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "attachments"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "sent_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -98,7 +109,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "received_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -109,7 +120,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "persisted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -120,7 +131,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "trace_id",
         "type_info": "Text",
         "origin": {
@@ -131,7 +142,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "delivery_status",
         "type_info": "Text",
         "origin": {
@@ -142,7 +153,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "delivery_attempts",
         "type_info": "Int4",
         "origin": {
@@ -153,7 +164,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "delivery_version",
         "type_info": "Int4",
         "origin": {
@@ -164,7 +175,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "delivery_error",
         "type_info": "Text",
         "origin": {
@@ -175,7 +186,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "delivered_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -186,7 +197,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "provider_message_id",
         "type_info": "Text",
         "origin": {
@@ -218,6 +229,7 @@
       false,
       false,
       false,
+      false,
       true,
       false,
       false,
@@ -226,5 +238,5 @@
       true
     ]
   },
-  "hash": "782422b66323e0f0c15eed4522f4222d5734825bf09626a77275feafd9bdaab4"
+  "hash": "7a277dac62bbd9b4a95129109bbc4cf00f1abda6b9f86d2949b04ffb1db245d9"
 }

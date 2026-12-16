@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    m.content AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id JOIN UNNEST($2::text[], $3::text[]) AS k(ch, ext)\n            ON c.channel_id = k.ch AND c.external_conversation_id = k.ext\n          WHERE c.channel_id = ANY($1)",
+  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    CASE WHEN m.content = '' AND m.attachments <> '[]' THEN '[Hình ảnh]' ELSE m.content END\n                        AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.channel_id = ANY($1)\n            AND ($2::text IS NULL\n                 OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))\n          ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC\n          LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -73,12 +73,7 @@
         "ordinal": 6,
         "name": "last_message_preview?",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "messages",
-            "name": "content"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 7,
@@ -106,8 +101,9 @@
     "parameters": {
       "Left": [
         "TextArray",
-        "TextArray",
-        "TextArray"
+        "Text",
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -117,10 +113,10 @@
       false,
       true,
       true,
-      true,
+      null,
       false,
       false
     ]
   },
-  "hash": "bea294e1f9b13bf155178b2f8e3671185e9040e03a00b4c0c7b93aa0571c6982"
+  "hash": "11bc40f7032990397a862fbea351a01b98a23e0e538021d95df96c170861d86b"
 }

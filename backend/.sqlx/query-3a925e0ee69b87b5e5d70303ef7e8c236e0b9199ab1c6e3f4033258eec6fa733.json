@@ -1,0 +1,118 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH ins AS (\n                 SELECT * FROM UNNEST($1::int8[], $2::int8[], $3::timestamptz[], $4::text[])\n                     AS t(conversation_id, message_id, sent_at, ext_id)\n             ), agg AS (\n                 SELECT i.conversation_id,\n                        count(*) FILTER (WHERE NOT EXISTS (\n                            SELECT 1 FROM read_receipts r\n                            WHERE r.conversation_id = i.conversation_id AND r.reader_scope = $5\n                              AND (r.last_read_at, r.last_read_external_id) >= (i.sent_at, i.ext_id)\n                        ))::int AS unread_add,\n                        (array_agg(i.message_id ORDER BY i.sent_at DESC, i.ext_id DESC))[1] AS top_id,\n                        (array_agg(i.sent_at    ORDER BY i.sent_at DESC, i.ext_id DESC))[1] AS top_at,\n                        (array_agg(i.ext_id     ORDER BY i.sent_at DESC, i.ext_id DESC))[1] AS top_ext\n                 FROM ins i GROUP BY i.conversation_id\n             )\n             UPDATE conversations c SET\n                 unread_count = c.unread_count + a.unread_add,\n                 last_message_id = CASE WHEN c.last_message_at IS NULL\n                     OR (a.top_at, a.top_ext) > (c.last_message_at, c.last_message_external_id) THEN a.top_id ELSE c.last_message_id END,\n                 last_message_external_id = CASE WHEN c.last_message_at IS NULL\n                     OR (a.top_at, a.top_ext) > (c.last_message_at, c.last_message_external_id) THEN a.top_ext ELSE c.last_message_external_id END,\n                 last_message_at = CASE WHEN c.last_message_at IS NULL\n                     OR (a.top_at, a.top_ext) > (c.last_message_at, c.last_message_external_id) THEN a.top_at ELSE c.last_message_at END,\n                 updated_at = now()\n             FROM agg a\n             WHERE c.id = a.conversation_id RETURNING c.id, c.channel_id, c.external_conversation_id,\n                     (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS \"external_customer_id!\",\n                     c.last_message_at, c.last_message_external_id,\n                     (SELECT CASE WHEN content = '' AND attachments <> '[]' THEN '[Hình ảnh]' ELSE content END\n                      FROM messages WHERE id = c.last_message_id) AS last_message_preview,\n                     c.unread_count, c.updated_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "channel_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "external_conversation_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "external_conversation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "external_customer_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "last_message_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "last_message_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "last_message_external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "last_message_external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "last_message_preview",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "unread_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "unread_count"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8Array",
+        "TimestamptzArray",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      true,
+      true,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "3a925e0ee69b87b5e5d70303ef7e8c236e0b9199ab1c6e3f4033258eec6fa733"
+}

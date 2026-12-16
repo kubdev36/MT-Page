@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Utc};
 use contracts::{ConversationDto, MessageDto, MessageEnvelope, MessageState, RealtimeEvent};
-use sqlx::PgPool;
+use sqlx::{PgPool, types::Json};
 
 
 /// The POC has a single mock reader.
@@ -58,8 +58,8 @@ pub async fn persist_one_at(
     // The unique key is the business-level dedup: a duplicate returns no row.
     let inserted = sqlx::query!(
         "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,
-                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at)
-         VALUES ($1, $2, $3, $4, 'inbound', $5, $6, $7, $8, $9, $10, $11)
+                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at, attachments)
+         VALUES ($1, $2, $3, $4, 'inbound', $5, $6, $7, $8, $9, $10, $11, $12)
          ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING
          RETURNING id, persisted_at",
         env.channel_id,
@@ -73,6 +73,7 @@ pub async fn persist_one_at(
         env.trace_id,
         env.raw_payload,
         picked_at,
+        Json(env.attachment_dtos()) as _,
     )
     .fetch_optional(&mut *tx)
     .await?;
@@ -83,6 +84,7 @@ pub async fn persist_one_at(
         return Ok(PersistOutcome { inserted: false, message_id: None, conversation_id });
     };
     let (message_id, persisted_at) = (row.id, row.persisted_at);
+    crate::media::insert_pending(&mut tx, &[(message_id, env)]).await?;
 
     // Unread +1 unless below the read watermark; last message only moves forward by (sent_at, external_message_id).
     // All SET expressions see the OLD row values, so the CASE conditions are consistent.
@@ -150,6 +152,7 @@ pub(crate) fn persisted_event(
             sender_id: env.external_customer_id.clone(),
             direction: "inbound".to_string(),
             content: env.content.clone(),
+            attachments: env.attachment_dtos(),
             sent_at: env.sent_at,
             received_at: env.received_at,
             persisted_at: Some(persisted_at),

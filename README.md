@@ -15,6 +15,11 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 - Thử lại tự động khi nền tảng lỗi tạm thời (1, 2, 4 … 30 s, tối đa `OUTBOUND_MAX_ATTEMPTS` lần); lỗi 4xx thì đánh dấu lỗi ngay; nhân viên bấm "Thử lại" để gửi lại tin lỗi.
 - Giữ thứ tự trong từng hội thoại: tin sau chỉ được gửi khi tin trước đã gửi xong hoặc đã lỗi hẳn.
 
+**Ảnh (cả hai chiều):** JPEG, PNG, GIF, WebP, tối đa 10 MB mỗi ảnh, 10 ảnh mỗi tin.
+
+- Nhận: webhook mang URL ảnh. Việc tải ảnh được ghi cùng transaction với tin, rồi worker chép ảnh về `MEDIA_DIR` (link của nền tảng thường hết hạn). Nền tảng lỗi tạm thời thì tải lại, tối đa khoảng 20 phút. Không tải được ảnh thì tin vẫn còn, UI báo "Không tải được ảnh".
+- Gửi: UI tải ảnh lên API, rồi gửi tin kèm mã ảnh. Worker đẩy ảnh sang nền tảng trước, sau đó mới gửi tin.
+
 ## Yêu cầu
 
 Docker Desktop, Rust stable (≥ 1.85, edition 2024), PowerShell hoặc bash.
@@ -55,7 +60,7 @@ Tin trả lời có chứa `#reject` sẽ bị nền tảng giả từ chối (4
 | `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, chạy API, worker và nền tảng giả ở nền. Log ghi ở `backend\logs\` |
 | `scripts\stop-all.ps1` | Tắt API, worker và nền tảng giả |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
-| `tests\run-all.ps1` | Chạy toàn bộ T01–T21. Xem [tests/README.md](tests/README.md) |
+| `tests\run-all.ps1` | Chạy toàn bộ T01–T22. Xem [tests/README.md](tests/README.md) |
 | `tests\load\bench-stages.ps1` | Đo độ trễ từng chặng và tải PG. Kết quả CSV ở `backend\runs\`. Các script đo khác xem [tests/README.md](tests/README.md) |
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
@@ -64,12 +69,14 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 
 | Endpoint | Mô tả |
 |---|---|
-| `POST /webhooks/mock` | Nhận tin giả. 200 = đã vào hàng đợi bền (`duplicate: true` nếu trùng); 400 sai dữ liệu; 403 kênh ngoài phạm vi; 503 PG lỗi, gửi lại |
+| `POST /webhooks/mock` | Nhận tin giả. 200 = đã vào hàng đợi bền (`duplicate: true` nếu trùng); 400 sai dữ liệu; 403 kênh ngoài phạm vi; 503 PG lỗi, gửi lại. Ảnh: `"attachments":[{"type":"image","url":"…"}]`, khi đó `content` được để trống |
 | `GET /conversations?channels=&before=&limit=` | Danh sách hội thoại, mới nhất trước, phân trang bằng cursor (mặc định 50, tối đa 200 mỗi trang). Trang đầu có thêm hội thoại chưa ghi xong DB (id âm) |
 | `GET /conversations/unread-count?channels=` | Số hội thoại có tin chưa đọc (gồm cả hội thoại chỉ đang có tin pending), cho bộ đếm trên thanh trên cùng |
 | `GET /conversations/{id}/messages?before=&limit=` | Lịch sử tin, phân trang bằng cursor |
 | `POST /conversations/{id}/read` | Đánh dấu đã đọc |
-| `POST /conversations/{id}/messages` | Trả lời. Body `{"clientMessageId","content"}`. 201 = đã lưu, đang gửi; 200 = mã tin này đã lưu trước đó (bấm 2 lần, client gửi lại); 409 = hội thoại chưa ghi xong DB, thử lại sau; 503 = gửi lại với cùng `clientMessageId` |
+| `POST /conversations/{id}/messages` | Trả lời. Body `{"clientMessageId","content","attachmentIds"?}`; `content` được để trống khi có ảnh. 201 = đã lưu, đang gửi; 200 = mã tin này đã lưu trước đó (bấm 2 lần, client gửi lại); 409 = hội thoại chưa ghi xong DB, thử lại sau; 503 = gửi lại với cùng `clientMessageId` |
+| `POST /conversations/{id}/media` | Tải ảnh lên để trả lời; body là nội dung file ảnh. 201 `{"id"}`, dùng cho **một** tin qua `attachmentIds`. 409 hội thoại chưa ghi xong DB; 413 quá 10 MB; 415 không phải JPEG/PNG/GIF/WebP (xét theo nội dung file, không theo tên) |
+| `GET /media/{id}?channels=` | Nội dung ảnh. 404 = chưa tải xong, thử lại sau; 410 = không tải được từ nền tảng |
 | `POST /messages/{id}/retry` | Gửi lại một tin trả lời bị lỗi ("Thử lại"). Bấm 2 lần không sao |
 | `GET /ws?channels=` | WebSocket: `hello`, `message.pending`, `message.persisted`, `message.updated` (trạng thái gửi), `resync` |
 
@@ -77,11 +84,11 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 
 | Lệnh | Mô tả |
 |---|---|
-| `send --run X --count N --rate R [--conversations C] [--dup-each K] [--shuffle] [--demo]` | Gửi webhook; ghi ID nhận 200 vào `runs/X/accepted.txt`. `--demo`: nội dung tin mẫu dễ đọc |
+| `send --run X --count N --rate R [--conversations C] [--dup-each K] [--shuffle] [--demo] [--image-every K]` | Gửi webhook; ghi ID nhận 200 vào `runs/X/accepted.txt`. `--demo`: nội dung tin mẫu dễ đọc. `--image-every K`: cứ K tin có một tin kèm ảnh (một nửa không có chữ) |
 | `listen --run X [--seconds S] [--expect N] [--disconnect-after N]` | Client WebSocket giống UI: upsert theo key, pending không bao giờ đè persisted, resync qua REST. Ghi `runs/X/ws.csv` |
 | `verify --run X [--reads]` | Chờ hàng đợi rỗng, so tập ID với DB, kiểm tra outbox, unread, tin cuối, DLQ. Độ trễ lưu tính đến lúc COMMIT thật. `--reads`: trong lúc chạy có người đánh dấu đã đọc, nên chỉ yêu cầu unread không vượt số tin |
 | `stages --run X` | Tách độ trễ theo chặng: enqueue → chờ hàng đợi → chờ gom lô → ghi DB → outbox → WebSocket |
-| `platform [--fail-rate P] [--lost-response-rate P] [--latency-ms N]` | Nền tảng giả nhận tin trả lời (cổng 3002). Chống trùng theo `Idempotency-Key`. `GET /deliveries` xem khách đã nhận gì; `POST /admin/config` đổi hành vi |
+| `platform [--fail-rate P] [--lost-response-rate P] [--latency-ms N]` | Nền tảng giả nhận tin trả lời (cổng 3002). Chống trùng theo `Idempotency-Key`. `GET /deliveries` xem khách đã nhận gì; `GET /images/{tên}` là ảnh khách gửi, `POST /media` nhận ảnh của nhân viên; `POST /admin/config` đổi hành vi |
 | `reply --run X --count N [--tag T] [--dup-each K] [--reject-every N] [--demo]` | Gửi tin trả lời qua API như UI, vào các hội thoại của run X; lỗi mạng/503 thì gửi lại cùng mã tin |
 | `verify-out --run X [--tag T] [--expect-failed N]` | Chờ gửi xong, đối chiếu DB với nền tảng: đủ tin, mỗi khách nhận đúng 1 lần, đúng thứ tự từng hội thoại |
 
@@ -143,10 +150,12 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `WORKER_CONCURRENCY` | `100` | Số job xử lý đồng thời trong 1 worker. Không được lớn hơn `QUEUE_FETCH_BATCH`, nếu không worker Apalis có thể treo |
 | `BATCH_SIZE` / `FLUSH_INTERVAL_MS` / `BATCH_MAX_BYTES` | 100 / 200 / 1 MiB | Một lô được ghi khi đạt giới hạn nào trước. `FLUSH_INTERVAL_MS=0` = flush thích ứng (ghi ngay khi không còn tin chờ) |
 | `PLATFORM_URL` | `http://127.0.0.1:3002` | Nơi worker gửi tin trả lời (`POST /send`). Mặc định là nền tảng giả `mtm-sim platform` |
-| `PLATFORM_TIMEOUT_MS` | `5000` | Thời gian chờ một lần gửi. Tối đa 20000, vì sau 30 s việc gửi bị coi là bỏ dở và được nhận lại |
+| `PLATFORM_TIMEOUT_MS` | `5000` | Thời gian chờ một lần gửi, gồm cả đẩy ảnh. Tối đa 20000, vì sau 30 s việc gửi bị coi là bỏ dở và được nhận lại |
 | `OUTBOUND_MAX_ATTEMPTS` | `10` | Số lần gửi khi nền tảng lỗi tạm thời (5xx, 408, 429, timeout), cách nhau 1, 2, 4 … 30 s (tổng khoảng 3 phút). Hết lượt thì tin thành "Gửi lỗi". Lỗi 4xx khác: lỗi ngay, không thử lại |
 | `OUTBOUND_BATCH` | `64` | Số tin trả lời gửi song song mỗi lượt (mỗi hội thoại tối đa 1 tin, để giữ thứ tự) |
 | `OUTBOUND_POLL_MS` | `200` | Worker tìm tin cần gửi ít nhất mỗi khoảng này (API còn đánh thức qua Redis ngay khi có tin) |
+| `MEDIA_DIR` | `media` | Thư mục chứa ảnh (tính từ thư mục chạy, tức `backend/media`). API và worker phải dùng **cùng một** thư mục |
+| `MEDIA_ALLOWED_HOSTS` | `127.0.0.1:3002` | Các `host` hoặc `host:cổng` mà worker được phép tải ảnh về. URL nằm trong webhook nên không được gọi tùy ý vào mạng nội bộ |
 | `FAULT_SLEEP_AFTER_SEND_MS` | (trống) | **Chỉ để test T19**: worker ngủ sau khi nền tảng nhận tin, trước khi ghi "đã gửi" |
 
 ## Cấu trúc
@@ -169,13 +178,14 @@ POC-MTPAGE/
 │   │   ├── domain/             # quy tắc nghiệp vụ không IO (validate tin đến, tin trả lời)
 │   │   ├── contracts/          # DTO, envelope, event (không IO)
 │   │   ├── database/           # pool PG, ghi tin, đọc hội thoại, outbox, tin trả lời (outbound)
+│   │   ├── media/              # kho ảnh trên đĩa, nhận dạng loại ảnh
 │   │   ├── queue/              # apalis-postgres + các quy tắc ADR-001
 │   │   ├── realtime/           # Redis Pub/Sub: publisher (worker), subscriber và hub (api)
 │   │   └── common/             # config, logging
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify, nền tảng giả, gửi trả lời
 ├── tests/
 │   ├── load/                   # T01, T07, các script đo hiệu năng
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời)
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh)
 ├── scripts/                    # start-all, stop-all, reset-db
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docker-compose.yml

@@ -1,10 +1,14 @@
+use std::collections::HashSet;
+
 use chrono::{DateTime, Utc};
-use contracts::MockWebhookRequest;
+use contracts::{InboundAttachment, MockWebhookRequest};
 
 pub const MAX_ID_LEN: usize = 128;
 pub const MAX_CONTENT_CHARS: usize = 4000;
 /// Tolerated clock skew between platform and server.
 pub const MAX_FUTURE_SKEW_MINUTES: i64 = 5;
+pub const MAX_ATTACHMENTS: usize = 10;
+pub const MAX_URL_LEN: usize = 2048;
 
 /// `Err` is a human-readable reason, returned as HTTP 400.
 pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Result<(), String> {
@@ -27,9 +31,13 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
             return Err(format!("{name} contains control characters"));
         }
     }
-    if input.content.trim().is_empty() {
-        return Err("content must not be empty".to_string());
+    if input.content.trim().is_empty() && input.attachments.is_empty() {
+        return Err("content must not be empty without an attachment".to_string());
     }
+    if input.attachments.len() > MAX_ATTACHMENTS {
+        return Err(format!("more than {MAX_ATTACHMENTS} attachments"));
+    }
+    input.attachments.iter().try_for_each(validate_url)?;
     if input.content.chars().count() > MAX_CONTENT_CHARS {
         return Err(format!("content longer than {MAX_CONTENT_CHARS} characters"));
     }
@@ -39,19 +47,35 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
     Ok(())
 }
 
+/// Form only. Whether the host may be contacted is decided by the worker (`MEDIA_ALLOWED_HOSTS`): a refused
+/// image must not make us refuse the customer's message.
+fn validate_url(a: &InboundAttachment) -> Result<(), String> {
+    let http = a.url.starts_with("http://") || a.url.starts_with("https://");
+    if !http || a.url.len() > MAX_URL_LEN || a.url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(format!("attachment url must be http(s), at most {MAX_URL_LEN} bytes, without spaces"));
+    }
+    Ok(())
+}
+
 pub const MAX_REPLY_CHARS: usize = 2000;
 /// Client message ids: 8..=64 of `[A-Za-z0-9_-]` (a UUID fits).
 pub const CLIENT_ID_LEN: std::ops::RangeInclusive<usize> = 8..=64;
 
 /// `Err` is a human-readable reason, returned as HTTP 400.
-pub fn validate_reply(client_message_id: &str, content: &str) -> Result<(), String> {
+pub fn validate_reply(client_message_id: &str, content: &str, attachment_ids: &[String]) -> Result<(), String> {
     if !CLIENT_ID_LEN.contains(&client_message_id.len())
         || !client_message_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
         return Err("clientMessageId must be 8-64 characters of A-Z, a-z, 0-9, '-' or '_'".to_string());
     }
-    if content.trim().is_empty() {
-        return Err("content must not be empty".to_string());
+    if content.trim().is_empty() && attachment_ids.is_empty() {
+        return Err("content must not be empty without an attachment".to_string());
+    }
+    if attachment_ids.len() > MAX_ATTACHMENTS {
+        return Err(format!("more than {MAX_ATTACHMENTS} attachments"));
+    }
+    if attachment_ids.iter().collect::<HashSet<_>>().len() != attachment_ids.len() {
+        return Err("attachmentIds must be distinct".to_string());
     }
     if content.chars().count() > MAX_REPLY_CHARS {
         return Err(format!("content longer than {MAX_REPLY_CHARS} characters"));
@@ -62,14 +86,33 @@ pub fn validate_reply(client_message_id: &str, content: &str) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use contracts::AttachmentKind;
 
     #[test]
     fn reply_validation() {
-        assert!(validate_reply("0b8f2c1e-6f1a-4c55-9d3e-1f2a3b4c5d6e", "Dạ shop còn hàng ạ").is_ok());
-        assert!(validate_reply("short", "x").is_err());
-        assert!(validate_reply("has space in it", "x").is_err());
-        assert!(validate_reply("abcdefgh", "   ").is_err());
-        assert!(validate_reply("abcdefgh", &"x".repeat(MAX_REPLY_CHARS + 1)).is_err());
+        assert!(validate_reply("0b8f2c1e-6f1a-4c55-9d3e-1f2a3b4c5d6e", "Dạ shop còn hàng ạ", &[]).is_ok());
+        assert!(validate_reply("short", "x", &[]).is_err());
+        assert!(validate_reply("has space in it", "x", &[]).is_err());
+        assert!(validate_reply("abcdefgh", "   ", &[]).is_err());
+        assert!(validate_reply("abcdefgh", &"x".repeat(MAX_REPLY_CHARS + 1), &[]).is_err());
+        assert!(validate_reply("abcdefgh", "", &["a".into()]).is_ok());
+        assert!(validate_reply("abcdefgh", "", &["a".into(), "a".into()]).is_err());
+    }
+
+    #[test]
+    fn image_without_text_is_accepted_and_its_url_is_checked() {
+        let with_url = |url: &str| MockWebhookRequest {
+            content: String::new(),
+            attachments: vec![InboundAttachment { kind: AttachmentKind::Image, url: url.into() }],
+            ..sample()
+        };
+        assert!(validate_inbound(&with_url("http://127.0.0.1:3002/images/a.png"), Utc::now()).is_ok());
+        for bad in ["", "file:///etc/passwd", "ftp://x/a.png", "http://x/a b.png", "javascript:alert(1)"] {
+            assert!(validate_inbound(&with_url(bad), Utc::now()).is_err(), "{bad}");
+        }
+        let mut many = with_url("http://x/a.png");
+        many.attachments = vec![many.attachments[0].clone(); MAX_ATTACHMENTS + 1];
+        assert!(validate_inbound(&many, Utc::now()).is_err());
     }
 
     fn sample() -> MockWebhookRequest {
@@ -81,6 +124,7 @@ mod tests {
             conversation_id: "conv-1".into(),
             content: "Shop ơi".into(),
             sent_at: Utc::now(),
+            attachments: Vec::new(),
         }
     }
 

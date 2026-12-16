@@ -10,12 +10,21 @@ export type MessageDto = {
   senderId: string;
   direction: "inbound" | "outbound";
   content: string;
+  /** Absent from a backend older than images. */
+  attachments?: AttachmentDto[];
   sentAt: string;
   receivedAt: string;
   persistedAt: string | null;
   state: "pending" | "persisted" | "failed";
   traceId: string;
   delivery?: DeliveryDto;
+};
+
+export type AttachmentDto = {
+  id: string;
+  type: "image";
+  /** Object URL of a picked file, only in a reply the server has not stored yet. */
+  localUrl?: string;
 };
 
 export type DeliveryDto = {
@@ -97,14 +106,31 @@ export const api = {
   markRead: (conversationId: number) =>
     http<ConversationDto>(`/conversations/${conversationId}/read?${scope()}`, { method: "POST" }),
   /** Agent reply. Idempotent on clientMessageId: retry with the same id after any error. */
-  sendReply: (conversationId: number, clientMessageId: string, content: string) =>
+  sendReply: (conversationId: number, clientMessageId: string, content: string, attachmentIds: string[]) =>
     http<MessageDto>(`/conversations/${conversationId}/messages?${scope()}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clientMessageId, content }),
+      body: JSON.stringify({ clientMessageId, content, ...(attachmentIds.length > 0 && { attachmentIds }) }),
+    }),
+  uploadImage: (conversationId: number, file: File) =>
+    http<{ id: string }>(`/conversations/${conversationId}/media?${scope()}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
     }),
   retryReply: (messageId: number) => http<MessageDto>(`/messages/${messageId}/retry?${scope()}`, { method: "POST" }),
 };
+
+/** Same limits as the API (media::MAX_IMAGE_BYTES, domain::MAX_ATTACHMENTS, media::image_content_type). */
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_IMAGES = 10;
+export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+
+export const mediaUrl = (id: string, attempt = 0) =>
+  `/api/media/${encodeURIComponent(id)}?${scope()}${attempt > 0 ? `&try=${attempt}` : ""}`;
+
+/** Must match the backend's contracts::message_preview. */
+export const messagePreview = (m: MessageDto) => (m.content === "" && m.attachments?.length ? "[Hình ảnh]" : m.content);
 
 /** Same order as the backend: last_message_at DESC, id DESC. */
 export function sortConversations(list: ConversationDto[]): ConversationDto[] {

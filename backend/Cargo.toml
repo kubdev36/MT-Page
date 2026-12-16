@@ -5,6 +5,7 @@ members = [
     "crates/contracts",
     "crates/domain",
     "crates/database",
+    "crates/media",
     "crates/queue",
     "crates/realtime",
     "crates/api",
@@ -23,6 +24,7 @@ common = { path = "crates/common" }
 contracts = { path = "crates/contracts" }
 database = { path = "crates/database" }
 domain = { path = "crates/domain" }
+media = { path = "crates/media" }
 queue = { path = "crates/queue" }
 realtime = { path = "crates/realtime" }
 

@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
-use contracts::{ConversationDto, MessageEnvelope};
-use sqlx::PgPool;
+use contracts::{AttachmentDto, ConversationDto, MessageEnvelope};
+use sqlx::{PgPool, types::Json};
 
 use crate::ingest::{DEFAULT_READER, PersistOutcome, persisted_event};
 
@@ -94,15 +94,16 @@ pub async fn persist_batch_at(
     let m_sent: Vec<DateTime<Utc>> = unique.iter().map(|&i| envs[i].sent_at).collect();
     let m_received: Vec<DateTime<Utc>> = unique.iter().map(|&i| envs[i].received_at).collect();
     let m_raw: Vec<serde_json::Value> = unique.iter().map(|&i| envs[i].raw_payload.clone()).collect();
+    let m_attachments: Vec<Json<Vec<AttachmentDto>>> = unique.iter().map(|&i| Json(envs[i].attachment_dtos())).collect();
     let m_picked: Vec<Option<DateTime<Utc>>> = unique.iter().map(|&i| picked_at.get(i).copied()).collect();
     let inserted_rows = sqlx::query!(
         "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,
-                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at)
-         SELECT ch, ext, conv, sender, 'inbound', content, sent, received, source, trace, raw, picked
+                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at, attachments)
+         SELECT ch, ext, conv, sender, 'inbound', content, sent, received, source, trace, raw, picked, att
          FROM UNNEST($1::text[], $2::text[], $3::int8[], $4::text[], $5::text[],
                      $6::timestamptz[], $7::timestamptz[], $8::text[], $9::text[], $10::jsonb[],
-                     $11::timestamptz[])
-              AS t(ch, ext, conv, sender, content, sent, received, source, trace, raw, picked)
+                     $11::timestamptz[], $12::jsonb[])
+              AS t(ch, ext, conv, sender, content, sent, received, source, trace, raw, picked, att)
          ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING
          RETURNING id, channel_id, external_message_id, persisted_at",
         &pick(|e| e.channel_id.clone()),
@@ -116,6 +117,7 @@ pub async fn persist_batch_at(
         &pick(|e| e.trace_id.clone()),
         &m_raw,
         &m_picked as &[Option<DateTime<Utc>>],
+        &m_attachments as &[Json<Vec<AttachmentDto>>],
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -128,6 +130,9 @@ pub async fn persist_batch_at(
     }
 
     if !new_rows.is_empty() {
+        let stored: Vec<(i64, &MessageEnvelope)> = new_rows.iter().map(|(&i, &(id, _))| (id, &envs[i])).collect();
+        crate::media::insert_pending(&mut tx, &stored).await?;
+
         // Aggregated per conversation over the NEW messages only.
         let mut a_conv = Vec::with_capacity(new_rows.len());
         let mut a_msg = Vec::with_capacity(new_rows.len());

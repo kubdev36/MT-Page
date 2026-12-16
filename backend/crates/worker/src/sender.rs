@@ -5,8 +5,10 @@
 use std::{sync::Arc, time::Duration};
 
 use common::AppConfig;
-use contracts::{PlatformSendRequest, PlatformSendResponse};
+use contracts::{PlatformAttachment, PlatformSendRequest, PlatformSendResponse, PlatformUploadResponse};
 use database::outbound::{self, OutboundJob};
+use media::MediaStore;
+use serde::de::DeserializeOwned;
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
 
@@ -18,6 +20,10 @@ const MAX_ERROR_CHARS: usize = 300;
 pub struct Sender {
     pool: PgPool,
     http: reqwest::Client,
+    media: MediaStore,
+    /// Image upload plus send. Keeps the whole attempt below the claim timeout.
+    timeout: Duration,
+    upload_url: String,
     send_url: String,
     claimer: String,
     max_attempts: i32,
@@ -38,6 +44,9 @@ impl Sender {
         Ok(Self {
             pool,
             http,
+            media: MediaStore::new(&cfg.media_dir),
+            timeout: cfg.platform_timeout,
+            upload_url: format!("{}/media", cfg.platform_url.trim_end_matches('/')),
             send_url: format!("{}/send", cfg.platform_url.trim_end_matches('/')),
             claimer: queue::unique_worker_name("sender"),
             max_attempts: cfg.outbound_max_attempts,
@@ -96,7 +105,9 @@ impl Sender {
     async fn deliver(&self, job: OutboundJob) {
         let started = std::time::Instant::now();
         let key = job.message_key();
-        let result = self.send(&job, &key).await;
+        let result = tokio::time::timeout(self.timeout, self.send(&job, &key))
+            .await
+            .unwrap_or_else(|_| Err(SendError::Transient("timed out".to_string())));
         let duration_ms = started.elapsed().as_millis() as u64;
         let recorded = match &result {
             Ok(provider_id) => {
@@ -136,36 +147,46 @@ impl Sender {
     }
 
     async fn send(&self, job: &OutboundJob, key: &str) -> Result<String, SendError> {
+        // Uploaded again on every attempt: only the message itself is deduplicated by the platform.
+        let mut attachments = Vec::with_capacity(job.attachments.len());
+        for a in job.attachments.iter() {
+            attachments.push(PlatformAttachment { kind: a.kind, media_id: self.upload(&a.id).await? });
+        }
         let body = PlatformSendRequest {
             channel_id: job.channel_id.clone(),
             conversation_id: job.external_conversation_id.clone(),
             recipient_id: job.recipient_id.clone(),
             content: job.content.clone(),
+            attachments,
         };
-        let resp = self
-            .http
-            .post(&self.send_url)
-            .header("Idempotency-Key", key)
-            .header("X-Trace-Id", &job.trace_id)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| SendError::Transient(short(format!("request failed: {e}"))))?;
-        let status = resp.status();
-        if status.is_success() {
-            let ok: PlatformSendResponse = resp
-                .json()
-                .await
-                .map_err(|e| SendError::Transient(short(format!("invalid platform answer: {e}"))))?;
-            return Ok(ok.provider_message_id);
-        }
-        let text = resp.text().await.unwrap_or_default();
-        let msg = short(format!("HTTP {}: {}", status.as_u16(), text.trim()));
-        if status.is_server_error() || status.as_u16() == 408 || status.as_u16() == 429 {
-            Err(SendError::Transient(msg))
-        } else {
-            Err(SendError::Permanent(msg))
-        }
+        let request =
+            self.http.post(&self.send_url).header("Idempotency-Key", key).header("X-Trace-Id", &job.trace_id).json(&body);
+        Ok(call::<PlatformSendResponse>(request).await?.provider_message_id)
+    }
+
+    async fn upload(&self, media_id: &str) -> Result<String, SendError> {
+        let bytes = self.media.read(media_id).await.map_err(|e| {
+            let msg = short(format!("cannot read image {media_id}: {e}"));
+            if e.kind() == std::io::ErrorKind::NotFound { SendError::Permanent(msg) } else { SendError::Transient(msg) }
+        })?;
+        let content_type = media::image_content_type(&bytes).unwrap_or("application/octet-stream");
+        let request = self.http.post(&self.upload_url).header("Content-Type", content_type).body(bytes);
+        Ok(call::<PlatformUploadResponse>(request).await?.media_id)
+    }
+}
+
+async fn call<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, SendError> {
+    let resp = request.send().await.map_err(|e| SendError::Transient(short(format!("request failed: {e}"))))?;
+    let status = resp.status();
+    if status.is_success() {
+        return resp.json().await.map_err(|e| SendError::Transient(short(format!("invalid platform answer: {e}"))));
+    }
+    let text = resp.text().await.unwrap_or_default();
+    let msg = short(format!("HTTP {}: {}", status.as_u16(), text.trim()));
+    if status.is_server_error() || status.as_u16() == 408 || status.as_u16() == 429 {
+        Err(SendError::Transient(msg))
+    } else {
+        Err(SendError::Permanent(msg))
     }
 }
 

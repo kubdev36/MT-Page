@@ -1,11 +1,11 @@
 //! Agent replies (ADR-009). `POST /conversations/{id}/messages`:
 //! - 201 stored, `sending`; 200 same `clientMessageId` already stored.
-//! - 400 invalid, 403 out of scope, 404 unknown conversation.
+//! - 400 invalid or an image that cannot be used, 403 out of scope, 404 unknown conversation.
 //! - 409 conversation still provisional: retry shortly.
 //! - 503 DB unavailable: retry with the SAME `clientMessageId`.
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
-use contracts::SendReplyRequest;
+use contracts::{AttachmentDto, AttachmentKind, SendReplyRequest};
 use database::outbound::{self, CreateReply, RetryReply};
 use serde::Deserialize;
 
@@ -37,16 +37,15 @@ async fn send_reply(
         Ok(v) => v,
         Err(e) => return bad_request(format!("invalid body: {e}")),
     };
-    if let Err(e) = domain::validate_reply(&input.client_message_id, &input.content) {
+    if let Err(e) = domain::validate_reply(&input.client_message_id, &input.content, &input.attachment_ids) {
         return bad_request(e);
     }
     let conversation_id = path.into_inner();
     if conversation_id < 0 {
-        return HttpResponse::Conflict().json(serde_json::json!({
-            "error": "conversation is not stored yet, retry shortly",
-            "retryable": true
-        }));
+        return not_stored_yet();
     }
+    let attachments: Vec<AttachmentDto> =
+        input.attachment_ids.into_iter().map(|id| AttachmentDto { id, kind: AttachmentKind::Image }).collect();
 
     match common::timing::pg(outbound::create_reply(
         &state.pg,
@@ -54,6 +53,7 @@ async fn send_reply(
         conversation_id,
         &input.client_message_id,
         &input.content,
+        &attachments,
         &trace_id,
     ))
     .await
@@ -70,6 +70,7 @@ async fn send_reply(
             HttpResponse::Ok().json(message)
         }
         Ok(CreateReply::NotFound) => not_found(),
+        Ok(CreateReply::InvalidAttachment) => bad_request("an image is unknown or was already sent".to_string()),
         Err(e) => db_error("reply.store", e),
     }
 }
@@ -90,6 +91,13 @@ async fn retry_reply(state: web::Data<AppState>, path: web::Path<i64>, q: web::Q
         Ok(RetryReply::NotFound) => HttpResponse::NotFound().json(serde_json::json!({ "error": "reply not found in your scope" })),
         Err(e) => db_error("reply.retry", e),
     }
+}
+
+pub(crate) fn not_stored_yet() -> HttpResponse {
+    HttpResponse::Conflict().json(serde_json::json!({
+        "error": "conversation is not stored yet, retry shortly",
+        "retryable": true
+    }))
 }
 
 fn bad_request(error: String) -> HttpResponse {

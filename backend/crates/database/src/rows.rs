@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
-use contracts::{ConversationDto, DeliveryDto, DeliveryStatus, MessageDto, MessageState, message_key};
+use contracts::{AttachmentDto, ConversationDto, DeliveryDto, DeliveryStatus, MessageDto, MessageState, message_key};
+use sqlx::types::Json;
 
 #[derive(Debug)]
 pub struct ConversationRow {
@@ -40,6 +41,7 @@ pub struct MessageRow {
     pub sender_id: String,
     pub direction: String,
     pub content: String,
+    pub attachments: Json<Vec<AttachmentDto>>,
     pub sent_at: DateTime<Utc>,
     pub received_at: DateTime<Utc>,
     pub persisted_at: DateTime<Utc>,
@@ -77,6 +79,7 @@ impl From<MessageRow> for MessageDto {
             sender_id: r.sender_id,
             direction: r.direction,
             content: r.content,
+            attachments: r.attachments.0,
             sent_at: r.sent_at,
             received_at: r.received_at,
             persisted_at: Some(r.persisted_at),

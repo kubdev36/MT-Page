@@ -5,6 +5,7 @@ mod batch;
 mod cleanup;
 mod dispatcher;
 mod ingest;
+mod media;
 mod sender;
 mod wakeup;
 mod watchdog;
@@ -59,6 +60,7 @@ async fn main() -> Result<()> {
     let redis_for_sender = redis.clone();
     tokio::spawn(dispatcher::run(pool.clone(), redis, outbox_notify, shutdown_rx.clone()));
     tokio::spawn(cleanup::run(pool.clone(), cfg.clone(), shutdown_rx.clone()));
+    tokio::spawn(media::Downloader::new(pool.clone(), &cfg)?.run(shutdown_rx.clone()));
 
     // Agent replies (ADR-009): woken over Redis, polls as a fallback when a hint is lost.
     let fault_sleep_after_send = std::env::var("FAULT_SLEEP_AFTER_SEND_MS")
@@ -147,10 +149,10 @@ async fn run_instance(
     // Graceful stop re-enqueues claimed-but-unstarted jobs; a killed process relies on the orphan timeout.
     let stop_ctx = ctx.clone();
     let stopper = tokio::spawn(async move {
-        if shutdown.wait_for(|stop| *stop).await.is_ok() {
-            if let Err(e) = stop_ctx.stop() {
-                tracing::error!(stage = "shutdown", error = ?e, "stop failed");
-            }
+        if shutdown.wait_for(|stop| *stop).await.is_ok()
+            && let Err(e) = stop_ctx.stop()
+        {
+            tracing::error!(stage = "shutdown", error = ?e, "stop failed");
         }
     });
 

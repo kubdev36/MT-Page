@@ -20,7 +20,8 @@ macro_rules! select_conversations {
                     c.external_conversation_id AS "external_conversation_id!",
                     cu.external_customer_id AS "external_customer_id!",
                     c.last_message_at AS "last_message_at?", c.last_message_external_id AS "last_message_external_id?",
-                    m.content AS "last_message_preview?",
+                    CASE WHEN m.content = '' AND m.attachments <> '[]' THEN '[Hình ảnh]' ELSE m.content END
+                        AS "last_message_preview?",
                     c.unread_count AS "unread_count!", c.updated_at AS "updated_at!"
              FROM conversations c
              JOIN customers cu ON cu.id = c.customer_id

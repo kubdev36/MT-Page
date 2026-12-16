@@ -6,6 +6,15 @@ import { upsertTimeline } from "./realtime";
 
 const CLIENT_RETRIES = 4;
 
+/** `url` = object URL of the file, for the preview. */
+export type PickedImage = { file: File; url: string };
+
+/** Images of replies the server has not stored yet, by clientMessageId, with the upload id once uploaded. */
+const unsentImages = new Map<string, (PickedImage & { id?: string })[]>();
+
+/** Replies of one conversation are stored one at a time, so a text cannot overtake an image still uploading. */
+const queues = new Map<number, Promise<void>>();
+
 /**
  * Shows a local bubble at once, then POSTs with a clientMessageId generated ONCE: every retry (network error,
  * 409, 503, or "Thử lại") reuses the SAME id, so the server stores the reply once whatever happens.
@@ -14,14 +23,32 @@ export async function sendReply(
   qc: QueryClient,
   conversation: ConversationDto,
   content: string,
+  images: PickedImage[] = [],
   clientMessageId: string = crypto.randomUUID(),
 ) {
+  if (images.length > 0) unsentImages.set(clientMessageId, images);
   const local = localReply(conversation, clientMessageId, content);
   upsertTimeline(qc, conversation.id, local);
+
+  const turn = (queues.get(conversation.id) ?? Promise.resolve()).then(() =>
+    storeReply(qc, conversation, local, clientMessageId),
+  );
+  queues.set(conversation.id, turn);
+  await turn;
+  if (queues.get(conversation.id) === turn) queues.delete(conversation.id);
+}
+
+/** Never rejects: a failure is shown on the bubble. */
+async function storeReply(qc: QueryClient, conversation: ConversationDto, local: MessageDto, clientMessageId: string) {
+  const images = unsentImages.get(clientMessageId) ?? [];
   for (let attempt = 0; ; attempt++) {
     try {
-      const stored = await api.sendReply(conversation.id, clientMessageId, content);
+      const ids: string[] = [];
+      for (const image of images) ids.push((image.id ??= (await api.uploadImage(conversation.id, image.file)).id));
+      const stored = await api.sendReply(conversation.id, clientMessageId, local.content, ids);
       upsertTimeline(qc, conversation.id, stored);
+      unsentImages.delete(clientMessageId);
+      for (const image of images) URL.revokeObjectURL(image.url);
       return;
     } catch (e) {
       const retryable = e instanceof HttpError && e.retryable;
@@ -40,7 +67,8 @@ export async function sendReply(
 /** Not stored yet -> post again with the same id; stored -> ask the server to resend. */
 export async function retryReply(qc: QueryClient, conversation: ConversationDto, m: MessageDto) {
   if (m.id == null) {
-    await sendReply(qc, conversation, m.content, m.externalMessageId.replace(/^out-/, ""));
+    const clientMessageId = m.externalMessageId.replace(/^out-/, "");
+    await sendReply(qc, conversation, m.content, unsentImages.get(clientMessageId), clientMessageId);
     return;
   }
   try {
@@ -63,6 +91,7 @@ function localReply(c: ConversationDto, clientMessageId: string, content: string
     senderId: "agent",
     direction: "outbound",
     content,
+    attachments: (unsentImages.get(clientMessageId) ?? []).map((i) => ({ id: i.url, type: "image", localUrl: i.url })),
     sentAt: now,
     receivedAt: now,
     persistedAt: null,

@@ -78,6 +78,15 @@ pub struct AppConfig {
     pub outbound_max_attempts: i32,
     pub outbound_batch: i64,
     pub outbound_poll: Duration,
+
+    /// Images (ADR-011). The API and the worker must use the same directory.
+    pub media_dir: String,
+    /// `host` or `host:port` the worker may download inbound images from.
+    pub media_allowed_hosts: Vec<String>,
+}
+
+fn list(raw: String) -> Vec<String> {
+    raw.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
 }
 
 impl AppConfig {
@@ -104,11 +113,7 @@ impl AppConfig {
             database_url: get("DATABASE_URL", "postgres://poc:poc@127.0.0.1:55432/mtmpage"),
             redis_url: get("REDIS_URL", "redis://127.0.0.1:56379"),
             api_bind: get("API_BIND", "127.0.0.1:3001"),
-            mock_channels: get("MOCK_CHANNELS", "oa-test-001,oa-test-002,oa-test-003")
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect(),
+            mock_channels: list(get("MOCK_CHANNELS", "oa-test-001,oa-test-002,oa-test-003")),
             pg_max_connections: num("PG_MAX_CONNECTIONS", get("PG_MAX_CONNECTIONS", "20"))?,
             pg_ingest_connections: num("PG_INGEST_CONNECTIONS", get("PG_INGEST_CONNECTIONS", "10"))?,
             pg_acquire_timeout: Duration::from_millis(num(
@@ -152,6 +157,8 @@ impl AppConfig {
             outbound_max_attempts: num("OUTBOUND_MAX_ATTEMPTS", get("OUTBOUND_MAX_ATTEMPTS", "10"))?,
             outbound_batch: num("OUTBOUND_BATCH", get("OUTBOUND_BATCH", "64"))?,
             outbound_poll: Duration::from_millis(num("OUTBOUND_POLL_MS", get("OUTBOUND_POLL_MS", "200"))?),
+            media_dir: get("MEDIA_DIR", "media"),
+            media_allowed_hosts: list(get("MEDIA_ALLOWED_HOSTS", "127.0.0.1:3002")),
         };
         cfg.validate()?;
         Ok(cfg)

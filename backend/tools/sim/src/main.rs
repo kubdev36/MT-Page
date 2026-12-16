@@ -3,6 +3,7 @@
 
 mod listen;
 mod platform;
+mod png;
 mod replies;
 mod send;
 mod stages;

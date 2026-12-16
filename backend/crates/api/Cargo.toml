@@ -18,6 +18,7 @@ contracts.workspace = true
 database.workspace = true
 domain.workspace = true
 futures.workspace = true
+media.workspace = true
 queue.workspace = true
 realtime.workspace = true
 redis.workspace = true

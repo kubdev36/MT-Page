@@ -7,6 +7,7 @@ import {
   type ConversationDto,
   convKey,
   isNewer,
+  messagePreview,
   type MessageDto,
   type Page,
   provisionalId,
@@ -184,7 +185,7 @@ function applyPending(qc: QueryClient, message: MessageDto) {
         ...(newer && {
           lastMessageAt: message.sentAt,
           lastMessageExternalId: message.externalMessageId,
-          lastMessagePreview: message.content,
+          lastMessagePreview: messagePreview(message),
         }),
       };
       return putFirst(old, updated);
@@ -196,7 +197,7 @@ function applyPending(qc: QueryClient, message: MessageDto) {
       externalCustomerId: message.senderId,
       lastMessageAt: message.sentAt,
       lastMessageExternalId: message.externalMessageId,
-      lastMessagePreview: message.content,
+      lastMessagePreview: messagePreview(message),
       unreadCount: 1,
       updatedAt: message.receivedAt,
     };

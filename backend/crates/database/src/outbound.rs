@@ -6,8 +6,8 @@
 
 use std::time::Duration;
 
-use contracts::{AGENT_SENDER, ConversationDto, MessageDto, RealtimeEvent, outbound_external_id};
-use sqlx::{PgPool, Postgres, Transaction};
+use contracts::{AGENT_SENDER, AttachmentDto, ConversationDto, MessageDto, RealtimeEvent, outbound_external_id};
+use sqlx::{PgPool, Postgres, Transaction, types::Json};
 
 use crate::rows::MessageRow;
 
@@ -21,6 +21,8 @@ pub enum CreateReply {
     Existing(MessageDto),
     /// Conversation unknown or outside the caller's channel scope.
     NotFound,
+    /// An image is unknown, of another channel, or already sent. Nothing stored.
+    InvalidAttachment,
 }
 
 /// Idempotent on `client_message_id`.
@@ -30,6 +32,7 @@ pub async fn create_reply(
     conversation_id: i64,
     client_message_id: &str,
     content: &str,
+    attachments: &[AttachmentDto],
     trace_id: &str,
 ) -> Result<CreateReply, sqlx::Error> {
     let mut tx = pool.begin().await?;
@@ -46,15 +49,15 @@ pub async fn create_reply(
     };
 
     let external_id = outbound_external_id(client_message_id);
-    let raw = serde_json::json!({ "clientMessageId": client_message_id, "content": content });
+    let raw = serde_json::json!({ "clientMessageId": client_message_id, "content": content, "attachments": attachments });
     let inserted = sqlx::query_scalar!(
         "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction, content,
                                sent_at, received_at, persisted_at, source, trace_id, raw_payload,
-                               delivery_status, next_attempt_at)
+                               delivery_status, next_attempt_at, attachments)
          -- clock_timestamp(), not now(): taken AFTER the conversation lock, so two replies of one
          -- conversation get increasing sent_at in the order they were stored (= sending order).
          VALUES ($1, $2, $3, $4, 'outbound', $5, clock_timestamp(), clock_timestamp(), clock_timestamp(), 'agent',
-                 $6, $7, 'sending', now())
+                 $6, $7, 'sending', now(), $8)
          ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING
          RETURNING id",
         channel_id,
@@ -64,6 +67,7 @@ pub async fn create_reply(
         content,
         trace_id,
         raw,
+        Json(attachments) as _,
     )
     .fetch_optional(&mut *tx)
     .await?;
@@ -81,6 +85,10 @@ pub async fn create_reply(
         tx.commit().await?;
         return Ok(CreateReply::Existing(existing.into()));
     };
+    if !crate::media::link_uploads(&mut tx, &channel_id, message_id, attachments).await? {
+        tx.rollback().await?;
+        return Ok(CreateReply::InvalidAttachment);
+    }
 
     // Last message moves only forward by (sent_at, external_message_id), same rule as ingest.
     // A reply does not change the unread count.
@@ -122,6 +130,7 @@ pub struct OutboundJob {
     pub channel_id: String,
     pub external_message_id: String,
     pub content: String,
+    pub attachments: Json<Vec<AttachmentDto>>,
     /// Attempts including this one.
     pub delivery_attempts: i32,
     pub trace_id: String,
@@ -160,6 +169,7 @@ pub async fn claim_due(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<O
            AND m.delivery_status = 'sending'
            AND (m.claimed_at IS NULL OR m.claimed_at < now() - make_interval(secs => $3))
          RETURNING m.id, m.channel_id, m.external_message_id, m.content, m.delivery_attempts, m.trace_id,
+                   m.attachments AS "attachments: Json<Vec<AttachmentDto>>",
                    (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)
                        AS "external_conversation_id!",
                    (SELECT cu.external_customer_id FROM conversations c JOIN customers cu ON cu.id = c.customer_id

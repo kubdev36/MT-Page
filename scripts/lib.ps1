@@ -5,9 +5,11 @@
 $ErrorActionPreference = "Continue"
 $Root    = Resolve-Path "$PSScriptRoot\.."
 $Backend = Join-Path $Root "backend"
-$Bin     = Join-Path $Backend "target\release"
+# MTM_* overrides let a test run against a second stack (other ports and database) next to the main one.
+$Bin     = if ($env:MTM_BIN) { $env:MTM_BIN } else { Join-Path $Backend "target\release" }
 $Logs    = Join-Path $Backend "logs"
-$ApiUrl  = "http://127.0.0.1:3001"
+$ApiUrl  = if ($env:MTM_API) { $env:MTM_API } else { "http://127.0.0.1:3001" }
+$DbName  = if ($env:MTM_DB) { $env:MTM_DB } else { "mtmpage" }
 $env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
 # A PROCESSING_MODE left in this shell by an older script makes the API and worker refuse to start.
 Remove-Item env:PROCESSING_MODE -ErrorAction SilentlyContinue
@@ -59,7 +61,7 @@ function Stop-Backend {
 }
 
 # Mock platform for agent replies. Stopped by command line so a test's `mtm-sim listen/send` survive.
-$PlatformUrl = "http://127.0.0.1:3002"
+$PlatformUrl = if ($env:MTM_PLATFORM) { $env:MTM_PLATFORM } else { "http://127.0.0.1:3002" }
 
 function Stop-Platform {
     Get-CimInstance Win32_Process -Filter "Name = 'mtm-sim.exe'" |
@@ -99,13 +101,13 @@ function Wait-Ready([int]$Seconds = 30) {
 # Runs from backend/ so runs/<id>/ lands in backend/runs.
 function Invoke-Sim([string[]]$SimArgs) {
     Push-Location $Backend
-    try { & "$Bin\mtm-sim.exe" @SimArgs | Out-Host; return ($LASTEXITCODE -eq 0) } finally { Pop-Location }
+    try { & "$Bin\mtm-sim.exe" --api $ApiUrl @SimArgs | Out-Host; return ($LASTEXITCODE -eq 0) } finally { Pop-Location }
 }
 
 function New-RunId([string]$Test) { "$Test-" + (Get-Date -Format "MMddHHmmss") }
 
 function Invoke-Psql([string]$Sql) {
-    docker exec mtmpage_poc_pg psql -U poc -d mtmpage -tAc $Sql
+    docker exec mtmpage_poc_pg psql -U poc -d $DbName -tAc $Sql
 }
 
 function Get-Median([double[]]$Values) {

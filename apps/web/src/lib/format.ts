@@ -45,3 +45,11 @@ export function dayLabel(iso: string) {
 export function fullTime(iso: string | null) {
   return iso ? new Date(iso).toLocaleString("vi-VN") : "—";
 }
+
+/** "15/12 12:07" */
+export function shortDateTime(iso: string) {
+  const d = new Date(iso);
+  // Not toLocaleDateString: without a year vi-VN gives "15-12".
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(d.getDate())}/${two(d.getMonth() + 1)} ${clockTime(iso)}`;
+}

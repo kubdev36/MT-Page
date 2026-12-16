@@ -1,0 +1,156 @@
+//! Image rows (ADR-011). Needs `docker compose up -d --wait`, then
+//! `cargo test -p database -- --include-ignored`. Ids and channels are unique per test.
+
+use std::time::Duration;
+
+use chrono::Utc;
+use common::AppConfig;
+use contracts::{
+    AttachmentDto, AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, IMAGE_PREVIEW, MessageEnvelope,
+};
+use database::{
+    ingest::persist_one,
+    ingest_batch::persist_batch,
+    media::{self, MediaState},
+    outbound::{CreateReply, create_reply},
+    read::{list_conversations, list_messages},
+};
+use sqlx::PgPool;
+
+/// `claim_downloads` takes any due row, so the tests that depend on it must not run at the same time.
+static CLAIMS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn pool() -> PgPool {
+    let cfg = AppConfig::load().expect("config");
+    let pool = database::connect(&cfg).await.expect("connect");
+    database::run_migrations(&pool).await.expect("migrate");
+    pool
+}
+
+fn unique(tag: &str) -> String {
+    format!("it-{tag}-{}", Utc::now().timestamp_nanos_opt().unwrap_or_default())
+}
+
+fn image_message(channel: &str, n: u32, images: u32) -> MessageEnvelope {
+    MessageEnvelope {
+        schema_version: ENVELOPE_SCHEMA_VERSION,
+        trace_id: format!("trace-{n}"),
+        platform: "mock".into(),
+        channel_id: channel.into(),
+        external_message_id: format!("m{n}"),
+        external_customer_id: "cust".into(),
+        external_conversation_id: "conv".into(),
+        content: String::new(),
+        sent_at: Utc::now() + chrono::Duration::milliseconds(n.into()),
+        received_at: Utc::now(),
+        raw_payload: serde_json::json!({}),
+        source: "test".into(),
+        attachments: (0..images)
+            .map(|i| EnvelopeAttachment {
+                id: format!("{channel}-{n}-{i}"),
+                kind: AttachmentKind::Image,
+                source_url: format!("http://127.0.0.1:3002/images/{n}-{i}.png"),
+            })
+            .collect(),
+    }
+}
+
+async fn media_count(pool: &PgPool, channel: &str) -> i64 {
+    sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM media WHERE channel_id = $1"#, channel).fetch_one(pool).await.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn both_ingest_paths_schedule_each_image_once_and_preview_it() {
+    for mode in ["one", "batch"] {
+        let _guard = CLAIMS.lock().await;
+        let pool = pool().await;
+        let channel = unique(mode);
+        let scope = [channel.clone()];
+        let (a, b) = (image_message(&channel, 1, 2), image_message(&channel, 2, 1));
+        // The second round is a redelivery with NEW image ids (the webhook draws them): nothing may be scheduled.
+        let redelivered = MessageEnvelope {
+            attachments: vec![EnvelopeAttachment { id: format!("{channel}-again"), ..a.attachments[0].clone() }],
+            ..a.clone()
+        };
+        for round in [vec![a.clone(), b.clone()], vec![redelivered]] {
+            if mode == "one" {
+                for e in &round {
+                    persist_one(&pool, e).await.unwrap();
+                }
+            } else {
+                persist_batch(&pool, &round).await.unwrap();
+            }
+        }
+        assert_eq!(media_count(&pool, &channel).await, 3, "{mode}");
+
+        let conversation = list_conversations(&pool, &scope, None, 10).await.unwrap().items.remove(0);
+        assert_eq!(conversation.last_message_preview.as_deref(), Some(IMAGE_PREVIEW), "{mode}");
+        let messages = list_messages(&pool, &scope, conversation.id, None, 10).await.unwrap().unwrap().items;
+        assert_eq!(messages[1].attachments, a.attachment_dtos(), "{mode}");
+        assert_eq!(messages[0].attachments, b.attachment_dtos(), "{mode}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn a_claim_is_a_lease_that_expires() {
+    let _guard = CLAIMS.lock().await;
+    let pool = pool().await;
+    let channel = unique("lease");
+    let scope = [channel.clone()];
+    persist_batch(&pool, &[image_message(&channel, 1, 1)]).await.unwrap();
+    let id = format!("{channel}-1-0");
+    let claim = || async {
+        media::claim_downloads(&pool, 10_000).await.unwrap().into_iter().find(|j| j.id == id).map(|j| j.attempts)
+    };
+
+    assert_eq!(claim().await, Some(1));
+    assert_eq!(claim().await, None, "leased by the first worker");
+    // The first worker died: its lease runs out.
+    sqlx::query!("UPDATE media SET next_attempt_at = now() WHERE id = $1", id).execute(&pool).await.unwrap();
+    assert_eq!(claim().await, Some(2));
+
+    media::mark_retry(&pool, &id, "HTTP 503", Duration::ZERO).await.unwrap();
+    assert!(matches!(media::find(&pool, &scope, &id).await.unwrap(), Some(MediaState::Pending)));
+    assert_eq!(claim().await, Some(3));
+    media::mark_stored(&pool, &id, "image/png", 10).await.unwrap();
+    // A slower worker reporting a failure afterwards must not lose the stored image.
+    media::mark_failed(&pool, &id, "late").await.unwrap();
+    assert!(matches!(media::find(&pool, &scope, &id).await.unwrap(), Some(MediaState::Stored { .. })));
+    assert!(media::find(&pool, &["other".to_string()], &id).await.unwrap().is_none(), "out of scope");
+    assert_eq!(claim().await, None);
+}
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn a_reply_uses_each_upload_once_and_only_from_its_channel() {
+    let pool = pool().await;
+    let channel = unique("reply");
+    let scope = [channel.clone()];
+    persist_batch(&pool, &[image_message(&channel, 1, 0)]).await.unwrap();
+    let conversation = list_conversations(&pool, &scope, None, 10).await.unwrap().items.remove(0).id;
+    let upload = |id: String, channel: String| {
+        let pool = pool.clone();
+        async move {
+            media::insert_upload(&pool, &id, &channel, "image/png", 10).await.unwrap();
+            vec![AttachmentDto { id, kind: AttachmentKind::Image }]
+        }
+    };
+    let mine = upload(format!("{channel}-mine"), channel.clone()).await;
+    let foreign = upload(format!("{channel}-foreign"), format!("{channel}-other")).await;
+    let reply = |client_id: &'static str, images: Vec<AttachmentDto>| {
+        let (pool, scope) = (pool.clone(), scope.clone());
+        async move { create_reply(&pool, &scope, conversation, client_id, "", &images, "t").await.unwrap() }
+    };
+
+    let CreateReply::Created(message) = reply("cm-000001", mine.clone()).await else { panic!("not created") };
+    assert_eq!(message.attachments, mine);
+    // Same request again (double click, lost answer): the stored reply, not an "already sent" error.
+    assert!(matches!(reply("cm-000001", mine.clone()).await, CreateReply::Existing(m) if m.id == message.id));
+
+    assert!(matches!(reply("cm-000002", mine).await, CreateReply::InvalidAttachment));
+    assert!(matches!(reply("cm-000003", foreign).await, CreateReply::InvalidAttachment));
+    let stored = list_messages(&pool, &scope, conversation, None, 10).await.unwrap().unwrap().items.len();
+    assert_eq!(stored, 2, "a refused reply must leave no message");
+}

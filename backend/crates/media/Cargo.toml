@@ -1,0 +1,9 @@
+[package]
+name = "media"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+ulid.workspace = true

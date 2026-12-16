@@ -15,8 +15,53 @@ pub struct MockWebhookRequest {
     pub message_id: String,
     pub sender_id: String,
     pub conversation_id: String,
+    /// May be empty when there is an attachment.
     pub content: String,
     pub sent_at: DateTime<Utc>,
+    #[serde(default)]
+    pub attachments: Vec<InboundAttachment>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AttachmentKind {
+    Image,
+}
+
+/// Attachment as the platform sends it. Platform URLs usually expire, so the worker copies the file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InboundAttachment {
+    #[serde(rename = "type")]
+    pub kind: AttachmentKind,
+    pub url: String,
+}
+
+/// The id is chosen at the webhook, before the file is downloaded, so it is the same in the pending and
+/// the persisted message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvelopeAttachment {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: AttachmentKind,
+    pub source_url: String,
+}
+
+/// What clients see; the bytes are at `GET /media/{id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentDto {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: AttachmentKind,
+}
+
+/// Conversation list preview of a message without text. Also in the preview SQL (database crate) and the web UI.
+pub const IMAGE_PREVIEW: &str = "[Hình ảnh]";
+
+pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
+    if content.is_empty() && !attachments.is_empty() { IMAGE_PREVIEW.to_string() } else { content.to_string() }
 }
 
 /// Queue job payload. Stable identity = (channel_id, external_message_id).
@@ -34,12 +79,19 @@ pub struct MessageEnvelope {
     pub received_at: DateTime<Utc>,
     pub raw_payload: serde_json::Value,
     pub source: String,
+    /// Absent in jobs enqueued before images existed.
+    #[serde(default)]
+    pub attachments: Vec<EnvelopeAttachment>,
 }
 
 impl MessageEnvelope {
     /// Queue idempotency key and realtime/UI key: a redelivered message gets the same key.
     pub fn message_key(&self) -> String {
         message_key(&self.channel_id, &self.external_message_id)
+    }
+
+    pub fn attachment_dtos(&self) -> Vec<AttachmentDto> {
+        self.attachments.iter().map(|a| AttachmentDto { id: a.id.clone(), kind: a.kind }).collect()
     }
 }
 
@@ -64,7 +116,11 @@ pub const AGENT_SENDER: &str = "agent";
 pub struct SendReplyRequest {
     /// Generated once per message and reused on every retry, so the reply is stored and sent once.
     pub client_message_id: String,
+    /// May be empty when there is an attachment.
     pub content: String,
+    /// Ids returned by `POST /conversations/{id}/media`.
+    #[serde(default)]
+    pub attachment_ids: Vec<String>,
 }
 
 /// Derived from the client id, so the unique `(channel_id, external_message_id)` is the idempotency check.
@@ -80,6 +136,24 @@ pub struct PlatformSendRequest {
     pub conversation_id: String,
     pub recipient_id: String,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<PlatformAttachment>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformAttachment {
+    #[serde(rename = "type")]
+    pub kind: AttachmentKind,
+    /// From [`PlatformUploadResponse`].
+    pub media_id: String,
+}
+
+/// Answer of the platform's `POST /media` (image bytes as the body).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformUploadResponse {
+    pub media_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +206,8 @@ pub struct MessageDto {
     pub sender_id: String,
     pub direction: String,
     pub content: String,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentDto>,
     pub sent_at: DateTime<Utc>,
     pub received_at: DateTime<Utc>,
     pub persisted_at: Option<DateTime<Utc>>,
@@ -240,6 +316,22 @@ mod tests {
         let body = r#"{"platform":"mock","channelId":"c","messageId":"m","senderId":"s",
             "conversationId":"v","content":"x","sentAt":"2026-12-08T06:00:00Z","extra":1}"#;
         assert!(serde_json::from_str::<MockWebhookRequest>(body).is_err());
+    }
+
+    #[test]
+    fn jobs_enqueued_before_images_still_parse() {
+        let job = r#"{"schema_version":1,"trace_id":"t","platform":"mock","channel_id":"c","external_message_id":"m",
+            "external_customer_id":"s","external_conversation_id":"v","content":"x","sent_at":"2026-12-08T06:00:00Z",
+            "received_at":"2026-12-08T06:00:00Z","raw_payload":{},"source":"mock"}"#;
+        assert!(serde_json::from_str::<MessageEnvelope>(job).expect("old job").attachments.is_empty());
+    }
+
+    #[test]
+    fn preview_names_the_image_only_without_text() {
+        let image = [AttachmentDto { id: "1".into(), kind: AttachmentKind::Image }];
+        assert_eq!(message_preview("", &image), IMAGE_PREVIEW);
+        assert_eq!(message_preview("xem giúp mình", &image), "xem giúp mình");
+        assert_eq!(message_preview("hi", &[]), "hi");
     }
 
     #[test]

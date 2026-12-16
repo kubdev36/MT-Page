@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use contracts::{ConversationDto, MessageDto, provisional_conversation_id};
+use contracts::{ConversationDto, MessageDto, message_preview, provisional_conversation_id};
 use realtime::PendingStore;
 use sqlx::PgPool;
 
@@ -92,7 +92,7 @@ pub async fn merge_conversations(
                 if newer {
                     c.last_message_at = Some(newest.sent_at);
                     c.last_message_external_id = Some(newest.external_message_id.clone());
-                    c.last_message_preview = Some(newest.content.clone());
+                    c.last_message_preview = Some(message_preview(&newest.content, &newest.attachments));
                 }
             }
             None => items.push(ConversationDto {
@@ -102,7 +102,7 @@ pub async fn merge_conversations(
                 external_customer_id: newest.sender_id.clone(),
                 last_message_at: Some(newest.sent_at),
                 last_message_external_id: Some(newest.external_message_id.clone()),
-                last_message_preview: Some(newest.content.clone()),
+                last_message_preview: Some(message_preview(&newest.content, &newest.attachments)),
                 unread_count: pending_count,
                 updated_at: newest.received_at,
             }),

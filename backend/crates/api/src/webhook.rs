@@ -7,14 +7,15 @@ use std::time::{Duration, Instant};
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
 use chrono::Utc;
-use contracts::{ENVELOPE_SCHEMA_VERSION, MessageDto, MessageEnvelope, MessageState, MockWebhookRequest, RealtimeEvent};
+use contracts::{ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, MessageDto, MessageEnvelope, MessageState, MockWebhookRequest, RealtimeEvent};
 use queue::EnqueueOutcome;
 use realtime::PendingAdd;
 use serde::Serialize;
 
 use crate::state::AppState;
 
-pub const MAX_BODY_BYTES: usize = 16 * 1024;
+/// Room for the longest text plus 10 image URLs (the images themselves are not in the body).
+pub const MAX_BODY_BYTES: usize = 64 * 1024;
 /// Whole enqueue (acquire + INSERT + COMMIT). Zalo expects an answer within 2 s.
 const ENQUEUE_TIMEOUT: Duration = Duration::from_millis(1500);
 
@@ -73,6 +74,11 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
         );
     }
 
+    let attachments = input
+        .attachments
+        .into_iter()
+        .map(|a| EnvelopeAttachment { id: ulid::Ulid::generate().to_string(), kind: a.kind, source_url: a.url })
+        .collect();
     let envelope = MessageEnvelope {
         schema_version: ENVELOPE_SCHEMA_VERSION,
         trace_id: trace_id.clone(),
@@ -86,6 +92,7 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
         received_at,
         raw_payload: raw,
         source: "mock".to_string(),
+        attachments,
     };
     let message_id = envelope.external_message_id.clone();
     let channel_id = envelope.channel_id.clone();
@@ -151,6 +158,7 @@ fn pending_dto(e: &MessageEnvelope) -> MessageDto {
         sender_id: e.external_customer_id.clone(),
         direction: "inbound".to_string(),
         content: e.content.clone(),
+        attachments: e.attachment_dtos(),
         sent_at: e.sent_at,
         received_at: e.received_at,
         persisted_at: None,

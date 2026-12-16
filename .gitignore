@@ -3,6 +3,7 @@ node_modules/
 .env
 spikes/*/logs/
 backend/logs/
+backend/media/
 
 .next/
 backend/runs/
