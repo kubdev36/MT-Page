@@ -43,7 +43,7 @@ export function MessageSticker({ attachment }: { attachment: AttachmentDto }) {
 }
 
 /** Tries again with growing delays, then gives up until `retry`. No <img> while `waiting`. */
-function useRetriedImage(attachment: AttachmentDto) {
+export function useRetriedImage(attachment: AttachmentDto) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<"loading" | "waiting" | "loaded" | "failed">("loading");
 

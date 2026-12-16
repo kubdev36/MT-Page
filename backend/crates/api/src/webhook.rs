@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
 use chrono::Utc;
-use contracts::{AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, MessageDto, MessageEnvelope, MessageState, MockWebhookRequest, RealtimeEvent};
+use contracts::{AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, InboundAttachment, Link, MessageDto, MessageEnvelope, MessageState, MockWebhookRequest, RealtimeEvent};
 use queue::EnqueueOutcome;
 use realtime::PendingAdd;
 use serde::Serialize;
@@ -77,17 +77,7 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
     let attachments = input
         .attachments
         .into_iter()
-        .map(|a| {
-            let file = a.kind == AttachmentKind::File;
-            EnvelopeAttachment {
-                id: ulid::Ulid::generate().to_string(),
-                kind: a.kind,
-                source_url: a.url,
-                name: file.then(|| domain::clean_file_name(a.name.as_deref().unwrap_or_default())),
-                size: a.size.filter(|_| file),
-                coordinates: a.coordinates,
-            }
-        })
+        .map(envelope_attachment)
         .collect();
     let envelope = MessageEnvelope {
         schema_version: ENVELOPE_SCHEMA_VERSION,
@@ -154,6 +144,27 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
             );
             unavailable(&trace_id, &message_id, "enqueue timed out, outcome unknown; retry".to_string())
         }
+    }
+}
+
+fn envelope_attachment(a: InboundAttachment) -> EnvelopeAttachment {
+    let file = a.kind == AttachmentKind::File;
+    let (source_url, link) = match (a.kind, a.url) {
+        (AttachmentKind::Link, Some(url)) => {
+            let (description, thumbnail) = domain::clean_link(a.description.as_deref(), a.thumbnail);
+            let link = Link { url, description, has_thumbnail: thumbnail.is_some() };
+            (thumbnail, Some(link))
+        }
+        (_, url) => (url, None),
+    };
+    EnvelopeAttachment {
+        id: ulid::Ulid::generate().to_string(),
+        kind: a.kind,
+        source_url,
+        name: file.then(|| domain::clean_file_name(a.name.as_deref().unwrap_or_default())),
+        size: a.size.filter(|_| file),
+        coordinates: a.coordinates,
+        link,
     }
 }
 

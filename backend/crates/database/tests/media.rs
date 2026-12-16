@@ -7,7 +7,7 @@ use chrono::Utc;
 use common::AppConfig;
 use contracts::{
     AttachmentDto, AttachmentKind, Coordinates, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, IMAGE_PREVIEW,
-    LOCATION_PREVIEW, MessageEnvelope, STICKER_PREVIEW,
+    LOCATION_PREVIEW, Link, MessageEnvelope, STICKER_PREVIEW,
 };
 use database::{
     ingest::persist_one,
@@ -51,9 +51,7 @@ fn image_message(channel: &str, n: u32, images: u32) -> MessageEnvelope {
                 id: format!("{channel}-{n}-{i}"),
                 kind: AttachmentKind::Image,
                 source_url: Some(format!("http://127.0.0.1:3002/images/{n}-{i}.png")),
-                name: None,
-                size: None,
-                coordinates: None,
+                ..Default::default()
             })
             .collect(),
     }
@@ -127,6 +125,28 @@ async fn files_keep_their_name_and_rust_and_sql_agree_on_previews_and_parts() {
     let stored = list_messages(&pool, &scope, conversation.id, None, 10).await.unwrap().unwrap().items.remove(0);
     assert_eq!(stored.attachments, location.attachment_dtos());
     assert_eq!(media_count(&pool, &channel).await, 2, "nothing to download for a location");
+
+    for (n, description, thumbnail, preview) in [
+        (4, Some("iPhone 17 Pro"), true, "[Liên kết] iPhone 17 Pro"),
+        (5, None, false, "[Liên kết] https://shopee.vn/a"),
+    ] {
+        let mut link = image_message(&channel, n, 1);
+        let a = &mut link.attachments[0];
+        a.kind = AttachmentKind::Link;
+        a.source_url = a.source_url.take().filter(|_| thumbnail);
+        a.link = Some(Link {
+            url: "https://shopee.vn/a".into(),
+            description: description.map(Into::into),
+            has_thumbnail: thumbnail,
+        });
+        persist_batch(&pool, &[link.clone()]).await.unwrap();
+        let conversation = list_conversations(&pool, &scope, None, 10).await.unwrap().items.remove(0);
+        assert_eq!(conversation.last_message_preview.as_deref(), Some(preview));
+        assert_eq!(contracts::message_preview("", &link.attachment_dtos()), preview);
+        let stored = list_messages(&pool, &scope, conversation.id, None, 10).await.unwrap().unwrap().items.remove(0);
+        assert_eq!(stored.attachments, link.attachment_dtos());
+    }
+    assert_eq!(media_count(&pool, &channel).await, 3, "only the picture of the first link");
 
     let (file_id, image_id) = (format!("{channel}-f"), format!("{channel}-i"));
     media::insert_upload(&pool, &file_id, &channel, "application/pdf", 9, Some("a.pdf")).await.unwrap();

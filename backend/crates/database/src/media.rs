@@ -19,7 +19,7 @@ pub(crate) async fn insert_pending(
     let (mut kinds, mut names) = (Vec::new(), Vec::new());
     for (message_id, env) in messages {
         for a in &env.attachments {
-            // A location has nothing to download.
+            // A location has nothing to download, nor has a link without a picture.
             let Some(url) = &a.source_url else { continue };
             ids.push(a.id.as_str());
             channels.push(env.channel_id.as_str());
@@ -53,7 +53,7 @@ pub(crate) async fn insert_pending(
 pub struct DownloadJob {
     pub id: String,
     pub source_url: String,
-    /// Stickers included.
+    /// Stickers and pictures of links included.
     pub is_image: bool,
     /// Attempts including this one.
     pub attempts: i32,
@@ -164,7 +164,7 @@ pub async fn uploads(pool: &PgPool, ids: &[String]) -> Result<Option<Vec<Attachm
             kind: if file { AttachmentKind::File } else { AttachmentKind::Image },
             name: r.name.clone(),
             size: r.size_bytes.filter(|_| file).map(|n| n as u64),
-            coordinates: None,
+            ..Default::default()
         })
     };
     Ok(ids.iter().map(describe).collect())

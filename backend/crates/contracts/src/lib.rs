@@ -33,6 +33,8 @@ pub enum AttachmentKind {
     Sticker,
     /// From customers only. Coordinates, no file.
     Location,
+    /// From customers only. Its `media` row is the picture of the page, if it has one.
+    Link,
 }
 
 impl AttachmentKind {
@@ -43,6 +45,7 @@ impl AttachmentKind {
             Self::File => "file",
             Self::Sticker => "sticker",
             Self::Location => "location",
+            Self::Link => "link",
         }
     }
 }
@@ -55,13 +58,25 @@ pub struct Coordinates {
     pub longitude: f64,
 }
 
-/// Attachment as the platform sends it. Platform URLs usually expire, so the worker copies the file.
+/// A web page a customer shared. Only a click opens it: it is a stranger's.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Link {
+    /// http(s), checked at the webhook.
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The picture is at `GET /media/{id}`, like an image.
+    pub has_thumbnail: bool,
+}
+
+/// Attachment as the platform sends it. Platform URLs usually expire, so the worker copies the file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InboundAttachment {
     #[serde(rename = "type")]
     pub kind: AttachmentKind,
-    /// Everything but a location.
+    /// Everything but a location. For a link, the page itself.
     pub url: Option<String>,
     /// Files only.
     pub name: Option<String>,
@@ -69,17 +84,21 @@ pub struct InboundAttachment {
     pub size: Option<u64>,
     /// Locations only.
     pub coordinates: Option<Coordinates>,
+    /// Links only.
+    pub description: Option<String>,
+    /// Links only: address of a picture.
+    pub thumbnail: Option<String>,
 }
 
 /// The id is chosen at the webhook, before the file is downloaded, so it is the same in the pending and
 /// the persisted message.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvelopeAttachment {
     pub id: String,
     #[serde(rename = "type")]
     pub kind: AttachmentKind,
-    /// `None` for a location: nothing to download.
+    /// What to download. `None` for a location and for a link without a picture.
     pub source_url: Option<String>,
     /// Always set for a file.
     #[serde(default)]
@@ -88,6 +107,8 @@ pub struct EnvelopeAttachment {
     pub size: Option<u64>,
     #[serde(default)]
     pub coordinates: Option<Coordinates>,
+    #[serde(default)]
+    pub link: Option<Link>,
 }
 
 /// What clients see; the bytes are at `GET /media/{id}`.
@@ -106,6 +127,9 @@ pub struct AttachmentDto {
     /// Always set for a location.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinates: Option<Coordinates>,
+    /// Always set for a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Link>,
 }
 
 pub const IMAGE_PREVIEW: &str = "[Hình ảnh]";
@@ -120,6 +144,10 @@ pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
             AttachmentKind::File => format!("[File] {}", a.name.as_deref().unwrap_or_default()),
             AttachmentKind::Sticker => STICKER_PREVIEW.to_string(),
             AttachmentKind::Location => LOCATION_PREVIEW.to_string(),
+            AttachmentKind::Link => {
+                let shown = a.link.as_ref().map(|l| l.description.as_ref().unwrap_or(&l.url));
+                format!("[Liên kết] {}", shown.map_or("", String::as_str))
+            }
         },
         _ => content.to_string(),
     }
@@ -160,6 +188,7 @@ impl MessageEnvelope {
                 name: a.name.clone(),
                 size: a.size,
                 coordinates: a.coordinates,
+                link: a.link.clone(),
             })
             .collect()
     }
@@ -412,6 +441,12 @@ mod tests {
         assert_eq!(message_preview("", &sticker), STICKER_PREVIEW);
         let location = [AttachmentDto { kind: AttachmentKind::Location, ..image[0].clone() }];
         assert_eq!(message_preview("", &location), LOCATION_PREVIEW);
+        let link = |description: Option<&str>| {
+            let link = Link { url: "https://a.vn/b".into(), description: description.map(Into::into), has_thumbnail: false };
+            [AttachmentDto { kind: AttachmentKind::Link, link: Some(link), ..image[0].clone() }]
+        };
+        assert_eq!(message_preview("", &link(Some("iPhone 17"))), "[Liên kết] iPhone 17");
+        assert_eq!(message_preview("", &link(None)), "[Liên kết] https://a.vn/b");
         assert_eq!(message_preview("", &image), IMAGE_PREVIEW);
         assert_eq!(message_preview("xem giúp mình", &image), "xem giúp mình");
         assert_eq!(message_preview("hi", &[]), "hi");

@@ -48,6 +48,9 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
 }
 
 fn validate_attachment(a: &InboundAttachment) -> Result<(), String> {
+    if a.kind != AttachmentKind::Link && (a.description.is_some() || a.thumbnail.is_some()) {
+        return Err("only a link has a description and a thumbnail".to_string());
+    }
     match (a.kind, &a.url, a.coordinates) {
         (AttachmentKind::Location, None, Some(at)) => {
             if !(-90.0..=90.0).contains(&at.latitude) || !(-180.0..=180.0).contains(&at.longitude) {
@@ -71,7 +74,27 @@ fn validate_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What a customer's link shows besides its address: the description on one line, and the address of its picture. They
+/// are extras: a bad one is dropped or shortened, the message is kept.
+pub fn clean_link(description: Option<&str>, thumbnail: Option<String>) -> (Option<String>, Option<String>) {
+    let text: String = description
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|c| !is_direction_mark(*c))
+        .collect();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = text.chars().take(MAX_DESCRIPTION_CHARS).collect();
+    ((!short.is_empty()).then_some(short), thumbnail.filter(|url| validate_url(url).is_ok()))
+}
+
+const MAX_DESCRIPTION_CHARS: usize = 300;
 const MAX_FILE_NAME_CHARS: usize = 150;
+
+/// Invisible characters, some of which turn the text around them.
+fn is_direction_mark(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
 
 /// The sender's file name, safe to show and to save under: no path, no control characters, and no direction marks,
 /// which can make "fdp.exe" read as "exe.pdf". Never fails: a bad name must not lose the customer's message.
@@ -80,7 +103,7 @@ pub fn clean_file_name(name: &str) -> String {
     let unsafe_char = |c: char| {
         c.is_control()
             || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')
-            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+            || is_direction_mark(c)
     };
     let clean: String = name.chars().filter(|c| !unsafe_char(*c)).collect();
     let clean = clean.trim().trim_end_matches('.');
@@ -172,9 +195,7 @@ mod tests {
             attachments: vec![InboundAttachment {
                 kind: AttachmentKind::Image,
                 url: Some(url.into()),
-                name: None,
-                size: None,
-                coordinates: None,
+                ..Default::default()
             }],
             ..sample()
         };
@@ -191,7 +212,7 @@ mod tests {
     fn a_location_has_valid_coordinates_and_nothing_else() {
         let check = |kind, url: Option<&str>, at: Option<(f64, f64)>| {
             let coordinates = at.map(|(latitude, longitude)| Coordinates { latitude, longitude });
-            let a = InboundAttachment { kind, url: url.map(Into::into), name: None, size: None, coordinates };
+            let a = InboundAttachment { kind, url: url.map(Into::into), coordinates, ..Default::default() };
             validate_inbound(&MockWebhookRequest { content: String::new(), attachments: vec![a], ..sample() }, Utc::now())
         };
         let (location, image) = (AttachmentKind::Location, AttachmentKind::Image);
@@ -203,6 +224,30 @@ mod tests {
         assert!(check(location, Some("http://x/a"), Some((10.7, 106.6))).is_err());
         assert!(check(image, Some("http://x/a.png"), Some((10.7, 106.6))).is_err());
         assert!(check(image, None, None).is_err());
+    }
+
+    #[test]
+    fn a_link_needs_a_web_address_and_its_extras_never_lose_the_message() {
+        let check = |a: InboundAttachment| {
+            validate_inbound(&MockWebhookRequest { content: String::new(), attachments: vec![a], ..sample() }, Utc::now())
+        };
+        let link = |url: Option<&str>| InboundAttachment {
+            kind: AttachmentKind::Link,
+            url: url.map(Into::into),
+            description: Some("x".repeat(5000)),
+            thumbnail: Some("javascript:alert(1)".into()),
+            ..Default::default()
+        };
+        assert!(check(link(Some("https://shopee.vn/iphone"))).is_ok());
+        for bad in [None, Some(""), Some("javascript:alert(1)"), Some("zalo://x")] {
+            assert!(check(link(bad)).is_err(), "{bad:?}");
+        }
+        assert!(check(InboundAttachment { kind: AttachmentKind::Image, ..link(Some("http://x/a.png")) }).is_err());
+
+        let (description, thumbnail) = clean_link(Some(" iPhone\r\n 17 \u{202E}Pro "), Some("https://x/a.jpg".into()));
+        assert_eq!((description.as_deref(), thumbnail.as_deref()), (Some("iPhone 17 Pro"), Some("https://x/a.jpg")));
+        assert_eq!(clean_link(Some(" \u{200B}\n"), Some("ftp://x/a.jpg".into())), (None, None));
+        assert_eq!(clean_link(Some(&"đ".repeat(5000)), None).0.unwrap().chars().count(), MAX_DESCRIPTION_CHARS);
     }
 
     #[test]

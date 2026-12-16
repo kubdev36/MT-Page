@@ -60,7 +60,7 @@ fn find_part(part: &Part, items: &[HistoryItem], known: &[String]) -> Found {
         Some(AttachmentKind::File) => i.kind == HistoryKind::File,
         Some(AttachmentKind::Sticker) => i.kind == HistoryKind::Sticker,
         // The API never puts one in a reply.
-        Some(AttachmentKind::Location) => false,
+        Some(AttachmentKind::Location | AttachmentKind::Link) => false,
         None => i.kind == HistoryKind::Other && i.text.trim() == part.text.trim(),
     };
     let mut matches = items.iter().filter(|i| i.from_oa && !known.contains(&i.id)).filter(same);
@@ -127,7 +127,7 @@ impl Sender {
             AttachmentKind::Sticker => Some(Uploaded::Sticker(id)),
             AttachmentKind::Image => Some(Uploaded::Image(id)),
             AttachmentKind::File => Some(Uploaded::File(id)),
-            AttachmentKind::Location => None,
+            AttachmentKind::Location | AttachmentKind::Link => None,
         };
         if a.kind == AttachmentKind::Sticker {
             return Ok(uploaded(a.id.clone()));

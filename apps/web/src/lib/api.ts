@@ -23,16 +23,21 @@ export type MessageDto = {
 export type AttachmentDto = {
   id: string;
   /** sticker: in a reply, `id` is Zalo's id of it, see `stickerUrl`. */
-  type: "image" | "file" | "sticker" | "location";
+  type: "image" | "file" | "sticker" | "location" | "link";
   /** Files only. */
   name?: string;
   /** Bytes. Files only, when known. */
   size?: number;
   /** Locations only. */
   coordinates?: { latitude: number; longitude: number };
+  /** Links only. */
+  link?: LinkDto;
   /** Object URL of a picked file, only in a reply the server has not stored yet. */
   localUrl?: string;
 };
+
+/** `url` is http(s), checked by the API. The picture, if any, is at `mediaUrl(attachment.id)`. */
+export type LinkDto = { url: string; description?: string; hasThumbnail: boolean };
 
 export type DeliveryDto = {
   /** unknown: the platform's answer was lost and its history does not show the reply; the agent decides. */
@@ -160,6 +165,7 @@ export function messagePreview(m: MessageDto) {
   const first = m.attachments?.[0];
   if (m.content !== "" || !first) return m.content;
   if (first.type === "file") return `[File] ${first.name ?? ""}`;
+  if (first.type === "link") return `[Liên kết] ${first.link?.description ?? first.link?.url ?? ""}`;
   return { sticker: "[Sticker]", location: "[Vị trí]", image: "[Hình ảnh]" }[first.type];
 }
 

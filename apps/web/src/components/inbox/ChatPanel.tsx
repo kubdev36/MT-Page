@@ -49,6 +49,7 @@ import { confirmSent, type PickedFile, retryReply, sendReply } from "@/lib/repli
 import { Avatar } from "./Avatar";
 import { FileBadge, MessageFiles } from "./MessageFiles";
 import { MessageImages, MessageSticker } from "./MessageImages";
+import { MessageLink } from "./MessageLink";
 import { MessageLocation, MessageStore } from "./MessageLocation";
 import { StickerPicker } from "./StickerPicker";
 import { StorePicker } from "./StorePicker";
@@ -233,8 +234,11 @@ function Bubble({
   const files = m.attachments?.filter((a) => a.type === "file") ?? [];
   const stickers = m.attachments?.filter((a) => a.type === "sticker") ?? [];
   const locations = m.attachments?.filter((a) => a.type === "location") ?? [];
+  const links = m.attachments?.filter((a) => a.type === "link") ?? [];
   const hasImages = images.length > 0;
-  const { text, found: stores } = splitStores(m.content);
+  // The card says it already.
+  const onlyTheLink = links.some((a) => a.link?.url === m.content.trim());
+  const { text, found: stores } = splitStores(onlyTheLink ? "" : m.content);
   const info = delivery
     ? `gửi: ${delivery.status} · lần thử ${delivery.attempts}${delivery.error ? ` · ${delivery.error}` : ""}`
     : m.state;
@@ -278,6 +282,7 @@ function Bubble({
             <MessageStore key={s.map} store={s} sentAt={m.sentAt} />
           ))}
           {locations.map((a) => a.coordinates && <MessageLocation key={a.id} at={a.coordinates} sentAt={m.sentAt} />)}
+          {links.map((a) => a.link && <MessageLink key={a.id} attachment={a} link={a.link} sentAt={m.sentAt} />)}
           {files.length > 0 && <MessageFiles files={files} inbound={inbound} sentAt={m.sentAt} />}
         </div>
         {inbound ? <MessageMeta message={m} /> : avatar}
