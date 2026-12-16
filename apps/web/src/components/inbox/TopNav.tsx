@@ -1,6 +1,7 @@
-import { Bell, ChevronDown, User, Wifi, WifiOff } from "lucide-react";
+import { Bell, ChevronDown, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { WsStatus } from "@/lib/realtime";
+import logo from "./logo.png";
 
 const MENU = [
   { label: "Hội thoại", active: true },
@@ -26,10 +27,10 @@ export function TopNav({
   status: WsStatus;
   lastEventAt: number | null;
 }) {
-  const ok = status === "open";
   return (
-    <header className="flex h-[52px] shrink-0 items-center bg-[#3b6fcf] pr-3 text-white">
-      <div className="flex h-full w-12 items-center justify-center bg-[#2f5db5] text-xl font-black">M</div>
+    <header className="flex h-[60px] z-10 shrink-0 items-center bg-white pr-3 text-slate-600 shadow-[0_1px_6px_rgba(15,23,42,0.18)]">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={logo.src} alt="Minh Tuấn Mobile" className="ml-3 h-[54px] w-auto shrink-0" />
       <nav className="ml-6 flex h-full items-center gap-1">
         {MENU.map((m) => (
           <button
@@ -37,14 +38,14 @@ export function TopNav({
             disabled={!m.active}
             title={m.active ? undefined : "Ngoài phạm vi POC"}
             className={cn(
-              "relative flex h-9 items-center gap-1 rounded px-3 text-sm font-medium",
-              m.active ? "bg-[#1f2d4d]" : "text-white/90",
+              "flex h-full items-center gap-1 border-y-2 border-transparent px-3 text-sm font-medium whitespace-nowrap",
+              m.active && "border-b-red-600 font-semibold text-red-600",
             )}
           >
             {m.label}
             {m.dropdown && <ChevronDown className="size-3.5" />}
             {m.active && unread > 0 && (
-              <span className="absolute -top-1.5 -right-2 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold tabular-nums">
+              <span className="ml-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white tabular-nums">
                 {unread > 99 ? "99+" : unread}
               </span>
             )}
@@ -56,22 +57,27 @@ export function TopNav({
       <div
         title={lastEventAt ? `Sự kiện cuối ${new Date(lastEventAt).toLocaleTimeString("vi-VN")}` : undefined}
         className={cn(
-          "mr-4 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs",
-          ok ? "bg-emerald-500/20 text-emerald-50" : "bg-red-500/80 text-white",
+          "mr-4 flex items-center gap-1.5 text-xs whitespace-nowrap",
+          status === "reconnecting" && "font-semibold text-red-600",
         )}
       >
-        {ok ? <Wifi className="size-3.5" /> : <WifiOff className="size-3.5" />}
+        <span
+          className={cn(
+            "size-2 rounded-full",
+            { open: "bg-emerald-500", connecting: "bg-amber-400", reconnecting: "bg-red-600" }[status],
+          )}
+        />
         {{ open: "Realtime", connecting: "Đang kết nối…", reconnecting: "Mất kết nối…" }[status]}
       </div>
 
       <div className="mr-3 flex items-center gap-2 text-sm font-semibold">
-        <span className="flex size-8 items-center justify-center rounded-full bg-white text-[10px] font-bold text-[#3b6fcf]">
+        <span className="flex size-8 items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-600">
           OA
         </span>
         <select
           value={channel}
           onChange={(e) => onChannel(e.target.value)}
-          className="cursor-pointer bg-transparent text-sm font-semibold outline-none [&>option]:text-zinc-900"
+          className="cursor-pointer bg-transparent text-sm font-semibold outline-none"
         >
           <option value="all">Tất cả kênh</option>
           {channels.map((c) => (

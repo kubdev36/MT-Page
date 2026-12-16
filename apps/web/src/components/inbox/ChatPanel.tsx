@@ -87,7 +87,7 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
 
   return (
     <section className="flex min-w-0 flex-1 flex-col bg-[#e4dcd3]">
-      <header className="flex h-[60px] shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-3">
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-slate-300 bg-slate-100 px-3">
         <Avatar id={conversation.externalCustomerId} size={40} badge={false} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">

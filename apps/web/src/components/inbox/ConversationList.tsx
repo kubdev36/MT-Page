@@ -53,8 +53,8 @@ export function ConversationList({
 
   return (
     <aside className="flex w-[420px] shrink-0 flex-col border-r border-slate-200 bg-white">
-      <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-slate-200 px-2">
-        <label className="flex h-9 flex-1 items-center gap-1.5 rounded border border-slate-300 px-2 focus-within:border-[#3b6fcf]">
+      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-slate-300 bg-slate-100 px-2">
+        <label className="flex h-9 flex-1 items-center gap-1.5 rounded border border-slate-300 bg-white px-2 focus-within:border-[#3b6fcf]">
           <Search className="size-4 text-slate-500" />
           <ChevronDown className="size-3.5 text-slate-500" />
           <input

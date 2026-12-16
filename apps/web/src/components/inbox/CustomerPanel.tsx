@@ -17,7 +17,7 @@ export function CustomerPanel({ conversation: c }: { conversation: ConversationD
   const [tab, setTab] = useState<TabKey>("customer");
   return (
     <aside className="flex w-[400px] shrink-0 flex-col overflow-y-auto border-l border-slate-200 bg-white">
-      <div className="flex h-[44px] shrink-0 border-b border-slate-200 px-2">
+      <div className="flex h-14 shrink-0 border-b border-slate-300 bg-slate-100 px-2">
         {TABS.map(([key, label]) => (
           <button
             key={key}
