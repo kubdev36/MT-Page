@@ -20,6 +20,7 @@ $tests = @(
     "failure\t22-images.ps1",
     "failure\t23-replies-zalo.ps1",
     "failure\t24-files.ps1",
+    "failure\t25-location.ps1",
     "failure\t12-read-merge-pending.ps1",
     "failure\t13-redis-subscriber-drop.ps1",
     "failure\t14-redis-down.ps1"

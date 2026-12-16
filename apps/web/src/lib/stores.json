@@ -1,0 +1,194 @@
+[
+ {
+  "address": "61-63 Trần Quang Khải, Phường Tân Định, Tp. Hồ Chí Minh",
+  "oldAddress": "61-63 Trần Quang Khải, Phường Tân Định, Quận 1, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/aPyjdji8qjuymEtcA",
+  "latitude": 10.7922372,
+  "longitude": 106.6940379
+ },
+ {
+  "address": "243-245A Dương Bá Trạc, Phường Chánh Hưng, Tp. Hồ Chí Minh",
+  "oldAddress": "243-245A Dương Bá Trạc, Phường 1, Quận 8, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/sDrzsjjWUniLaDFTA",
+  "latitude": 10.7459339,
+  "longitude": 106.6894108
+ },
+ {
+  "address": "179 Khánh Hội, Phường Vĩnh Hội, Tp. Hồ Chí Minh",
+  "oldAddress": "179 Khánh Hội, Phường 3, Quận 4, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/RufmiHshTRjCmoNj8",
+  "latitude": 10.7571052,
+  "longitude": 106.7001877
+ },
+ {
+  "address": "490-492 Lê Hồng Phong, Phường Vườn Lài, Tp. Hồ Chí Minh",
+  "oldAddress": "490-492 Lê Hồng Phong, Phường 1, Quận 10, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/zY9inT1piLxueGqx8",
+  "latitude": 10.7663246,
+  "longitude": 106.6750577
+ },
+ {
+  "address": "288 Đường 3/2, Phường Hòa Hưng, Tp. Hồ Chí Minh",
+  "oldAddress": "288 Đường 3/2, Phường 12, Quận 10, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/UNTsfUFvoZ2LmCFt5",
+  "latitude": 10.7700105,
+  "longitude": 106.6717671
+ },
+ {
+  "address": "1059 Hậu Giang, Phường Bình Phú, Tp. Hồ Chí Minh",
+  "oldAddress": "1059 Hậu Giang, Phường 11, Quận 6, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/8VrGa6zCdgW7JL9w8",
+  "latitude": 10.7451304,
+  "longitude": 106.6244101
+ },
+ {
+  "address": "287-289 Xô Viết Nghệ Tĩnh, Phường Gia Định, Tp. Hồ Chí Minh",
+  "oldAddress": "287-289 Xô Viết Nghệ Tĩnh, Phường 2, Quận Bình Thạnh, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/pgSV5oLUuoj4offb7",
+  "latitude": 10.8024118,
+  "longitude": 106.7112114
+ },
+ {
+  "address": "383 Lê Trọng Tấn, Phường Tân Sơn Nhì, Tp. Hồ Chí Minh",
+  "oldAddress": "383 Lê Trọng Tấn, Phường Sơn Kỳ, Quận Tân Phú, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/WEQPKAVuBpHW6waH6",
+  "latitude": 10.8082246,
+  "longitude": 106.6182008
+ },
+ {
+  "address": "910 Âu Cơ, Phường Tân Bình, Tp. Hồ Chí Minh",
+  "oldAddress": "910 Âu Cơ, Phường 14, Quận Tân Bình, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/XrotdBdqJF85yRZFA",
+  "latitude": 10.7955866,
+  "longitude": 106.6384508
+ },
+ {
+  "address": "427 - 429 Hoàng Văn Thụ, Phường Tân Sơn Hòa, Tp. Hồ Chí Minh",
+  "oldAddress": "429 Hoàng Văn Thụ, Phường 2, Quận Tân Bình, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/5AoPc8bvTP5y2oS79",
+  "latitude": 10.7987919,
+  "longitude": 106.6594751
+ },
+ {
+  "address": "475 Phan Văn Trị, Phường An Nhơn, Tp. Hồ Chí Minh",
+  "oldAddress": "475 Phan Văn Trị, Phường 5, Quận Gò Vấp, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/QabW7KvAGf6pbTaF7",
+  "latitude": 10.8230696,
+  "longitude": 106.6925232
+ },
+ {
+  "address": "363 Nguyễn Oanh, Phường Gò Vấp, Tp. Hồ Chí Minh",
+  "oldAddress": "363 Nguyễn Oanh, Phường 17, Quận Gò Vấp, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/Dr1ZfjbDxfCJhTM68",
+  "latitude": 10.84416,
+  "longitude": 106.6772
+ },
+ {
+  "address": "539 Quang Trung, Phường Gò Vấp, Tp. Hồ Chí Minh",
+  "oldAddress": "539 Quang Trung, Phường 10, Quận Gò Vấp, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/EvxzQvBLqoNC3BVWA",
+  "latitude": 10.8339212,
+  "longitude": 106.6651985
+ },
+ {
+  "address": "93/8A Nguyễn Ảnh Thủ, Khu Phố 1, Phường Trung Mỹ Tây, Tp. Hồ Chí Minh",
+  "oldAddress": "93/8A Nguyễn Ảnh Thủ, Khu Phố 1, Phường Trung Mỹ Tây, Quận 12, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/sfNZHWdhSzAvndu76",
+  "latitude": 10.8654162,
+  "longitude": 106.6145556
+ },
+ {
+  "address": "81-83 Võ Văn Ngân, Phường Thủ Đức, Tp. Hồ Chí Minh",
+  "oldAddress": "81-83 Võ Văn Ngân, Phường Linh Chiểu, Tp. Thủ Đức",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/YVps7Mxb4biYS2m19",
+  "latitude": 10.8505801,
+  "longitude": 106.7588367
+ },
+ {
+  "address": "112-114 Lê Văn Việt, Phường Tăng Nhơn Phú, Tp. Hồ Chí Minh",
+  "oldAddress": "112-114 Lê Văn Việt, Phường Hiệp Phú, TP. Thủ Đức",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/DzuqThbyG6mAKHcb7",
+  "latitude": 10.8465531,
+  "longitude": 106.777489
+ },
+ {
+  "address": "12 Nguyễn An Ninh, Khu phố Nhị Đồng 2, Phường Dĩ An, Tp. Hồ Chí Minh",
+  "oldAddress": "12 Nguyễn An Ninh, Khu phố Nhị Đồng 2, Phường Dĩ An, Tp. Dĩ An, Tỉnh Bình Dương",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/2qoK3ickHYCrtuYt6",
+  "latitude": 10.8927405,
+  "longitude": 106.7674611
+ },
+ {
+  "address": "349 Nguyễn Duy Trinh, Phường Bình Trưng, Tp. Hồ Chí Minh",
+  "oldAddress": "349 Nguyễn Duy Trinh, Phường Bình Trưng Tây, Thành phố Thủ Đức, Tp. Hồ Chí Minh",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/EWqxE3WjpjRB13bt7",
+  "latitude": 10.7883315,
+  "longitude": 106.767716
+ },
+ {
+  "address": "413 Đại lộ Bình Dương, Khu 1, Phường Thủ Dầu Một, Tp. Hồ Chí Minh",
+  "oldAddress": "413 Đại lộ Bình Dương, Khu 1, Phường Phú Cường, Tp. Thủ Dầu Một, Tỉnh Bình Dương",
+  "hours": "8h00 - 22h00",
+  "map": "https://maps.app.goo.gl/6PdraZq75ccsgGSZ7",
+  "latitude": 10.9792858,
+  "longitude": 106.6676323
+ },
+ {
+  "address": "18 Đường 39, KĐT. Vạn Phúc, Phường Hiệp Bình, Tp. Hồ Chí Minh",
+  "oldAddress": "18 Đường 39, KĐT. Vạn Phúc, Phường Hiệp Bình Chánh, Tp. Thủ Đức",
+  "hours": "8h00 - 21h00",
+  "map": "https://maps.app.goo.gl/gJdYPms3L1RrHWhz8",
+  "latitude": 10.8462833,
+  "longitude": 106.7132128
+ },
+ {
+  "address": "90A Đường 30 Tháng 4, Phường Ninh Kiều, Tp. Cần Thơ",
+  "oldAddress": "90A Đường 30/4, Quận Ninh Kiều, Tp. Cần Thơ",
+  "hours": "7h00 - 21h00",
+  "map": "https://maps.app.goo.gl/j5JGYces1KCtvZdW9",
+  "latitude": 10.0295756,
+  "longitude": 105.7796177
+ },
+ {
+  "address": "134 Lê Hồng Phong, Phường 1 Bảo Lộc, Tỉnh Lâm Đồng",
+  "oldAddress": "134 Lê Hồng Phong, Phường 1, Tp. Bảo Lộc, Tỉnh Lâm Đồng",
+  "hours": "7h00 - 21h00",
+  "map": "https://maps.app.goo.gl/tBEej6kzER9LLEoS8",
+  "latitude": 11.534902,
+  "longitude": 107.8174546
+ },
+ {
+  "address": "114B Ba Tháng Hai, Phường Cam Ly - Đà Lạt, Tỉnh Lâm Đồng",
+  "oldAddress": "114 Ba Tháng Hai, Phường 5, Thành phố Đà Lạt, Tỉnh Lâm Đồng",
+  "hours": "7h00 - 21h00",
+  "map": "https://maps.app.goo.gl/h821BCGAXwBp77yv6",
+  "latitude": 11.9409827,
+  "longitude": 108.4315051
+ },
+ {
+  "address": "Thôn 4, Xã Đạ Tẻh 2, Tỉnh Lâm Đồng",
+  "oldAddress": "Thôn 4, Xã Đạ Kho, Huyện Đạ Huoai, Tỉnh Lâm Đồng",
+  "hours": "7h00 - 20h00",
+  "map": "https://maps.app.goo.gl/w5Gw6h2eNYLPFmCT8",
+  "latitude": 11.4960934,
+  "longitude": 107.489134
+ }
+]

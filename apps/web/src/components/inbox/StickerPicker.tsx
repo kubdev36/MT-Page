@@ -1,34 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { stickerUrl } from "@/lib/api";
 import packs from "@/lib/stickers.json";
 import { cn } from "@/lib/utils";
+import { ComposerPanel } from "./ComposerPanel";
 
-/** Above the composer's toolbar. One tab per pack. */
+/** One tab per pack. */
 export function StickerPicker({ onPick, onClose }: { onPick: (id: string) => void; onClose: () => void }) {
   const [open, setOpen] = useState(0);
-  const panel = useRef<HTMLDivElement>(null);
   const pack = packs[open];
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Element;
-      // The toolbar button closes it itself.
-      if (!panel.current?.contains(target) && !target.closest("[data-sticker-toggle]")) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onDown);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onDown);
-    };
-  }, [onClose]);
-
   return (
-    <div
-      ref={panel}
-      className="absolute right-3 bottom-14 z-20 w-96 max-w-[calc(100%-1.5rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
-    >
+    <ComposerPanel onClose={onClose}>
       <div className="px-3 pt-2.5 pb-1 text-sm font-medium">{pack.name}</div>
       {/* A new element per pack, so each one starts at the top. */}
       <div key={pack.id} className="grid h-72 grid-cols-4 content-start gap-1 overflow-y-auto px-2 pb-2">
@@ -55,7 +37,7 @@ export function StickerPicker({ onPick, onClose }: { onPick: (id: string) => voi
           </button>
         ))}
       </div>
-    </div>
+    </ComposerPanel>
   );
 }
 

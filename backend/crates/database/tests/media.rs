@@ -6,7 +6,8 @@ use std::time::Duration;
 use chrono::Utc;
 use common::AppConfig;
 use contracts::{
-    AttachmentDto, AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, IMAGE_PREVIEW, STICKER_PREVIEW, MessageEnvelope,
+    AttachmentDto, AttachmentKind, Coordinates, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, IMAGE_PREVIEW,
+    LOCATION_PREVIEW, MessageEnvelope, STICKER_PREVIEW,
 };
 use database::{
     ingest::persist_one,
@@ -49,9 +50,10 @@ fn image_message(channel: &str, n: u32, images: u32) -> MessageEnvelope {
             .map(|i| EnvelopeAttachment {
                 id: format!("{channel}-{n}-{i}"),
                 kind: AttachmentKind::Image,
-                source_url: format!("http://127.0.0.1:3002/images/{n}-{i}.png"),
+                source_url: Some(format!("http://127.0.0.1:3002/images/{n}-{i}.png")),
                 name: None,
                 size: None,
+                coordinates: None,
             })
             .collect(),
     }
@@ -114,6 +116,17 @@ async fn files_keep_their_name_and_rust_and_sql_agree_on_previews_and_parts() {
     persist_batch(&pool, &[sticker]).await.unwrap();
     let conversation = list_conversations(&pool, &scope, None, 10).await.unwrap().items.remove(0);
     assert_eq!(conversation.last_message_preview.as_deref(), Some(STICKER_PREVIEW));
+
+    let mut location = image_message(&channel, 3, 1);
+    let a = &mut location.attachments[0];
+    (a.kind, a.source_url) = (AttachmentKind::Location, None);
+    a.coordinates = Some(Coordinates { latitude: 10.7642473, longitude: 106.6564314 });
+    persist_batch(&pool, &[location.clone()]).await.unwrap();
+    let conversation = list_conversations(&pool, &scope, None, 10).await.unwrap().items.remove(0);
+    assert_eq!(conversation.last_message_preview.as_deref(), Some(LOCATION_PREVIEW));
+    let stored = list_messages(&pool, &scope, conversation.id, None, 10).await.unwrap().unwrap().items.remove(0);
+    assert_eq!(stored.attachments, location.attachment_dtos());
+    assert_eq!(media_count(&pool, &channel).await, 2, "nothing to download for a location");
 
     let (file_id, image_id) = (format!("{channel}-f"), format!("{channel}-i"));
     media::insert_upload(&pool, &file_id, &channel, "application/pdf", 9, Some("a.pdf")).await.unwrap();
@@ -187,7 +200,7 @@ async fn a_reply_uses_each_upload_once_and_only_from_its_channel() {
         let pool = pool.clone();
         async move {
             media::insert_upload(&pool, &id, &channel, "image/png", 10, None).await.unwrap();
-            vec![AttachmentDto { id, kind: AttachmentKind::Image, name: None, size: None }]
+            vec![AttachmentDto { id, ..Default::default() }]
         }
     };
     let mine = upload(format!("{channel}-mine"), channel.clone()).await;

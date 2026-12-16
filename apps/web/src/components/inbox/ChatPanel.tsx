@@ -44,11 +44,14 @@ import {
   stickerUrl,
 } from "@/lib/api";
 import { useMessages } from "@/lib/queries";
+import { splitStores } from "@/lib/stores";
 import { confirmSent, type PickedFile, retryReply, sendReply } from "@/lib/replies";
 import { Avatar } from "./Avatar";
 import { FileBadge, MessageFiles } from "./MessageFiles";
 import { MessageImages, MessageSticker } from "./MessageImages";
+import { MessageLocation, MessageStore } from "./MessageLocation";
 import { StickerPicker } from "./StickerPicker";
+import { StorePicker } from "./StorePicker";
 import { channelLabel, clockTime, dayLabel, fileSize, relativeTime, shortDateTime } from "@/lib/format";
 
 /** Same limit as the API (domain::MAX_REPLY_CHARS). */
@@ -229,7 +232,9 @@ function Bubble({
   const images = m.attachments?.filter((a) => a.type === "image") ?? [];
   const files = m.attachments?.filter((a) => a.type === "file") ?? [];
   const stickers = m.attachments?.filter((a) => a.type === "sticker") ?? [];
+  const locations = m.attachments?.filter((a) => a.type === "location") ?? [];
   const hasImages = images.length > 0;
+  const { text, found: stores } = splitStores(m.content);
   const info = delivery
     ? `gửi: ${delivery.status} · lần thử ${delivery.attempts}${delivery.error ? ` · ${delivery.error}` : ""}`
     : m.state;
@@ -246,25 +251,33 @@ function Bubble({
           title={`${clockTime(m.sentAt)} · ${info} · trace ${m.traceId}`}
           className={cn("flex max-w-[65%] shrink-0 flex-col gap-1", inbound ? "items-start" : "items-end", failed && "opacity-70")}
         >
-          {(hasImages || m.content) && (
+          {(hasImages || text) && (
             <div
               className={cn(
                 "max-w-full overflow-hidden rounded-lg text-[15px] leading-[1.45] shadow-sm",
                 !hasImages && "px-3 py-2",
                 // As wide as the image: a long caption wraps under it.
-                hasImages && m.content && "w-min min-w-48",
+                hasImages && text && "w-min min-w-48",
                 "border text-zinc-900",
                 // Same colours as the file cards.
                 inbound ? "border-slate-200 bg-white" : "border-[#c5dcfb] bg-[#e5efff]",
               )}
             >
               {hasImages && <MessageImages attachments={images} />}
-              {m.content && <p className={cn("whitespace-pre-wrap break-words", hasImages && "px-3 py-2")}>{m.content}</p>}
+              {text && (
+                <p className={cn("whitespace-pre-wrap break-words", hasImages && "px-3 py-2")}>
+                  <LinkedText text={text} />
+                </p>
+              )}
             </div>
           )}
           {stickers.map((a) => (
             <MessageSticker key={a.id} attachment={inbound ? a : { ...a, localUrl: stickerUrl(a.id) }} />
           ))}
+          {stores.map((s) => (
+            <MessageStore key={s.map} store={s} sentAt={m.sentAt} />
+          ))}
+          {locations.map((a) => a.coordinates && <MessageLocation key={a.id} at={a.coordinates} sentAt={m.sentAt} />)}
           {files.length > 0 && <MessageFiles files={files} inbound={inbound} sentAt={m.sentAt} />}
         </div>
         {inbound ? <MessageMeta message={m} /> : avatar}
@@ -298,6 +311,20 @@ function Bubble({
         showDelivery && delivery && <DeliveryLine delivery={delivery} />
       )}
     </div>
+  );
+}
+
+/** http(s) only: the text comes from customers. */
+function LinkedText({ text }: { text: string }) {
+  // A closing mark right after an address belongs to the sentence. Odd parts are the addresses.
+  return text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]}'])/i).map((part, i) =>
+    i % 2 === 0 ? (
+      part
+    ) : (
+      <a key={i} href={part} target="_blank" rel="noreferrer" className="text-[#0068ff] hover:underline">
+        {part}
+      </a>
+    ),
   );
 }
 
@@ -353,8 +380,8 @@ function Composer({ conversation }: { conversation: ConversationDto }) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<PickedFile[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
-  const [stickersOpen, setStickersOpen] = useState(false);
-  const closeStickers = useCallback(() => setStickersOpen(false), []);
+  const [panel, setPanel] = useState<"stickers" | "stores" | null>(null);
+  const closePanel = useCallback(() => setPanel(null), []);
   const input = useRef<HTMLTextAreaElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -400,14 +427,23 @@ function Composer({ conversation }: { conversation: ConversationDto }) {
   };
   // Goes out at once and alone; a text being typed stays.
   const sendSticker = (stickerId: string) => {
-    closeStickers();
+    closePanel();
     void sendReply(qc, conversation, { stickerId });
+    input.current?.focus();
+  };
+  // Only put into the input: the agent can read and change it before sending.
+  const insertStore = (store: string) => {
+    closePanel();
+    const joined = text.trim() ? `${text.trimEnd()}\n${store}` : store;
+    if (joined.length > MAX_REPLY_CHARS) setNotice(`Tin dài quá ${MAX_REPLY_CHARS} ký tự, chưa chèn được địa chỉ.`);
+    else setText(joined);
     input.current?.focus();
   };
 
   return (
     <div className="relative shrink-0 bg-white">
-      {stickersOpen && <StickerPicker onPick={sendSticker} onClose={closeStickers} />}
+      {panel === "stickers" && <StickerPicker onPick={sendSticker} onClose={closePanel} />}
+      {panel === "stores" && <StorePicker onPick={insertStore} onClose={closePanel} />}
       {picked.length > 0 && (
         <div className="flex flex-wrap gap-2 px-3 pt-3">
           {picked.map((item) => (
@@ -495,17 +531,25 @@ function Composer({ conversation }: { conversation: ConversationDto }) {
             <Paperclip className="size-5" />
           </button>
           <button
-            data-sticker-toggle
-            onClick={() => setStickersOpen(!stickersOpen)}
+            data-panel-toggle
+            onClick={() => setPanel(panel === "stickers" ? null : "stickers")}
             disabled={provisional}
             title="Gửi sticker"
-            className={cn(TOOL, stickersOpen && "text-[#0068ff]")}
+            className={cn(TOOL, panel === "stickers" && "text-[#0068ff]")}
           >
             <Smile className="size-5" />
           </button>
           <OutOfScope icon={Bot} title="Trả lời tự động" />
           <OutOfScope icon={CreditCard} title="Thanh toán" />
-          <OutOfScope icon={MapPin} title="Vị trí" />
+          <button
+            data-panel-toggle
+            onClick={() => setPanel(panel === "stores" ? null : "stores")}
+            disabled={provisional}
+            title="Gửi địa chỉ cửa hàng"
+            className={cn(TOOL, panel === "stores" && "text-[#0068ff]")}
+          >
+            <MapPin className="size-5" />
+          </button>
           <OutOfScope icon={Mic} title="Ghi âm" />
         </div>
         {[

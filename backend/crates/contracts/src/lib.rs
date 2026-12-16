@@ -31,6 +31,8 @@ pub enum AttachmentKind {
     File,
     /// An image, shown without a bubble. In a reply its id is Zalo's id of the sticker, and there is no `media` row.
     Sticker,
+    /// From customers only. Coordinates, no file.
+    Location,
 }
 
 impl AttachmentKind {
@@ -40,8 +42,17 @@ impl AttachmentKind {
             Self::Image => "image",
             Self::File => "file",
             Self::Sticker => "sticker",
+            Self::Location => "location",
         }
     }
+}
+
+/// WGS 84 degrees.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Coordinates {
+    pub latitude: f64,
+    pub longitude: f64,
 }
 
 /// Attachment as the platform sends it. Platform URLs usually expire, so the worker copies the file.
@@ -50,11 +61,14 @@ impl AttachmentKind {
 pub struct InboundAttachment {
     #[serde(rename = "type")]
     pub kind: AttachmentKind,
-    pub url: String,
+    /// Everything but a location.
+    pub url: Option<String>,
     /// Files only.
     pub name: Option<String>,
     /// Files only, as the platform says.
     pub size: Option<u64>,
+    /// Locations only.
+    pub coordinates: Option<Coordinates>,
 }
 
 /// The id is chosen at the webhook, before the file is downloaded, so it is the same in the pending and
@@ -65,16 +79,19 @@ pub struct EnvelopeAttachment {
     pub id: String,
     #[serde(rename = "type")]
     pub kind: AttachmentKind,
-    pub source_url: String,
+    /// `None` for a location: nothing to download.
+    pub source_url: Option<String>,
     /// Always set for a file.
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
     pub size: Option<u64>,
+    #[serde(default)]
+    pub coordinates: Option<Coordinates>,
 }
 
 /// What clients see; the bytes are at `GET /media/{id}`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentDto {
     pub id: String,
@@ -86,10 +103,14 @@ pub struct AttachmentDto {
     /// Bytes. Files only, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// Always set for a location.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinates: Option<Coordinates>,
 }
 
 pub const IMAGE_PREVIEW: &str = "[Hình ảnh]";
 pub const STICKER_PREVIEW: &str = "[Sticker]";
+pub const LOCATION_PREVIEW: &str = "[Vị trí]";
 
 /// Conversation list preview. Same rule as the SQL function `message_preview` and the web UI.
 pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
@@ -98,6 +119,7 @@ pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
             AttachmentKind::Image => IMAGE_PREVIEW.to_string(),
             AttachmentKind::File => format!("[File] {}", a.name.as_deref().unwrap_or_default()),
             AttachmentKind::Sticker => STICKER_PREVIEW.to_string(),
+            AttachmentKind::Location => LOCATION_PREVIEW.to_string(),
         },
         _ => content.to_string(),
     }
@@ -132,7 +154,13 @@ impl MessageEnvelope {
     pub fn attachment_dtos(&self) -> Vec<AttachmentDto> {
         self.attachments
             .iter()
-            .map(|a| AttachmentDto { id: a.id.clone(), kind: a.kind, name: a.name.clone(), size: a.size })
+            .map(|a| AttachmentDto {
+                id: a.id.clone(),
+                kind: a.kind,
+                name: a.name.clone(),
+                size: a.size,
+                coordinates: a.coordinates,
+            })
             .collect()
     }
 }
@@ -377,11 +405,13 @@ mod tests {
 
     #[test]
     fn preview_names_the_attachment_only_without_text() {
-        let image = [AttachmentDto { id: "1".into(), kind: AttachmentKind::Image, name: None, size: None }];
+        let image = [AttachmentDto { id: "1".into(), ..Default::default() }];
         let file = [AttachmentDto { kind: AttachmentKind::File, name: Some("a.pdf".into()), ..image[0].clone() }];
         let sticker = [AttachmentDto { kind: AttachmentKind::Sticker, ..image[0].clone() }];
         assert_eq!(message_preview("", &file), "[File] a.pdf");
         assert_eq!(message_preview("", &sticker), STICKER_PREVIEW);
+        let location = [AttachmentDto { kind: AttachmentKind::Location, ..image[0].clone() }];
+        assert_eq!(message_preview("", &location), LOCATION_PREVIEW);
         assert_eq!(message_preview("", &image), IMAGE_PREVIEW);
         assert_eq!(message_preview("xem giúp mình", &image), "xem giúp mình");
         assert_eq!(message_preview("hi", &[]), "hi");

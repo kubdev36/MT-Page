@@ -85,6 +85,7 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
                 source_url: a.url,
                 name: file.then(|| domain::clean_file_name(a.name.as_deref().unwrap_or_default())),
                 size: a.size.filter(|_| file),
+                coordinates: a.coordinates,
             }
         })
         .collect();

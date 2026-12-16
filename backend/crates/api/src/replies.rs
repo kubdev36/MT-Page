@@ -45,7 +45,7 @@ async fn send_reply(
         return not_stored_yet();
     }
     let attachments = match input.sticker_id {
-        Some(id) => vec![AttachmentDto { id, kind: AttachmentKind::Sticker, name: None, size: None }],
+        Some(id) => vec![AttachmentDto { id, kind: AttachmentKind::Sticker, ..Default::default() }],
         None => match common::timing::pg(database::media::uploads(&state.pg, &input.attachment_ids)).await {
             Ok(Some(v)) => v,
             Ok(None) => return unusable_attachment(),

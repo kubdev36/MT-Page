@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
-use contracts::{InboundAttachment, MockWebhookRequest, SendReplyRequest};
+use contracts::{AttachmentKind, InboundAttachment, MockWebhookRequest, SendReplyRequest};
 
 pub const MAX_ID_LEN: usize = 128;
 pub const MAX_CONTENT_CHARS: usize = 4000;
@@ -37,7 +37,7 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
     if input.attachments.len() > MAX_ATTACHMENTS {
         return Err(format!("more than {MAX_ATTACHMENTS} attachments"));
     }
-    input.attachments.iter().try_for_each(validate_url)?;
+    input.attachments.iter().try_for_each(validate_attachment)?;
     if input.content.chars().count() > MAX_CONTENT_CHARS {
         return Err(format!("content longer than {MAX_CONTENT_CHARS} characters"));
     }
@@ -47,11 +47,25 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
     Ok(())
 }
 
+fn validate_attachment(a: &InboundAttachment) -> Result<(), String> {
+    match (a.kind, &a.url, a.coordinates) {
+        (AttachmentKind::Location, None, Some(at)) => {
+            if !(-90.0..=90.0).contains(&at.latitude) || !(-180.0..=180.0).contains(&at.longitude) {
+                return Err("coordinates out of range".to_string());
+            }
+            Ok(())
+        }
+        (AttachmentKind::Location, ..) => Err("a location has coordinates and no url".to_string()),
+        (_, Some(url), None) => validate_url(url),
+        _ => Err("an attachment has a url, and coordinates only if it is a location".to_string()),
+    }
+}
+
 /// Form only. Whether the host may be contacted is decided by the worker (`MEDIA_ALLOWED_HOSTS`): a refused
 /// image must not make us refuse the customer's message.
-fn validate_url(a: &InboundAttachment) -> Result<(), String> {
-    let http = a.url.starts_with("http://") || a.url.starts_with("https://");
-    if !http || a.url.len() > MAX_URL_LEN || a.url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+fn validate_url(url: &str) -> Result<(), String> {
+    let http = url.starts_with("http://") || url.starts_with("https://");
+    if !http || url.len() > MAX_URL_LEN || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(format!("attachment url must be http(s), at most {MAX_URL_LEN} bytes, without spaces"));
     }
     Ok(())
@@ -122,7 +136,7 @@ pub fn validate_reply(reply: &SendReplyRequest) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use contracts::AttachmentKind;
+    use contracts::Coordinates;
 
     #[test]
     fn reply_validation() {
@@ -155,7 +169,13 @@ mod tests {
     fn image_without_text_is_accepted_and_its_url_is_checked() {
         let with_url = |url: &str| MockWebhookRequest {
             content: String::new(),
-            attachments: vec![InboundAttachment { kind: AttachmentKind::Image, url: url.into(), name: None, size: None }],
+            attachments: vec![InboundAttachment {
+                kind: AttachmentKind::Image,
+                url: Some(url.into()),
+                name: None,
+                size: None,
+                coordinates: None,
+            }],
             ..sample()
         };
         assert!(validate_inbound(&with_url("http://127.0.0.1:3002/images/a.png"), Utc::now()).is_ok());
@@ -165,6 +185,24 @@ mod tests {
         let mut many = with_url("http://x/a.png");
         many.attachments = vec![many.attachments[0].clone(); MAX_ATTACHMENTS + 1];
         assert!(validate_inbound(&many, Utc::now()).is_err());
+    }
+
+    #[test]
+    fn a_location_has_valid_coordinates_and_nothing_else() {
+        let check = |kind, url: Option<&str>, at: Option<(f64, f64)>| {
+            let coordinates = at.map(|(latitude, longitude)| Coordinates { latitude, longitude });
+            let a = InboundAttachment { kind, url: url.map(Into::into), name: None, size: None, coordinates };
+            validate_inbound(&MockWebhookRequest { content: String::new(), attachments: vec![a], ..sample() }, Utc::now())
+        };
+        let (location, image) = (AttachmentKind::Location, AttachmentKind::Image);
+        assert!(check(location, None, Some((10.7642473, 106.65643139999999))).is_ok());
+        assert!(check(location, None, Some((-90.0, 180.0))).is_ok());
+        assert!(check(location, None, Some((106.6, 10.7))).is_err(), "swapped");
+        assert!(check(location, None, Some((10.7, 180.1))).is_err());
+        assert!(check(location, None, None).is_err());
+        assert!(check(location, Some("http://x/a"), Some((10.7, 106.6))).is_err());
+        assert!(check(image, Some("http://x/a.png"), Some((10.7, 106.6))).is_err());
+        assert!(check(image, None, None).is_err());
     }
 
     #[test]

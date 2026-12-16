@@ -19,10 +19,12 @@ pub(crate) async fn insert_pending(
     let (mut kinds, mut names) = (Vec::new(), Vec::new());
     for (message_id, env) in messages {
         for a in &env.attachments {
+            // A location has nothing to download.
+            let Some(url) = &a.source_url else { continue };
             ids.push(a.id.as_str());
             channels.push(env.channel_id.as_str());
             message_ids.push(*message_id);
-            urls.push(a.source_url.as_str());
+            urls.push(url.as_str());
             kinds.push(a.kind.as_str());
             names.push(a.name.as_deref());
         }
@@ -162,6 +164,7 @@ pub async fn uploads(pool: &PgPool, ids: &[String]) -> Result<Option<Vec<Attachm
             kind: if file { AttachmentKind::File } else { AttachmentKind::Image },
             name: r.name.clone(),
             size: r.size_bytes.filter(|_| file).map(|n| n as u64),
+            coordinates: None,
         })
     };
     Ok(ids.iter().map(describe).collect())

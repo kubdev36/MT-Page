@@ -23,11 +23,13 @@ export type MessageDto = {
 export type AttachmentDto = {
   id: string;
   /** sticker: in a reply, `id` is Zalo's id of it, see `stickerUrl`. */
-  type: "image" | "file" | "sticker";
+  type: "image" | "file" | "sticker" | "location";
   /** Files only. */
   name?: string;
   /** Bytes. Files only, when known. */
   size?: number;
+  /** Locations only. */
+  coordinates?: { latitude: number; longitude: number };
   /** Object URL of a picked file, only in a reply the server has not stored yet. */
   localUrl?: string;
 };
@@ -158,7 +160,7 @@ export function messagePreview(m: MessageDto) {
   const first = m.attachments?.[0];
   if (m.content !== "" || !first) return m.content;
   if (first.type === "file") return `[File] ${first.name ?? ""}`;
-  return first.type === "sticker" ? "[Sticker]" : "[Hình ảnh]";
+  return { sticker: "[Sticker]", location: "[Vị trí]", image: "[Hình ảnh]" }[first.type];
 }
 
 /** Same order as the backend: last_message_at DESC, id DESC. */
