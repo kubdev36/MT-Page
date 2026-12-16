@@ -28,7 +28,8 @@ export type AttachmentDto = {
 };
 
 export type DeliveryDto = {
-  status: "sending" | "sent" | "failed";
+  /** unknown: the platform's answer was lost and its history does not show the reply; the agent decides. */
+  status: "sending" | "sent" | "failed" | "unknown";
   attempts: number;
   /** +1 on every change; keep the highest seen (events may arrive out of order). -1 = local only, not stored yet. */
   version: number;
@@ -119,6 +120,9 @@ export const api = {
       body: file,
     }),
   retryReply: (messageId: number) => http<MessageDto>(`/messages/${messageId}/retry?${scope()}`, { method: "POST" }),
+  /** An "unknown" reply the agent has seen in the platform's own app. */
+  confirmSent: (messageId: number) =>
+    http<MessageDto>(`/messages/${messageId}/confirm-sent?${scope()}`, { method: "POST" }),
 };
 
 /** Same limits as the API (media::MAX_IMAGE_BYTES, domain::MAX_ATTACHMENTS, media::image_content_type). */

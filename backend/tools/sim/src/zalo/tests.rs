@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use actix_web::{App, HttpServer, dev::ServerHandle, test, web};
+use actix_web::{App, HttpServer, dev::ServerHandle, web};
 use clap::Parser;
 
 use super::*;
@@ -271,21 +271,4 @@ async fn a_refused_connection_is_retried_until_the_webhook_is_disabled() {
     customer_writes(&url, "u1", 0).await;
     until("webhook disabled", || zalo.lock().unwrap().webhook_disabled).await;
     until("event lost", || zalo.lock().unwrap().counters.webhooks_lost == 1).await;
-}
-
-/// The plain `/send` can also behave like a platform without idempotency keys.
-#[actix_web::test]
-async fn plain_send_without_idempotency_delivers_every_copy() {
-    for (flags, copies) in [(vec![], 1), (vec!["--no-idempotency"], 2)] {
-        let (faults, zalo) = states(&flags, Settings::default());
-        let app = test::init_service(App::new().app_data(faults).app_data(zalo).configure(platform::routes)).await;
-        for _ in 0..2 {
-            let body = json!({ "channelId": OA, "conversationId": "c", "recipientId": "u", "content": "x", "attachments": [] });
-            let request = test::TestRequest::post().uri("/send").insert_header(("Idempotency-Key", "k")).set_json(body);
-            assert_eq!(test::call_service(&app, request.to_request()).await.status(), 200);
-        }
-        let request = test::TestRequest::get().uri("/deliveries").to_request();
-        let got: Value = test::call_and_read_body_json(&app, request).await;
-        assert_eq!(got["items"].as_array().unwrap().len(), copies);
-    }
 }

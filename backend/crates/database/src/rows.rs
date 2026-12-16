@@ -61,6 +61,7 @@ impl From<MessageRow> for MessageDto {
             status: match s {
                 "sent" => DeliveryStatus::Sent,
                 "failed" => DeliveryStatus::Failed,
+                "unknown" => DeliveryStatus::Unknown,
                 _ => DeliveryStatus::Sending,
             },
             attempts: r.delivery_attempts,

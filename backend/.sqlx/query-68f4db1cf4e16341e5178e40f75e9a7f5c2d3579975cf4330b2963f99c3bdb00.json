@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE messages SET claimed_by = NULL, claimed_at = NULL, next_attempt_at = now() + make_interval(secs => $4),\n             send_started_at = CASE WHEN $3 THEN send_started_at END,\n             delivery_attempts = CASE WHEN $3 THEN delivery_attempts ELSE GREATEST(delivery_attempts - 1, 0) END\n         WHERE id = $1 AND claimed_by = $2 AND delivery_status = 'sending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Bool",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "68f4db1cf4e16341e5178e40f75e9a7f5c2d3579975cf4330b2963f99c3bdb00"
+}

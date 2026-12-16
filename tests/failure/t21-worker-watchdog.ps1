@@ -14,9 +14,9 @@ if (-not $hung) { throw "no live ingest worker instance found" }
 Write-Step "T21 ${run}: lock the heartbeat row of $hung for ${HoldSec}s, send $Count messages @ $Rate/s"
 $restartsBefore = @(Select-String -Path $workerLog -Pattern '"stage":"watchdog.restart"').Count
 
-$lock = Start-Job -ArgumentList $hung, $HoldSec {
-    param($id, $secs)
-    docker exec mtmpage_poc_pg psql -U poc -d mtmpage -c "BEGIN; SELECT 1 FROM apalis.workers WHERE id = '$id' FOR UPDATE; SELECT pg_sleep($secs); COMMIT;" 2>&1
+$lock = Start-Job -ArgumentList $hung, $HoldSec, $DbName {
+    param($id, $secs, $db)
+    docker exec mtmpage_poc_pg psql -U poc -d $db -c "BEGIN; SELECT 1 FROM apalis.workers WHERE id = '$id' FOR UPDATE; SELECT pg_sleep($secs); COMMIT;" 2>&1
 }
 Start-Sleep 1
 $sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate {

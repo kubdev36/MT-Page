@@ -15,8 +15,8 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "mtm-sim")]
 struct Cli {
-    /// API base URL.
-    #[arg(long, global = true, default_value = "http://127.0.0.1:3001")]
+    /// API base URL. From the environment too, so that every script reaches the stack under test.
+    #[arg(long, global = true, env = "MTM_API", default_value = "http://127.0.0.1:3001")]
     api: String,
     #[command(subcommand)]
     cmd: Cmd,

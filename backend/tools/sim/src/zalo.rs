@@ -201,7 +201,8 @@ impl Zalo {
             uploads: HashMap::new(),
             counters: Counters::default(),
             webhook_disabled: false,
-            seq: 0,
+            // Ids stay unique across restarts and resets, as at Zalo.
+            seq: Utc::now().timestamp_micros() as u64,
         }
     }
 

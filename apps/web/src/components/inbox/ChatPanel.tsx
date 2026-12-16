@@ -39,7 +39,7 @@ import {
   type MessageDto,
 } from "@/lib/api";
 import { useMessages } from "@/lib/queries";
-import { type PickedImage, retryReply, sendReply } from "@/lib/replies";
+import { confirmSent, type PickedImage, retryReply, sendReply } from "@/lib/replies";
 import { Avatar } from "./Avatar";
 import { MessageImages } from "./MessageImages";
 import { channelLabel, clockTime, dayLabel, relativeTime, shortDateTime } from "@/lib/format";
@@ -243,7 +243,23 @@ function Bubble({
         </div>
         {inbound ? <MessageMeta message={m} /> : avatar}
       </div>
-      {failed ? (
+      {delivery?.status === "unknown" ? (
+        <div
+          title={delivery.error ?? undefined}
+          className="mt-1 mr-10 flex items-center justify-end gap-2 text-xs text-amber-700"
+        >
+          <span className="flex items-center gap-1">
+            <CircleAlert className="size-3" />
+            Chưa rõ đã gửi
+          </span>
+          <button onClick={() => retryReply(qc, conversation, m)} className="font-medium hover:underline">
+            Gửi lại
+          </button>
+          <button onClick={() => confirmSent(qc, conversation, m)} className="font-medium hover:underline">
+            Đánh dấu đã gửi
+          </button>
+        </div>
+      ) : failed ? (
         <button
           onClick={() => retryReply(qc, conversation, m)}
           title={delivery?.error ?? undefined}

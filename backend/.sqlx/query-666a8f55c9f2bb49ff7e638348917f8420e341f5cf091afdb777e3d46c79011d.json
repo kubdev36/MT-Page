@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT p.id AS \"id!\" FROM messages m, unnest(m.provider_part_ids) AS p(id)\n           WHERE m.conversation_id = $1 AND p.id = ANY($2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "666a8f55c9f2bb49ff7e638348917f8420e341f5cf091afdb777e3d46c79011d"
+}

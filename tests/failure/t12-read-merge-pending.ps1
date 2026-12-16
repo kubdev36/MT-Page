@@ -23,7 +23,7 @@ function Get-RunView {
 function Get-RedisPending { @(cmd /c "docker exec mtmpage_poc_redis redis-cli HKEYS mtm:pending 2>&1" | Where-Object { "$_" -like "*:$run-*" }).Count }
 
 Write-Step "T12 ${run}: worker stopped, send $Count messages over $Conversations new conversations"
-Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+Stop-Worker
 Invoke-Sim @("send", "--run", $run, "--count", $Count, "--rate", 100, "--conversations", $Conversations) | Out-Null
 $before = Get-RunView
 $redisBefore = Get-RedisPending

@@ -13,7 +13,7 @@ actix-multipart = "0.8"
 actix-web.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "env"] }
 common.workspace = true
 contracts.workspace = true
 futures.workspace = true

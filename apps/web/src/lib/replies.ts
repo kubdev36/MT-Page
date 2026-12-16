@@ -78,6 +78,15 @@ export async function retryReply(qc: QueryClient, conversation: ConversationDto,
   }
 }
 
+export async function confirmSent(qc: QueryClient, conversation: ConversationDto, m: MessageDto) {
+  if (m.id == null) return;
+  try {
+    upsertTimeline(qc, conversation.id, await api.confirmSent(m.id));
+  } catch {
+    // Nothing changed on the server; the buttons stay.
+  }
+}
+
 function localReply(c: ConversationDto, clientMessageId: string, content: string): MessageDto {
   const now = new Date().toISOString();
   const externalMessageId = `out-${clientMessageId}`;

@@ -9,6 +9,7 @@ mod media;
 mod sender;
 mod wakeup;
 mod watchdog;
+mod zalo;
 
 use std::{sync::Arc, time::Duration};
 

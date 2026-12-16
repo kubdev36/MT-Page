@@ -11,7 +11,7 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 **Chiều gửi (trả lời):** UI → API lưu tin trả lời + lịch gửi + event trong một transaction → worker gửi tới nền tảng (giả lập bằng `mtm-sim platform`) → trạng thái Đang gửi / Đã gửi / Gửi lỗi về UI qua outbox.
 
 - Không mất tin: chính dòng `messages` là hàng đợi gửi; worker chết thì sau 30 s việc gửi được nhận lại.
-- Không trùng: mã tin do client tạo (bấm 2 lần vẫn 1 tin); mỗi lần gửi mang cùng `Idempotency-Key`, nền tảng giữ một bản.
+- Không trùng: mã tin do client tạo (bấm 2 lần vẫn 1 tin); mỗi lần gửi mang cùng `Idempotency-Key`, nền tảng giữ một bản. Zalo không có khóa này: khi mất phản hồi, worker tra lịch sử chứ không gửi lại; không thấy thì hiện "Chưa rõ đã gửi" để nhân viên chọn.
 - Thử lại tự động khi nền tảng lỗi tạm thời (1, 2, 4 … 30 s, tối đa `OUTBOUND_MAX_ATTEMPTS` lần); lỗi 4xx thì đánh dấu lỗi ngay; nhân viên bấm "Thử lại" để gửi lại tin lỗi.
 - Giữ thứ tự trong từng hội thoại: tin sau chỉ được gửi khi tin trước đã gửi xong hoặc đã lỗi hẳn.
 
@@ -77,7 +77,8 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 | `POST /conversations/{id}/messages` | Trả lời. Body `{"clientMessageId","content","attachmentIds"?}`; `content` được để trống khi có ảnh. 201 = đã lưu, đang gửi; 200 = mã tin này đã lưu trước đó (bấm 2 lần, client gửi lại); 409 = hội thoại chưa ghi xong DB, thử lại sau; 503 = gửi lại với cùng `clientMessageId` |
 | `POST /conversations/{id}/media` | Tải ảnh lên để trả lời; body là nội dung file ảnh. 201 `{"id"}`, dùng cho **một** tin qua `attachmentIds`. 409 hội thoại chưa ghi xong DB; 413 quá 10 MB; 415 không phải JPEG/PNG/GIF/WebP (xét theo nội dung file, không theo tên) |
 | `GET /media/{id}?channels=` | Nội dung ảnh. 404 = chưa tải xong, thử lại sau; 410 = không tải được từ nền tảng |
-| `POST /messages/{id}/retry` | Gửi lại một tin trả lời bị lỗi ("Thử lại"). Bấm 2 lần không sao |
+| `POST /messages/{id}/retry` | Gửi lại một tin trả lời bị lỗi hoặc chưa rõ đã gửi ("Thử lại", "Gửi lại"). Bấm 2 lần không sao |
+| `POST /messages/{id}/confirm-sent` | Đánh dấu đã gửi cho tin "chưa rõ đã gửi", khi nhân viên thấy tin trong Zalo. Bấm 2 lần không sao |
 | `GET /ws?channels=` | WebSocket: `hello`, `message.pending`, `message.persisted`, `message.updated` (trạng thái gửi), `resync` |
 
 ## Công cụ mtm-sim
@@ -154,6 +155,9 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `OUTBOUND_MAX_ATTEMPTS` | `10` | Số lần gửi khi nền tảng lỗi tạm thời (5xx, 408, 429, timeout), cách nhau 1, 2, 4 … 30 s (tổng khoảng 3 phút). Hết lượt thì tin thành "Gửi lỗi". Lỗi 4xx khác: lỗi ngay, không thử lại |
 | `OUTBOUND_BATCH` | `64` | Số tin trả lời gửi song song mỗi lượt (mỗi hội thoại tối đa 1 tin, để giữ thứ tự) |
 | `OUTBOUND_POLL_MS` | `200` | Worker tìm tin cần gửi ít nhất mỗi khoảng này (API còn đánh thức qua Redis ngay khi có tin) |
+| `ZALO_ACCESS_TOKENS` | (trống) | `kênh=token,kênh=token`. Kênh có token thì gửi qua API Zalo OA, kênh khác vẫn gửi qua `PLATFORM_URL`. Không ghi ra log |
+| `ZALO_API_URL` | `http://127.0.0.1:3002` | Mặc định là API kiểu Zalo của nền tảng giả |
+| `ZALO_RATE_PER_MINUTE` | `100` | Số lượt gọi Zalo mỗi phút của một OA, tính riêng trong từng worker |
 | `MEDIA_DIR` | `media` | Thư mục chứa ảnh (tính từ thư mục chạy, tức `backend/media`). API và worker phải dùng **cùng một** thư mục |
 | `MEDIA_ALLOWED_HOSTS` | `127.0.0.1:3002` | Các `host` hoặc `host:cổng` mà worker được phép tải ảnh về. URL nằm trong webhook nên không được gọi tùy ý vào mạng nội bộ |
 | `FAULT_SLEEP_AFTER_SEND_MS` | (trống) | **Chỉ để test T19**: worker ngủ sau khi nền tảng nhận tin, trước khi ghi "đã gửi" |
@@ -185,7 +189,7 @@ POC-MTPAGE/
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify, nền tảng giả, gửi trả lời
 ├── tests/
 │   ├── load/                   # T01, T07, các script đo hiệu năng
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh)
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh), T23 (trả lời qua API kiểu Zalo)
 ├── scripts/                    # start-all, stop-all, reset-db
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docker-compose.yml

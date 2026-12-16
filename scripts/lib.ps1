@@ -38,8 +38,16 @@ function Start-Worker([string]$Tag = "main", [hashtable]$Env = @{}) {
     }
 }
 
+# Only programs started from $Bin: a second stack (MTM_BIN) must not stop the main one.
+function Stop-Ours([string[]]$Names) {
+    Get-Process $Names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Split-Path $_.Path) -eq (Resolve-Path $Bin).Path } |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
+function Stop-Worker { Stop-Ours mtm-worker }
+
 function Restart-Worker {
-    Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+    Stop-Worker
     Start-Sleep -Milliseconds 500
     Start-Worker "main" | Out-Null
     Start-Sleep 2
@@ -57,7 +65,7 @@ function Restart-Backend {
 }
 
 function Stop-Backend {
-    Get-Process mtm-api, mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+    Stop-Ours mtm-api, mtm-worker
 }
 
 # Mock platform for agent replies. Only the one listening on our port is stopped: another stack may have its own,

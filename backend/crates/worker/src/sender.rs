@@ -1,6 +1,8 @@
 //! Outbound sender (ADR-009). Only the oldest unsent reply of each conversation is claimed (order).
 //! A crash loses nothing: the claim expires and another sender resends with the same
-//! `Idempotency-Key`, so the platform keeps one copy.
+//! `Idempotency-Key`, so the platform keeps one copy. Zalo has no such key: its channels go through `zalo.rs`.
+
+mod zalo;
 
 use std::{sync::Arc, time::Duration};
 
@@ -12,6 +14,8 @@ use serde::de::DeserializeOwned;
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
 
+use crate::zalo::ZaloApi;
+
 const ERROR_BACKOFF: Duration = Duration::from_secs(1);
 const RETRY_BASE: Duration = Duration::from_secs(1);
 const RETRY_MAX: Duration = Duration::from_secs(30);
@@ -20,6 +24,7 @@ const MAX_ERROR_CHARS: usize = 300;
 pub struct Sender {
     pool: PgPool,
     http: reqwest::Client,
+    zalo: ZaloApi,
     media: MediaStore,
     /// Image upload plus send. Keeps the whole attempt below the claim timeout.
     timeout: Duration,
@@ -44,6 +49,7 @@ impl Sender {
         Ok(Self {
             pool,
             http,
+            zalo: ZaloApi::new(cfg)?,
             media: MediaStore::new(&cfg.media_dir),
             timeout: cfg.platform_timeout,
             upload_url: format!("{}/media", cfg.platform_url.trim_end_matches('/')),
@@ -61,6 +67,7 @@ impl Sender {
             stage = "outbound.start",
             claimer = %self.claimer,
             url = %self.send_url,
+            zalo_oas = ?self.zalo.oa_ids(),
             max_attempts = self.max_attempts,
             batch = self.batch,
             "sender started"
@@ -103,19 +110,37 @@ impl Sender {
     }
 
     async fn deliver(&self, job: OutboundJob) {
-        let started = std::time::Instant::now();
         let key = job.message_key();
-        let result = tokio::time::timeout(self.timeout, self.send(&job, &key))
+        let recorded = if self.zalo.serves(&job.channel_id) {
+            self.deliver_zalo(&job).await
+        } else {
+            self.deliver_mock(&job, &key).await
+        };
+        match recorded {
+            Ok(true) => {}
+            Ok(false) => tracing::warn!(stage = "outbound.claim_lost", message_key = %key, "claim lost, another sender owns the reply"),
+            Err(e) => tracing::error!(stage = "outbound.record_failed", message_key = %key, error = %e,
+                "could not record the result, the reply is claimed again after the claim timeout"),
+        }
+    }
+
+    async fn fault_after_send(&self, key: &str) {
+        if let Some(pause) = self.fault_sleep_after_send {
+            tracing::warn!(stage = "fault.after_send", message_key = %key, pause_ms = pause.as_millis() as u64,
+                "FAULT INJECTION: pausing before recording the delivery");
+            tokio::time::sleep(pause).await;
+        }
+    }
+
+    async fn deliver_mock(&self, job: &OutboundJob, key: &str) -> Result<bool, sqlx::Error> {
+        let started = std::time::Instant::now();
+        let result = tokio::time::timeout(self.timeout, self.send(job, key))
             .await
             .unwrap_or_else(|_| Err(SendError::Transient("timed out".to_string())));
         let duration_ms = started.elapsed().as_millis() as u64;
-        let recorded = match &result {
+        match &result {
             Ok(provider_id) => {
-                if let Some(pause) = self.fault_sleep_after_send {
-                    tracing::warn!(stage = "fault.after_send", message_key = %key, pause_ms = pause.as_millis() as u64,
-                        "FAULT INJECTION: pausing before recording the delivery");
-                    tokio::time::sleep(pause).await;
-                }
+                self.fault_after_send(key).await;
                 tracing::info!(stage = "outbound.sent", message_key = %key, trace_id = %job.trace_id,
                     attempt = job.delivery_attempts, provider_message_id = %provider_id, duration_ms);
                 outbound::mark_sent(&self.pool, job.id, &self.claimer, provider_id).await
@@ -137,12 +162,6 @@ impl Sender {
                     attempt = job.delivery_attempts, retry_in_ms = delay.as_millis() as u64, error = %e, duration_ms);
                 outbound::mark_retry(&self.pool, job.id, &self.claimer, e, delay).await
             }
-        };
-        match recorded {
-            Ok(true) => {}
-            Ok(false) => tracing::warn!(stage = "outbound.claim_lost", message_key = %key, "claim lost, another sender owns the reply"),
-            Err(e) => tracing::error!(stage = "outbound.record_failed", message_key = %key, error = %e,
-                "could not record the result, the reply will be retried after the claim timeout"),
         }
     }
 

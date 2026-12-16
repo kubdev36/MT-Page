@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE messages m SET delivery_status = 'failed', delivery_error = $3,\n             claimed_by = NULL, claimed_at = NULL, next_attempt_at = NULL,\n             delivery_version = m.delivery_version + 1\n         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id",
+  "query": "UPDATE messages m SET delivery_error = $3, claimed_by = NULL, claimed_at = NULL, send_started_at = NULL,\n             next_attempt_at = now() + make_interval(secs => $4), delivery_version = m.delivery_version + 1\n         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id",
   "describe": {
     "columns": [
       {
@@ -212,7 +212,8 @@
       "Left": [
         "Int8",
         "Text",
-        "Text"
+        "Text",
+        "Float8"
       ]
     },
     "nullable": [
@@ -237,5 +238,5 @@
       true
     ]
   },
-  "hash": "d85055f21ba0ad2839a1da8426137ed3bfbd6cae39171a2efa1dc1203a7dd625"
+  "hash": "ca2a36c8117bcdf8391677c5e5903a6e0468477db7bb541ad1a231a843353218"
 }

@@ -24,7 +24,7 @@ $okA2 = Invoke-Sim @("verify-out", "--run", $run, "--wait", 120, "--expect-faile
 
 Write-Step "B. OUTBOUND_MAX_ATTEMPTS=2, platform down: replies end failed"
 $tagB = "$run-b"
-Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+Stop-Worker
 Start-Sleep -Milliseconds 500
 Start-Worker "t20-max-attempts" @{ OUTBOUND_MAX_ATTEMPTS = "2" } | Out-Null
 Start-Sleep 3

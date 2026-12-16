@@ -6,13 +6,13 @@
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
 use contracts::{AttachmentDto, AttachmentKind, SendReplyRequest};
-use database::outbound::{self, CreateReply, RetryReply};
+use database::outbound::{self, CreateReply, ReplyChange};
 use serde::Deserialize;
 
 use crate::{conversations::{db_error, forbidden, not_found}, state::AppState, webhook::trace_id_from};
 
 pub fn routes(cfg: &mut web::ServiceConfig) {
-    cfg.service(send_reply).service(retry_reply);
+    cfg.service(send_reply).service(retry_reply).service(confirm_reply);
 }
 
 #[derive(Deserialize)]
@@ -81,15 +81,31 @@ async fn retry_reply(state: web::Data<AppState>, path: web::Path<i64>, q: web::Q
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
-    match common::timing::pg(outbound::retry_failed(&state.pg, &scope, path.into_inner())).await {
-        Ok(RetryReply::Rescheduled(message)) => {
-            tracing::info!(stage = "reply.retry", message_key = %message.message_key, "failed reply scheduled again");
+    let result = common::timing::pg(outbound::retry_failed(&state.pg, &scope, path.into_inner())).await;
+    change_answer(&state, "reply.retry", result)
+}
+
+/// For an `unknown` reply the agent has seen in the platform's own app.
+#[post("/messages/{id}/confirm-sent")]
+async fn confirm_reply(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
+    let scope = match state.scope(q.channels.as_deref()) {
+        Ok(s) => s,
+        Err(e) => return forbidden(e),
+    };
+    let result = common::timing::pg(outbound::confirm_sent(&state.pg, &scope, path.into_inner())).await;
+    change_answer(&state, "reply.confirm_sent", result)
+}
+
+fn change_answer(state: &AppState, stage: &'static str, result: Result<ReplyChange, sqlx::Error>) -> HttpResponse {
+    match result {
+        Ok(ReplyChange::Changed(message)) => {
+            tracing::info!(stage, message_key = %message.message_key, "reply changed by an agent");
             state.outbound_waker.wake();
             HttpResponse::Ok().json(message)
         }
-        Ok(RetryReply::Unchanged(message)) => HttpResponse::Ok().json(message),
-        Ok(RetryReply::NotFound) => HttpResponse::NotFound().json(serde_json::json!({ "error": "reply not found in your scope" })),
-        Err(e) => db_error("reply.retry", e),
+        Ok(ReplyChange::Unchanged(message)) => HttpResponse::Ok().json(message),
+        Ok(ReplyChange::NotFound) => HttpResponse::NotFound().json(serde_json::json!({ "error": "reply not found in your scope" })),
+        Err(e) => db_error(stage, e),
     }
 }
 

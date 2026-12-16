@@ -1,11 +1,12 @@
 //! Agent replies (ADR-009): the `messages` row is the send queue; each state change commits with its event.
 //! A stale claim is re-claimed (no loss); the client id is the unique key (no duplicate row); every attempt
 //! sends the same `Idempotency-Key`; only the oldest `sending` reply of a conversation is claimable (order).
-//! Caveat: a platform WITHOUT idempotency may deliver a reply twice if the worker dies between the
-//! platform accepting it and `sent` being recorded (at-least-once).
+//! A platform WITHOUT idempotency keys (ADR-012) gets each request at most once: [`begin_send`] commits
+//! `send_started_at` before the request, and a reply claimed with it set is checked, never sent again.
 
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use contracts::{AGENT_SENDER, AttachmentDto, ConversationDto, MessageDto, RealtimeEvent, outbound_external_id};
 use sqlx::{PgPool, Postgres, Transaction, types::Json};
 
@@ -127,12 +128,17 @@ pub async fn create_reply(
 #[derive(Debug, Clone)]
 pub struct OutboundJob {
     pub id: i64,
+    pub conversation_id: i64,
     pub channel_id: String,
     pub external_message_id: String,
     pub content: String,
     pub attachments: Json<Vec<AttachmentDto>>,
-    /// Attempts including this one.
+    /// Attempts including this one. A check is not an attempt.
     pub delivery_attempts: i32,
+    /// Set: a request was started and its outcome is unknown.
+    pub send_started_at: Option<DateTime<Utc>>,
+    pub delivery_checks: i32,
+    pub provider_part_ids: Vec<String>,
     pub trace_id: String,
     pub external_conversation_id: String,
     pub recipient_id: String,
@@ -163,12 +169,14 @@ pub async fn claim_due(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<O
              LIMIT $2
          )
          UPDATE messages m
-         SET claimed_by = $1, claimed_at = now(), delivery_attempts = m.delivery_attempts + 1
+         SET claimed_by = $1, claimed_at = now(),
+             delivery_attempts = m.delivery_attempts + CASE WHEN m.send_started_at IS NULL THEN 1 ELSE 0 END
          FROM due
          WHERE m.id = due.id
            AND m.delivery_status = 'sending'
            AND (m.claimed_at IS NULL OR m.claimed_at < now() - make_interval(secs => $3))
-         RETURNING m.id, m.channel_id, m.external_message_id, m.content, m.delivery_attempts, m.trace_id,
+         RETURNING m.id, m.conversation_id, m.channel_id, m.external_message_id, m.content, m.delivery_attempts,
+                   m.trace_id, m.send_started_at, m.delivery_checks, m.provider_part_ids,
                    m.attachments AS "attachments: Json<Vec<AttachmentDto>>",
                    (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)
                        AS "external_conversation_id!",
@@ -201,11 +209,129 @@ pub async fn mark_sent(pool: &PgPool, id: i64, claimer: &str, provider_message_i
     publish_update(tx, row).await
 }
 
-/// The reply stays `sending`, keeping its place at the head of its conversation.
+/// Call right before a request that may reach the customer. `false` = the claim was lost: do not send.
+/// Renews the claim, so the request has the whole claim timeout for itself.
+pub async fn begin_send(pool: &PgPool, id: i64, claimer: &str) -> Result<bool, sqlx::Error> {
+    let updated = sqlx::query!(
+        "UPDATE messages SET send_started_at = now(), delivery_checks = 0, claimed_at = now()
+         WHERE id = $1 AND claimed_by = $2 AND delivery_status = 'sending' AND send_started_at IS NULL",
+        id,
+        claimer,
+    )
+    .execute(pool)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+/// The customer has the next part. The last one makes the reply `sent`; otherwise the next part is due at once.
+pub async fn mark_part_sent(pool: &PgPool, id: i64, claimer: &str, provider_message_id: &str) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let row = query_messages!(
+        "UPDATE messages m SET
+             delivery_status = CASE WHEN p.last THEN 'sent' ELSE 'sending' END,
+             delivered_at = CASE WHEN p.last THEN now() END,
+             next_attempt_at = CASE WHEN p.last THEN NULL ELSE now() END,
+             provider_message_id = COALESCE(m.provider_message_id, NULLIF($3, '')),
+             provider_part_ids = m.provider_part_ids || $3::text,
+             delivery_attempts = CASE WHEN p.last THEN m.delivery_attempts ELSE 0 END,
+             send_started_at = NULL, delivery_checks = 0, delivery_error = NULL,
+             claimed_by = NULL, claimed_at = NULL, delivery_version = m.delivery_version + 1
+         FROM (SELECT cardinality(provider_part_ids) + 1 >= jsonb_array_length(attachments) AS last
+               FROM messages WHERE id = $1) p
+         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
+         RETURNING ",
+        "",
+        id,
+        claimer,
+        provider_message_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    publish_update(tx, row).await
+}
+
+/// Nothing was decided: gives the claim back without counting an attempt or telling the clients.
+/// `checking` keeps `send_started_at`, so the next claim checks again instead of sending.
+pub async fn postpone(pool: &PgPool, id: i64, claimer: &str, checking: bool, delay: Duration) -> Result<bool, sqlx::Error> {
+    let updated = sqlx::query!(
+        "UPDATE messages SET claimed_by = NULL, claimed_at = NULL, next_attempt_at = now() + make_interval(secs => $4),
+             send_started_at = CASE WHEN $3 THEN send_started_at END,
+             delivery_attempts = CASE WHEN $3 THEN delivery_attempts ELSE GREATEST(delivery_attempts - 1, 0) END
+         WHERE id = $1 AND claimed_by = $2 AND delivery_status = 'sending'",
+        id,
+        claimer,
+        checking,
+        delay.as_secs_f64(),
+    )
+    .execute(pool)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+/// The outcome of the started request is unknown: the reply stays `sending` and is checked after `delay`.
+/// `checks` = lookups so far that did not find it.
+pub async fn schedule_check(
+    pool: &PgPool,
+    id: i64,
+    claimer: &str,
+    checks: i32,
+    error: &str,
+    delay: Duration,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let row = query_messages!(
+        "UPDATE messages m SET delivery_error = $4, delivery_checks = $3, claimed_by = NULL, claimed_at = NULL,
+             next_attempt_at = now() + make_interval(secs => $5), delivery_version = m.delivery_version + 1
+         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
+         RETURNING ",
+        "",
+        id,
+        claimer,
+        checks,
+        error,
+        delay.as_secs_f64(),
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    publish_update(tx, row).await
+}
+
+/// Unblocks the next reply of the conversation. An agent decides: [`retry_failed`] or [`confirm_sent`].
+pub async fn mark_unknown(pool: &PgPool, id: i64, claimer: &str, error: &str) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let row = query_messages!(
+        "UPDATE messages m SET delivery_status = 'unknown', delivery_error = $3, send_started_at = NULL,
+             delivery_checks = 0, claimed_by = NULL, claimed_at = NULL, next_attempt_at = NULL,
+             delivery_version = m.delivery_version + 1
+         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
+         RETURNING ",
+        "",
+        id,
+        claimer,
+        error,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    publish_update(tx, row).await
+}
+
+/// Which of these platform ids already belong to a reply of the conversation.
+pub async fn known_parts(pool: &PgPool, conversation_id: i64, ids: &[String]) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT DISTINCT p.id AS "id!" FROM messages m, unnest(m.provider_part_ids) AS p(id)
+           WHERE m.conversation_id = $1 AND p.id = ANY($2)"#,
+        conversation_id,
+        ids,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Surely not delivered. The reply stays `sending`, keeping its place at the head of its conversation.
 pub async fn mark_retry(pool: &PgPool, id: i64, claimer: &str, error: &str, delay: Duration) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = query_messages!(
-        "UPDATE messages m SET delivery_error = $3, claimed_by = NULL, claimed_at = NULL,
+        "UPDATE messages m SET delivery_error = $3, claimed_by = NULL, claimed_at = NULL, send_started_at = NULL,
              next_attempt_at = now() + make_interval(secs => $4), delivery_version = m.delivery_version + 1
          WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
          RETURNING ",
@@ -225,7 +351,7 @@ pub async fn mark_failed(pool: &PgPool, id: i64, claimer: &str, error: &str) -> 
     let mut tx = pool.begin().await?;
     let row = query_messages!(
         "UPDATE messages m SET delivery_status = 'failed', delivery_error = $3,
-             claimed_by = NULL, claimed_at = NULL, next_attempt_at = NULL,
+             claimed_by = NULL, claimed_at = NULL, next_attempt_at = NULL, send_started_at = NULL,
              delivery_version = m.delivery_version + 1
          WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
          RETURNING ",
@@ -258,20 +384,20 @@ async fn publish_update(mut tx: Transaction<'_, Postgres>, row: Option<MessageRo
     Ok(true)
 }
 
-pub enum RetryReply {
-    Rescheduled(MessageDto),
-    /// Not failed: unchanged, so a double click is harmless.
+pub enum ReplyChange {
+    Changed(MessageDto),
+    /// Not in a state the action applies to: unchanged, so a double click is harmless.
     Unchanged(MessageDto),
     NotFound,
 }
 
-/// Back to `sending`, attempts from zero.
-pub async fn retry_failed(pool: &PgPool, channels: &[String], id: i64) -> Result<RetryReply, sqlx::Error> {
+/// `failed` or `unknown` back to `sending`, attempts from zero. Parts already sent are not sent again.
+pub async fn retry_failed(pool: &PgPool, channels: &[String], id: i64) -> Result<ReplyChange, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = query_messages!(
         "UPDATE messages m SET delivery_status = 'sending', delivery_attempts = 0, next_attempt_at = now(),
              delivery_error = NULL, claimed_by = NULL, claimed_at = NULL, delivery_version = m.delivery_version + 1
-         WHERE m.id = $1 AND m.delivery_status = 'failed' AND m.channel_id = ANY($2)
+         WHERE m.id = $1 AND m.delivery_status IN ('failed', 'unknown') AND m.channel_id = ANY($2)
          RETURNING ",
         "",
         id,
@@ -279,10 +405,44 @@ pub async fn retry_failed(pool: &PgPool, channels: &[String], id: i64) -> Result
     )
     .fetch_optional(&mut *tx)
     .await?;
+    finish_change(tx, row, channels, id).await
+}
+
+/// An agent saw in Zalo that an `unknown` part did arrive. Parts after it are still to be sent.
+pub async fn confirm_sent(pool: &PgPool, channels: &[String], id: i64) -> Result<ReplyChange, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let row = query_messages!(
+        "UPDATE messages m SET
+             delivery_status = CASE WHEN p.last THEN 'sent' ELSE 'sending' END,
+             delivered_at = CASE WHEN p.last THEN now() END,
+             next_attempt_at = CASE WHEN p.last THEN NULL ELSE now() END,
+             provider_part_ids = m.provider_part_ids || ''::text,
+             delivery_attempts = CASE WHEN p.last THEN m.delivery_attempts ELSE 0 END,
+             delivery_error = NULL, delivery_version = m.delivery_version + 1
+         FROM (SELECT cardinality(provider_part_ids) + 1 >= jsonb_array_length(attachments) AS last
+               FROM messages WHERE id = $1) p
+         WHERE m.id = $1 AND m.delivery_status = 'unknown' AND m.channel_id = ANY($2)
+         RETURNING ",
+        "",
+        id,
+        channels,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    finish_change(tx, row, channels, id).await
+}
+
+/// Publishes the change, or reads the reply when nothing changed.
+async fn finish_change(
+    mut tx: Transaction<'_, Postgres>,
+    row: Option<MessageRow>,
+    channels: &[String],
+    id: i64,
+) -> Result<ReplyChange, sqlx::Error> {
     if let Some(row) = row {
         let dto: MessageDto = row.clone().into();
         publish_update(tx, Some(row)).await?;
-        return Ok(RetryReply::Rescheduled(dto));
+        return Ok(ReplyChange::Changed(dto));
     }
     let current = query_messages!(
         "SELECT ",
@@ -294,8 +454,8 @@ pub async fn retry_failed(pool: &PgPool, channels: &[String], id: i64) -> Result
     .await?;
     tx.commit().await?;
     Ok(match current {
-        Some(row) => RetryReply::Unchanged(row.into()),
-        None => RetryReply::NotFound,
+        Some(row) => ReplyChange::Unchanged(row.into()),
+        None => ReplyChange::NotFound,
     })
 }
 

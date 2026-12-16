@@ -1,0 +1,308 @@
+//! Zalo OA API client (ADR-012), written from the official docs (read 2026-12-16), not yet tried on a real OA.
+//! Zalo reports errors in the `error` field of an HTTP 200, and has no idempotency key. So every call ends in one of
+//! two ways: an `error` we can read, or [`ZaloError::Unknown`], after which a message must not be sent again.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use chrono::{DateTime, Utc};
+use common::{AppConfig, ChannelTokens};
+use serde_json::{Value, json};
+
+pub const MAX_TEXT_CHARS: usize = 2000;
+pub const MAX_IMAGE_BYTES: usize = 1024 * 1024;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+/// After Zalo itself says "too many requests": something else is using the same limit.
+const LIMITED_PAUSE: Duration = Duration::from_secs(10);
+/// Zalo returns at most 10 messages per call.
+const HISTORY_PAGE: usize = 10;
+const HISTORY_PAGES: usize = 3;
+
+#[derive(Debug, PartialEq)]
+pub enum ZaloError {
+    /// Surely not executed: try again later.
+    NotSent(String),
+    /// Surely not executed: the OA is at its request limit.
+    Limited(Duration),
+    /// Surely not executed: the uploaded image is gone, upload it again.
+    UploadExpired,
+    /// Zalo refused it; the same request cannot succeed. The reason is for the agent.
+    Refused(String),
+    /// No readable answer, or one that does not tell: it may or may not have been executed.
+    Unknown(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoryItem {
+    pub id: String,
+    pub from_oa: bool,
+    pub time: DateTime<Utc>,
+    pub image: bool,
+    pub text: String,
+}
+
+pub struct ZaloApi {
+    http: reqwest::Client,
+    base: String,
+    tokens: ChannelTokens,
+    limiter: RateLimiter,
+}
+
+impl ZaloApi {
+    pub fn new(cfg: &AppConfig) -> anyhow::Result<Self> {
+        Ok(Self {
+            http: reqwest::Client::builder()
+                .timeout(cfg.platform_timeout)
+                .connect_timeout(CONNECT_TIMEOUT)
+                // Following a redirect could repeat a send.
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
+            base: cfg.zalo_api_url.trim_end_matches('/').to_string(),
+            tokens: cfg.zalo_tokens.clone(),
+            limiter: RateLimiter::new(cfg.zalo_rate_per_minute),
+        })
+    }
+
+    /// The channel is a Zalo OA.
+    pub fn serves(&self, oa: &str) -> bool {
+        self.tokens.get(oa).is_some()
+    }
+
+    pub fn oa_ids(&self) -> Vec<&str> {
+        self.tokens.channels()
+    }
+
+    /// Takes one request from the OA's limit, or returns how long to wait. Call before every request.
+    pub fn acquire(&self, oa: &str) -> Result<(), ZaloError> {
+        self.limiter.acquire(oa, Instant::now()).map_err(ZaloError::Limited)
+    }
+
+    /// Returns Zalo's message id.
+    pub async fn send(&self, oa: &str, user: &str, text: &str, image: Option<&str>) -> Result<String, ZaloError> {
+        let body = message_body(user, text, image);
+        let data = self.call(oa, self.http.post(format!("{}/v3.0/oa/message/cs", self.base)).json(&body)).await?;
+        // "Success" without an id is not proof enough to call it sent.
+        string(&data["message_id"]).ok_or_else(|| ZaloError::Unknown("Zalo trả lời thiếu mã tin nhắn".into()))
+    }
+
+    /// Returns the attachment id. The customer sees nothing, so an unknown outcome only costs one upload.
+    pub async fn upload_image(&self, oa: &str, bytes: Vec<u8>, content_type: &str) -> Result<String, ZaloError> {
+        let name = if content_type == "image/png" { "image.png" } else { "image.jpg" };
+        let file = reqwest::multipart::Part::bytes(bytes)
+            .file_name(name)
+            .mime_str(content_type)
+            .map_err(|e| ZaloError::NotSent(e.to_string()))?;
+        let form = reqwest::multipart::Form::new().part("file", file);
+        let request = self.http.post(format!("{}/v2.0/oa/upload/image", self.base)).multipart(form);
+        let data = self.call(oa, request).await.map_err(|e| match e {
+            ZaloError::Unknown(e) => ZaloError::NotSent(e),
+            e => e,
+        })?;
+        string(&data["attachment_id"]).ok_or_else(|| ZaloError::NotSent("Zalo trả lời thiếu mã ảnh".into()))
+    }
+
+    /// Messages between the OA and the user since `since`, newest first.
+    pub async fn history(&self, oa: &str, user: &str, since: DateTime<Utc>) -> Result<Vec<HistoryItem>, ZaloError> {
+        let mut items = Vec::new();
+        for page in 0..HISTORY_PAGES {
+            self.acquire(oa)?;
+            let data = json!({ "user_id": user, "offset": page * HISTORY_PAGE, "count": HISTORY_PAGE }).to_string();
+            let request = self.http.get(format!("{}/v2.0/oa/conversation", self.base)).query(&[("data", data)]);
+            let answer = self.call(oa, request).await?;
+            let batch: Option<Vec<HistoryItem>> = answer.as_array().and_then(|a| a.iter().map(history_item).collect());
+            let batch = batch.ok_or_else(|| ZaloError::Unknown("không đọc được lịch sử của Zalo".into()))?;
+            let last = batch.len() < HISTORY_PAGE || batch.iter().any(|i| i.time < since);
+            items.extend(batch.into_iter().filter(|i| i.time >= since));
+            if last {
+                break;
+            }
+        }
+        Ok(items)
+    }
+
+    async fn call(&self, oa: &str, request: reqwest::RequestBuilder) -> Result<Value, ZaloError> {
+        let token = self.tokens.get(oa).ok_or_else(|| ZaloError::NotSent("OA chưa có mã truy cập".into()))?;
+        let answer = request.header("access_token", token).send().await.map_err(|e| {
+            if e.is_connect() {
+                ZaloError::NotSent("không kết nối được tới Zalo".into())
+            } else {
+                ZaloError::Unknown("mất kết nối khi chờ Zalo trả lời".into())
+            }
+        })?;
+        let status = answer.status().as_u16();
+        // Not JSON, or cut off: a proxy or a broken connection answered, not Zalo.
+        let unreadable = || ZaloError::Unknown(format!("không đọc được trả lời của Zalo (HTTP {status})"));
+        let mut body: Value = answer.json().await.map_err(|_| unreadable())?;
+        match body["error"].as_i64() {
+            Some(0) => Ok(body["data"].take()),
+            Some(code) => {
+                let error = classify(code, body["message"].as_str().unwrap_or_default());
+                if let ZaloError::Limited(pause) = error {
+                    self.limiter.pause(oa, Instant::now() + pause);
+                }
+                tracing::warn!(stage = "zalo.error", oa, code, message = body["message"].as_str(), "Zalo refused a request");
+                Err(error)
+            }
+            None => Err(unreadable()),
+        }
+    }
+}
+
+fn message_body(user: &str, text: &str, image: Option<&str>) -> Value {
+    let mut message = json!({});
+    if !text.is_empty() {
+        message["text"] = json!(text);
+    }
+    if let Some(id) = image {
+        message["attachment"] = json!({ "type": "template", "payload": {
+            "template_type": "media", "elements": [{ "media_type": "image", "attachment_id": id }],
+        }});
+    }
+    json!({ "recipient": { "user_id": user }, "message": message })
+}
+
+/// Zalo's documented codes. An unlisted code is refused, never retried: an `error` is still a clear answer.
+fn classify(code: i64, message: &str) -> ZaloError {
+    let reason = match code {
+        -32 => return ZaloError::Limited(LIMITED_PAUSE),
+        -100 => return ZaloError::UploadExpired,
+        // The docs give no details for "Send message failed". Resending would be a bet that nothing was delivered.
+        -200 => return ZaloError::Unknown("Zalo báo gửi không thành công (-200)".into()),
+        // Fixed by connecting the OA again, not by changing the message.
+        -216 | -220 => return ZaloError::NotSent(format!("mã truy cập của OA đã hết hạn, cần kết nối lại OA ({code})")),
+        -201 => "Zalo báo nội dung tin không hợp lệ",
+        -204 | -205 => "OA đã bị xóa hoặc không tồn tại",
+        -210 => "tin vượt giới hạn cho phép của Zalo",
+        -211 => "OA đã dùng hết hạn mức của tính năng này",
+        -213 => "khách chưa quan tâm OA",
+        -217 | -244 => "khách đã chặn hoặc hạn chế nhận tin từ OA",
+        -218 => "khách đã nhận đủ số tin cho phép",
+        -221 => "OA chưa được xác thực",
+        -212 | -223 | -224 | -235 => "gói hoặc quyền của OA chưa cho phép gửi tin này",
+        -227 => "tài khoản Zalo của khách bị khóa hoặc không còn hoạt động",
+        -230 | -232 => "khách chưa nhắn cho OA trong 7 ngày gần đây nên Zalo không cho gửi",
+        -233 => "Zalo không hỗ trợ loại tin này",
+        -248 => "tin vi phạm chính sách của Zalo",
+        -320 | -321 => "tài khoản Zalo Cloud chưa liên kết hoặc hết tiền",
+        _ => return ZaloError::Refused(format!("Zalo từ chối: {message} ({code})")),
+    };
+    ZaloError::Refused(format!("{reason} ({code})"))
+}
+
+/// Zalo's own examples show the same field both as a string and as a number.
+fn string(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn history_item(v: &Value) -> Option<HistoryItem> {
+    Some(HistoryItem {
+        id: string(&v["message_id"])?,
+        from_oa: string(&v["src"])? == "0",
+        time: DateTime::from_timestamp_millis(string(&v["time"])?.parse().ok()?)?,
+        image: v["type"] == "photo",
+        text: v["message"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+/// At most `per_minute` requests per OA in any 60 s. In memory: with several workers Zalo's -32 is the real limit.
+struct RateLimiter {
+    per_minute: usize,
+    oas: Mutex<HashMap<String, OaRequests>>,
+}
+
+#[derive(Default)]
+struct OaRequests {
+    recent: VecDeque<Instant>,
+    paused_until: Option<Instant>,
+}
+
+impl RateLimiter {
+    fn new(per_minute: usize) -> Self {
+        Self { per_minute, oas: Mutex::default() }
+    }
+
+    fn acquire(&self, oa: &str, now: Instant) -> Result<(), Duration> {
+        let mut oas = self.oas.lock().unwrap();
+        let state = oas.entry(oa.to_string()).or_default();
+        if let Some(until) = state.paused_until.filter(|t| *t > now) {
+            return Err(until - now);
+        }
+        while state.recent.front().is_some_and(|t| now.duration_since(*t) >= RATE_WINDOW) {
+            state.recent.pop_front();
+        }
+        match state.recent.front() {
+            Some(oldest) if state.recent.len() >= self.per_minute => Err(*oldest + RATE_WINDOW - now),
+            _ => {
+                state.recent.push_back(now);
+                Ok(())
+            }
+        }
+    }
+
+    fn pause(&self, oa: &str, until: Instant) {
+        self.oas.lock().unwrap().entry(oa.to_string()).or_default().paused_until = Some(until);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limiter_counts_any_60_seconds_per_oa() {
+        let (l, t) = (RateLimiter::new(2), Instant::now());
+        let at = |s| t + Duration::from_secs(s);
+        assert_eq!(l.acquire("a", at(0)), Ok(()));
+        assert_eq!(l.acquire("a", at(50)), Ok(()));
+        assert_eq!(l.acquire("a", at(55)), Err(Duration::from_secs(5)));
+        assert_eq!(l.acquire("b", at(55)), Ok(()));
+        assert_eq!(l.acquire("a", at(60)), Ok(()));
+        assert_eq!(l.acquire("a", at(61)), Err(Duration::from_secs(49)));
+    }
+
+    #[test]
+    fn limiter_pauses_one_oa() {
+        let (l, t) = (RateLimiter::new(5), Instant::now());
+        l.pause("a", t + Duration::from_secs(10));
+        assert_eq!(l.acquire("a", t), Err(Duration::from_secs(10)));
+        assert_eq!(l.acquire("b", t), Ok(()));
+        assert_eq!(l.acquire("a", t + Duration::from_secs(10)), Ok(()));
+    }
+
+    #[test]
+    fn codes_are_retried_only_when_retrying_can_help() {
+        assert_eq!(classify(-32, ""), ZaloError::Limited(LIMITED_PAUSE));
+        assert_eq!(classify(-100, ""), ZaloError::UploadExpired);
+        assert!(matches!(classify(-220, ""), ZaloError::NotSent(_)));
+        assert!(matches!(classify(-200, ""), ZaloError::Unknown(_)));
+        assert!(matches!(classify(-230, ""), ZaloError::Refused(r) if r.contains("7 ngày")));
+        assert!(matches!(classify(-999, "new rule"), ZaloError::Refused(r) if r.contains("new rule")));
+    }
+
+    #[test]
+    fn body_has_one_image_and_its_caption() {
+        let b = message_body("u1", "Dạ đây ạ", Some("att"));
+        assert_eq!(b["recipient"]["user_id"], "u1");
+        assert_eq!(b["message"]["text"], "Dạ đây ạ");
+        assert_eq!(b["message"]["attachment"]["payload"]["elements"][0]["attachment_id"], "att");
+        assert!(message_body("u1", "", Some("att"))["message"].get("text").is_none());
+        assert!(message_body("u1", "hi", None)["message"].get("attachment").is_none());
+    }
+
+    #[test]
+    fn history_accepts_numbers_as_strings() {
+        let item = history_item(&json!({ "src": "0", "time": "1765850000000", "message_id": "m1", "type": "photo" }));
+        let item = item.expect("parse");
+        assert!(item.from_oa && item.image && item.text.is_empty());
+        assert!(history_item(&json!({ "src": 0, "message_id": "m1" })).is_none());
+    }
+}

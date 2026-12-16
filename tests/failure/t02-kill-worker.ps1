@@ -6,7 +6,7 @@ param([int]$Count = 2000, [int]$Rate = 100, [int]$KillAfterSec = 6, [int]$DownSe
 $run = New-RunId "t02"
 Wait-Ready
 
-Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+Stop-Worker
 Start-Worker "t02-before-kill" @{ FLUSH_INTERVAL_MS = "3000"; BATCH_SIZE = "1000" } | Out-Null
 Start-Sleep 2
 Write-Host "worker restarted with FLUSH_INTERVAL_MS=3000 so batches stay in RAM ~3 s"
@@ -18,7 +18,7 @@ $sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate {
     & "$bin\mtm-sim.exe" send --run $run --count $count --rate $rate --conversations 50 2>&1
 }
 Start-Sleep $KillAfterSec
-Get-Process mtm-worker | Stop-Process -Force
+Stop-Worker
 $inRam = [int]("$(Invoke-Psql "SELECT count(*) FROM apalis.jobs j WHERE j.idempotency_key LIKE '%:$run-%' AND j.status = 'Running' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.channel_id || ':' || m.external_message_id = j.idempotency_key)")".Trim())
 Write-Host "worker killed; jobs of this run by status:"
 Invoke-Psql "SELECT status || '=' || count(*) FROM apalis.jobs WHERE idempotency_key LIKE '%:$run-%' GROUP BY status" | Out-Host

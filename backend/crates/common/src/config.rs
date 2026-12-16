@@ -1,4 +1,4 @@
-use std::{fmt, str::FromStr, time::Duration};
+use std::{collections::BTreeMap, fmt, str::FromStr, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -79,10 +79,48 @@ pub struct AppConfig {
     pub outbound_batch: i64,
     pub outbound_poll: Duration,
 
+    /// Zalo OAs (ADR-012). A channel with a token is sent through Zalo, the others through `platform_url`.
+    pub zalo_api_url: String,
+    #[serde(skip)]
+    pub zalo_tokens: ChannelTokens,
+    /// Requests per OA and minute: 100 ("Tăng trưởng" plan) or 2000 ("Toàn diện").
+    pub zalo_rate_per_minute: usize,
+
     /// Images (ADR-011). The API and the worker must use the same directory.
     pub media_dir: String,
     /// `host` or `host:port` the worker may download inbound images from.
     pub media_allowed_hosts: Vec<String>,
+}
+
+/// Access token per channel, from `channel=token,channel=token`. Never printed.
+#[derive(Clone, Default)]
+pub struct ChannelTokens(BTreeMap<String, String>);
+
+impl ChannelTokens {
+    fn parse(raw: &str) -> Result<Self> {
+        let pairs = raw.split(',').map(str::trim).filter(|s| !s.is_empty());
+        let tokens = pairs.map(|pair| match pair.split_once('=') {
+            Some((channel, token)) if !channel.trim().is_empty() && !token.trim().is_empty() => {
+                Ok((channel.trim().to_string(), token.trim().to_string()))
+            }
+            _ => bail!("ZALO_ACCESS_TOKENS must be channel=token,channel=token"),
+        });
+        Ok(Self(tokens.collect::<Result<_>>()?))
+    }
+
+    pub fn get(&self, channel: &str) -> Option<&str> {
+        self.0.get(channel).map(String::as_str)
+    }
+
+    pub fn channels(&self) -> Vec<&str> {
+        self.0.keys().map(String::as_str).collect()
+    }
+}
+
+impl fmt::Debug for ChannelTokens {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ChannelTokens").field(&self.channels()).finish()
+    }
 }
 
 fn list(raw: String) -> Vec<String> {
@@ -157,6 +195,9 @@ impl AppConfig {
             outbound_max_attempts: num("OUTBOUND_MAX_ATTEMPTS", get("OUTBOUND_MAX_ATTEMPTS", "10"))?,
             outbound_batch: num("OUTBOUND_BATCH", get("OUTBOUND_BATCH", "64"))?,
             outbound_poll: Duration::from_millis(num("OUTBOUND_POLL_MS", get("OUTBOUND_POLL_MS", "200"))?),
+            zalo_api_url: get("ZALO_API_URL", "http://127.0.0.1:3002"),
+            zalo_tokens: ChannelTokens::parse(&get("ZALO_ACCESS_TOKENS", ""))?,
+            zalo_rate_per_minute: num("ZALO_RATE_PER_MINUTE", get("ZALO_RATE_PER_MINUTE", "100"))?,
             media_dir: get("MEDIA_DIR", "media"),
             media_allowed_hosts: list(get("MEDIA_ALLOWED_HOSTS", "127.0.0.1:3002")),
         };
@@ -173,6 +214,9 @@ impl AppConfig {
         }
         if self.outbound_max_attempts < 1 || self.outbound_batch < 1 || self.outbound_poll.is_zero() {
             bail!("OUTBOUND_MAX_ATTEMPTS, OUTBOUND_BATCH and OUTBOUND_POLL_MS must be > 0");
+        }
+        if self.zalo_rate_per_minute == 0 {
+            bail!("ZALO_RATE_PER_MINUTE must be > 0");
         }
         // A reply is re-claimed after 30 s (database::outbound::CLAIM_TIMEOUT_SECS); a request must end well before.
         if self.platform_timeout.is_zero() || self.platform_timeout > Duration::from_secs(20) {
@@ -260,6 +304,17 @@ mod tests {
         let err = AppConfig::from_lookup(|k| (k == "WORKER_CONCURRENCY").then(|| "101".to_string()))
             .unwrap_err();
         assert!(err.to_string().contains("QUEUE_FETCH_BATCH"), "{err}");
+    }
+
+    #[test]
+    fn zalo_tokens_are_parsed_and_never_printed() {
+        let load = |v: &str| AppConfig::from_lookup(|k| (k == "ZALO_ACCESS_TOKENS").then(|| v.to_string()));
+        let cfg = load("oa1=abc=, oa2=def").expect("valid");
+        assert_eq!(cfg.zalo_tokens.get("oa1"), Some("abc="));
+        assert_eq!(cfg.zalo_tokens.get("oa3"), None);
+        assert!(!format!("{cfg:?}").contains("def"));
+        let err = load("oa1").unwrap_err();
+        assert!(err.to_string().contains("ZALO_ACCESS_TOKENS"));
     }
 
     #[test]

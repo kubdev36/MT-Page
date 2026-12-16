@@ -312,8 +312,6 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
         );
     }
     let key_of = |r: &OutRow| contracts::message_key(&r.channel_id, &r.external_message_id);
-    // Without idempotency keys the platform lists one delivery per copy the customer received.
-    let extra_copies = items.len() - delivered.len();
     let sent_not_delivered = rows
         .iter()
         .filter(|r| r.delivery_status == "sent")
@@ -339,13 +337,13 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
         ("nothing left sending", sending == 0),
         ("sent / failed as expected", sent == expected_sent && failed == args.expect_failed),
         ("every sent reply is at the platform with the same provider id", sent_not_delivered == 0),
-        ("customers received each reply exactly once", delivered.len() == sent && delivered_unknown == 0 && extra_copies == 0),
+        ("customers received each reply exactly once", delivered.len() == sent && delivered_unknown == 0),
         ("order kept within each conversation", out_of_order == 0),
         ("one persisted event per reply, all published", events as usize == rows.len() && events_unpublished == 0),
     ];
     println!("--- verify-out {tag}");
     println!(
-        "accepted={} stored={} sent={sent} failed={failed} missing={} platform_deliveries={} retried_replies={retried} max_attempts={max_attempts} duplicate_sends_absorbed={absorbed} extra_copies={extra_copies} out_of_order={out_of_order}",
+        "accepted={} stored={} sent={sent} failed={failed} missing={} platform_deliveries={} retried_replies={retried} max_attempts={max_attempts} duplicate_sends_absorbed={absorbed} out_of_order={out_of_order}",
         accepted.len(),
         rows.len(),
         missing.len(),

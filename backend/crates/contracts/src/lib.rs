@@ -162,13 +162,15 @@ pub struct PlatformSendResponse {
     pub provider_message_id: String,
 }
 
-/// Only moves sending -> sent | failed; failed -> sending only by an explicit retry.
+/// Only moves sending -> sent | failed | unknown; failed and unknown are left only by an agent's choice.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum DeliveryStatus {
     Sending,
     Sent,
     Failed,
+    /// The platform's answer was lost and its history does not show the reply (ADR-012).
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -12,7 +12,7 @@ $ok0 = $ok0 -and (Invoke-Sim @("verify", "--run", $run, "--wait", 30))
 Start-Platform
 
 Write-Step "worker with FAULT_SLEEP_AFTER_SEND_MS=3000, then $Count replies"
-Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+Stop-Worker
 Start-Sleep -Milliseconds 500
 Start-Worker "t19-before-kill" @{ FAULT_SLEEP_AFTER_SEND_MS = "3000" } | Out-Null
 Start-Sleep 3
@@ -22,7 +22,7 @@ $ok1 = Invoke-Sim @("reply", "--run", $run, "--count", $Count)
 Start-Sleep -Milliseconds 1500
 $deliveredAtKill = @((Invoke-RestMethod "$PlatformUrl/deliveries?contains=out-$run-r").items).Count
 $sentAtKill = [int](Invoke-Psql "SELECT count(*) FROM messages WHERE external_message_id LIKE 'out-$run-r%' AND delivery_status = 'sent'")
-Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+Stop-Worker
 Write-Host "killed the worker: delivered to the platform=$deliveredAtKill, recorded as sent=$sentAtKill"
 
 Write-Step "new worker: the abandoned claims expire after 30 s and are sent again"

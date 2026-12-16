@@ -23,7 +23,7 @@ $lat = foreach ($rep in 1..$Repeat) { foreach ($iv in $Intervals) {
 $cap = foreach ($rep in 1..$Repeat) { foreach ($size in $Sizes) {
     $run = New-RunId "sweep-b$size"
     Write-Step "BATCH_SIZE=${size}: enqueue $DrainCount with the worker stopped (run=$run)"
-    Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+    Stop-Worker
     Invoke-Sim @("send", "--run", $run, "--count", $DrainCount, "--rate", 300, "--conversations", 200, "--concurrency", 128) | Out-Null
     $accepted = (Get-Content (Join-Path $Backend "runs\$run\accepted.txt") | Measure-Object -Line).Lines
     $before = Reset-PgLoad

@@ -31,7 +31,7 @@ VALUES ('\x00', '$run-failed', '$probe', 'Failed', 10, 10, now() - interval '30 
 "@ | Out-Null
 
 Write-Step "restart the worker: retention 10 s, batch $Batch, every 2 s"
-Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+Stop-Worker
 # Let every job of the run age past the retention, so the first round has more than one batch to do.
 Start-Sleep 12
 Start-Sleep -Milliseconds 500

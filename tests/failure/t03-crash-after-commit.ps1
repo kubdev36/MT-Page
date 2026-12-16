@@ -7,7 +7,7 @@ $run = New-RunId "t03"
 Wait-Ready
 
 Write-Step "T03 ${run}: restart worker with FAULT_SLEEP_AFTER_COMMIT_MS=5000"
-Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+Stop-Worker
 $faulty = Start-Worker "t03-faulty" @{ FAULT_SLEEP_AFTER_COMMIT_MS = "5000" }
 Start-Sleep 2
 

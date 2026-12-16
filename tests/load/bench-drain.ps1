@@ -15,7 +15,7 @@ function Get-PgCounters {
 $rows = foreach ($rep in 1..$Repeat) {
     $run = New-RunId "drain"
     Write-Step "enqueue $Count messages with the worker stopped (run=$run)"
-    Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+    Stop-Worker
     Invoke-Sim @("send", "--run", $run, "--count", $Count, "--rate", $Rate, "--conversations", $Conversations, "--concurrency", 128) | Out-Null
     $accepted = (Get-Content (Join-Path $Backend "runs\$run\accepted.txt") | Measure-Object -Line).Lines
 

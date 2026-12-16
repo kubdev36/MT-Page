@@ -8,7 +8,7 @@ $run = New-RunId "t16"
 $tags = 1..$Workers | ForEach-Object { "t16-w$_" }
 
 Write-Step "T16 ${run}: $Workers workers, $Count messages x2 shuffled over $Conversations conversations, kill w2 at ${KillAfterSec}s"
-Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+Stop-Worker
 Start-Sleep -Milliseconds 500
 $procs = @{}
 foreach ($t in $tags) { $procs[$t] = Start-Worker $t }
@@ -48,7 +48,7 @@ $stats | Format-Table -AutoSize | Out-Host
 $recovered = [int]("$(Invoke-Psql "SELECT count(*) FROM apalis.jobs WHERE idempotency_key LIKE '%:$run-%' AND attempts > 1")".Trim())
 Write-Host "jobs of the run that needed more than one attempt (recovered or retried): $recovered"
 
-Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+Stop-Worker
 Restart-Worker
 
 $checks = [ordered]@{

@@ -99,6 +99,18 @@ pub async fn mark_failed(pool: &PgPool, id: &str, error: &str) -> Result<(), sql
     Ok(())
 }
 
+/// Id the image already has at a platform that keeps uploads (Zalo).
+pub async fn provider_attachment(pool: &PgPool, id: &str) -> Result<Option<String>, sqlx::Error> {
+    let found = sqlx::query_scalar!("SELECT provider_attachment_id FROM media WHERE id = $1", id).fetch_optional(pool).await?;
+    Ok(found.flatten())
+}
+
+/// `None` = the platform no longer knows it.
+pub async fn set_provider_attachment(pool: &PgPool, id: &str, attachment_id: Option<&str>) -> Result<(), sqlx::Error> {
+    sqlx::query!("UPDATE media SET provider_attachment_id = $2 WHERE id = $1", id, attachment_id).execute(pool).await?;
+    Ok(())
+}
+
 /// An agent upload whose file is already on disk.
 pub async fn insert_upload(
     pool: &PgPool,

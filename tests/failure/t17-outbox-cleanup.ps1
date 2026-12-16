@@ -35,7 +35,7 @@ VALUES ('$run-unpublished', '$probe', 0, '{}', now() - interval '30 days', NULL,
 "@ | Out-Null
 
 Write-Step "restart the worker: outbox retention 10 s, batch $Batch, every 2 s"
-Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+Stop-Worker
 # Let every event of the run age past the retention, so the first round has several batches to do.
 Start-Sleep 12
 Start-Worker "t17" @{ OUTBOX_RETENTION_SECS = "10"; JOBS_RETENTION_SECS = "10"; JOBS_CLEANUP_INTERVAL_SECS = "2"; JOBS_CLEANUP_BATCH = "$Batch" } | Out-Null

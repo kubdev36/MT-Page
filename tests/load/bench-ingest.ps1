@@ -7,7 +7,7 @@ param([int[]]$Rates = @(200, 300, 400, 600), [int]$Seconds = 10,
       [string[]]$Variants = @("notify", "commit_delay", "redis_wakeup", "sync_commit_off"))
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
-Get-Process mtm-worker -ErrorAction SilentlyContinue | Stop-Process -Force
+Stop-Worker
 
 $trigger = ("$(Invoke-Psql "SELECT tgname FROM pg_trigger WHERE tgrelid = 'apalis.jobs'::regclass AND NOT tgisinternal AND pg_get_triggerdef(oid) ILIKE '%notify%' LIMIT 1")").Trim()
 Write-Host "apalis notify trigger: '$trigger'"
