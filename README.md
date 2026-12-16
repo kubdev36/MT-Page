@@ -62,7 +62,8 @@ Tin trả lời có chứa `#reject` sẽ bị nền tảng giả từ chối (4
 
 | Script | Việc làm |
 |---|---|
-| `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, chạy API, worker và nền tảng giả ở nền. Log ghi ở `backend\logs\` |
+| `node scripts\get-stickers.mjs [--popular N]` | Tải hình các sticker nhân viên gửi được vào `apps/web/public/stickers` (không nằm trong git). `--popular N`: lấy lại danh sách N bộ phổ biến nhất của Zalo. `start-all` tự chạy lệnh này |
+| `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, tải hình sticker, chạy API, worker và nền tảng giả ở nền. Log ghi ở `backend\logs\` |
 | `scripts\stop-all.ps1` | Tắt API, worker và nền tảng giả |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
 | `tests\run-all.ps1` | Chạy toàn bộ T01–T24. Xem [tests/README.md](tests/README.md) |
@@ -94,7 +95,7 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 | `listen --run X [--seconds S] [--expect N] [--disconnect-after N]` | Client WebSocket giống UI: upsert theo key, pending không bao giờ đè persisted, resync qua REST. Ghi `runs/X/ws.csv` |
 | `verify --run X [--reads]` | Chờ hàng đợi rỗng, so tập ID với DB, kiểm tra outbox, unread, tin cuối, DLQ. Độ trễ lưu tính đến lúc COMMIT thật. `--reads`: trong lúc chạy có người đánh dấu đã đọc, nên chỉ yêu cầu unread không vượt số tin |
 | `stages --run X` | Tách độ trễ theo chặng: enqueue → chờ hàng đợi → chờ gom lô → ghi DB → outbox → WebSocket |
-| `platform [--fail-rate P] [--lost-response-rate P] [--latency-ms N]` | Nền tảng giả nhận tin trả lời (cổng 3002). Chống trùng theo `Idempotency-Key`. `GET /deliveries` xem khách đã nhận gì; `GET /images/{tên}` và `GET /files/{tên}` là ảnh và file khách gửi, `POST /media` nhận ảnh và file của nhân viên; `POST /admin/config` đổi hành vi |
+| `platform [--fail-rate P] [--lost-response-rate P] [--latency-ms N]` | Nền tảng giả nhận tin trả lời (cổng 3002). Chống trùng theo `Idempotency-Key`. `GET /deliveries` xem khách đã nhận gì; `GET /images/{tên}`, `GET /files/{tên}` và `GET /api/emoticon/oasticker?eid={mã}` là ảnh, file và sticker khách gửi; `POST /media` nhận ảnh và file của nhân viên; `POST /admin/config` đổi hành vi |
 | `reply --run X --count N [--tag T] [--dup-each K] [--reject-every N] [--demo]` | Gửi tin trả lời qua API như UI, vào các hội thoại của run X; lỗi mạng/503 thì gửi lại cùng mã tin |
 | `verify-out --run X [--tag T] [--expect-failed N]` | Chờ gửi xong, đối chiếu DB với nền tảng: đủ tin, mỗi khách nhận đúng 1 lần, đúng thứ tự từng hội thoại |
 
@@ -163,8 +164,8 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `ZALO_ACCESS_TOKENS` | (trống) | `kênh=token,kênh=token`. Kênh có token thì gửi qua API Zalo OA, kênh khác vẫn gửi qua `PLATFORM_URL`. Không ghi ra log |
 | `ZALO_API_URL` | `http://127.0.0.1:3002` | Mặc định là API kiểu Zalo của nền tảng giả |
 | `ZALO_RATE_PER_MINUTE` | `100` | Số lượt gọi Zalo mỗi phút của một OA, tính riêng trong từng worker |
-| `MEDIA_DIR` | `media` | Thư mục chứa ảnh và file (tính từ thư mục chạy, tức `backend/media`). API và worker phải dùng **cùng một** thư mục |
-| `MEDIA_ALLOWED_HOSTS` | `127.0.0.1:3002` | Các `host` hoặc `host:cổng` mà worker được phép tải ảnh và file về. URL nằm trong webhook nên không được gọi tùy ý vào mạng nội bộ |
+| `MEDIA_DIR` | `media` | Thư mục chứa ảnh, sticker và file (tính từ thư mục chạy, tức `backend/media`). API và worker phải dùng **cùng một** thư mục |
+| `MEDIA_ALLOWED_HOSTS` | `127.0.0.1:3002` | Các `host` hoặc `host:cổng` mà worker được phép tải ảnh, sticker và file về. URL nằm trong webhook nên không được gọi tùy ý vào mạng nội bộ |
 | `FAULT_SLEEP_AFTER_SEND_MS` | (trống) | **Chỉ để test T19**: worker ngủ sau khi nền tảng nhận tin, trước khi ghi "đã gửi" |
 
 ## Cấu trúc
@@ -194,8 +195,8 @@ POC-MTPAGE/
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify, nền tảng giả, gửi trả lời
 ├── tests/
 │   ├── load/                   # T01, T07, các script đo hiệu năng
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh), T23 (trả lời qua API kiểu Zalo), T24 (file)
-├── scripts/                    # start-all, stop-all, reset-db
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file)
+├── scripts/                    # start-all, stop-all, reset-db, get-stickers (tải hình sticker của Zalo)
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docker-compose.yml
 ├── pnpm-workspace.yaml

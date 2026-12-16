@@ -63,6 +63,9 @@ async fn upload(
     if conversation_id < 0 {
         return not_stored_yet();
     }
+    if q.kind == AttachmentKind::Sticker {
+        return HttpResponse::BadRequest().json(serde_json::json!({ "error": "stickers cannot be uploaded" }));
+    }
     let file_name = (q.kind == AttachmentKind::File).then(|| domain::clean_file_name(&q.name));
     let (content_type, accepted) = match &file_name {
         None => (media::image_content_type(&body), "JPEG, PNG, GIF and WebP images"),

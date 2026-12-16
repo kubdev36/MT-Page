@@ -1,4 +1,4 @@
-//! Downloads inbound images and files into the media store (ADR-011, ADR-013). The `media` rows are the queue: a claim is a
+//! Downloads inbound images, stickers and files into the media store (ADR-011, ADR-013). The `media` rows are the queue: a claim is a
 //! lease, so a killed worker loses nothing, and downloading twice is harmless.
 //! Only hosts in `MEDIA_ALLOWED_HOSTS` are contacted and redirects are not followed: the URL comes from
 //! a webhook body and must not be able to reach internal services.

@@ -1,0 +1,798 @@
+[
+ {
+  "id": "c65678bc44f9ada7f4e8",
+  "name": "Khu Vườn Trên Mây 1",
+  "stickers": [
+   {
+    "id": "345487babbff52a10bee",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1087&size=130&version=2"
+   },
+   {
+    "id": "dbc0172e2b6bc2359b7a",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1088&size=130&version=2"
+   },
+   {
+    "id": "ecc3212d1d68f436ad79",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1089&size=130&version=2"
+   },
+   {
+    "id": "ec2022ce1e8bf7d5ae9a",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1090&size=130&version=2"
+   },
+   {
+    "id": "36eaf904c5412c1f7550",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1091&size=130&version=2"
+   },
+   {
+    "id": "f2003aee06abeff5b6ba",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1092&size=130&version=2"
+   },
+   {
+    "id": "e5732c9d10d8f986a0c9",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1093&size=130&version=2"
+   },
+   {
+    "id": "ecf1261f1a5af304aa4b",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1094&size=130&version=2"
+   },
+   {
+    "id": "b6e67d08414da813f15c",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1095&size=130&version=2"
+   },
+   {
+    "id": "d33017de2b9bc2c59b8a",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1096&size=130&version=2"
+   },
+   {
+    "id": "b22277cc4b89a2d7fb98",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1097&size=130&version=2"
+   },
+   {
+    "id": "643aa2d49e9177cf2e80",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1098&size=130&version=2"
+   },
+   {
+    "id": "e4f2231c1f59f607af48",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1099&size=130&version=2"
+   },
+   {
+    "id": "ad486da651e3b8bde1f2",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1100&size=130&version=2"
+   },
+   {
+    "id": "181fd9f1e5b40cea55a5",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1101&size=130&version=2"
+   },
+   {
+    "id": "6f5cadb291f778a921e6",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1102&size=130&version=2"
+   },
+   {
+    "id": "ea2829c61583fcdda592",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1103&size=130&version=2"
+   },
+   {
+    "id": "92994e7772329b6cc223",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1104&size=130&version=2"
+   },
+   {
+    "id": "975a4ab476f19fafc6e0",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1105&size=130&version=2"
+   },
+   {
+    "id": "de2500cb3c8ed5d08c9f",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1106&size=130&version=2"
+   },
+   {
+    "id": "78a2a74c9b0972572b18",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1107&size=130&version=2"
+   },
+   {
+    "id": "071adff4e3b10aef53a0",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1108&size=130&version=2"
+   },
+   {
+    "id": "455b9cb5a0f049ae10e1",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1109&size=130&version=2"
+   },
+   {
+    "id": "f80822e61ea3f7fdaeb2",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1110&size=130&version=2"
+   },
+   {
+    "id": "1c97c779fb3c12624b2d",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1111&size=130&version=2"
+   },
+   {
+    "id": "94c3402d7c689536cc79",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1112&size=130&version=2"
+   },
+   {
+    "id": "32ade743db0632586b17",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1113&size=130&version=2"
+   },
+   {
+    "id": "37cae124dd61343f6d70",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1114&size=130&version=2"
+   },
+   {
+    "id": "2220f5cec98b20d5799a",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1115&size=130&version=2"
+   },
+   {
+    "id": "e5aa35440901e05fb910",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1116&size=130&version=2"
+   },
+   {
+    "id": "abc37a2d4668af36f679",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1117&size=130&version=2"
+   },
+   {
+    "id": "e8e83a060643ef1db652",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1118&size=130&version=2"
+   },
+   {
+    "id": "ce68d586e9c3009d59d2",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1175&size=130&version=2"
+   },
+   {
+    "id": "ec41f8afc4ea2db474fb",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=1176&size=130&version=2"
+   }
+  ]
+ },
+ {
+  "id": "5ac5fb08c74d2e13775c",
+  "name": "Nông Trại Vui Vẻ",
+  "stickers": [
+   {
+    "id": "16e2cb48f70d1e53471c",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16465&size=130&version=3"
+   },
+   {
+    "id": "e96737cd0b88e2d6bb99",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16466&size=130&version=3"
+   },
+   {
+    "id": "131bccb1f0f419aa40e5",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16467&size=130&version=3"
+   },
+   {
+    "id": "4fa4970eab4b42151b5a",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16468&size=130&version=3"
+   },
+   {
+    "id": "a32f7a8546c0af9ef6d1",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16469&size=130&version=3"
+   },
+   {
+    "id": "e221388b04ceed90b4df",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16470&size=130&version=3"
+   },
+   {
+    "id": "1ce5c74ffb0a12544b1b",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16471&size=130&version=3"
+   },
+   {
+    "id": "69a8bd02814768193156",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16472&size=130&version=3"
+   },
+   {
+    "id": "3b10eebad2ff3ba162ee",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16473&size=130&version=3"
+   },
+   {
+    "id": "4b709ddaa19f48c1118e",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16474&size=130&version=3"
+   },
+   {
+    "id": "fd9c2a361673ff2da662",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16475&size=130&version=3"
+   },
+   {
+    "id": "1dafcd05f140181e4151",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16476&size=130&version=3"
+   },
+   {
+    "id": "3f44eeeed2ab3bf562ba",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16477&size=130&version=3"
+   },
+   {
+    "id": "0060d2caee8f07d15e9e",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16478&size=130&version=3"
+   },
+   {
+    "id": "93f940537c169548cc07",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16479&size=130&version=3"
+   },
+   {
+    "id": "ef94033e3f7bd6258f6a",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16480&size=130&version=3"
+   },
+   {
+    "id": "34e3d949e50c0c52551d",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16481&size=130&version=3"
+   },
+   {
+    "id": "7a339499a8dc418218cd",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16482&size=130&version=3"
+   },
+   {
+    "id": "c2122db811fdf8a3a1ec",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16483&size=130&version=3"
+   },
+   {
+    "id": "080be0a1dce435ba6cf5",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=16484&size=130&version=3"
+   }
+  ]
+ },
+ {
+  "id": "6b2f2b341771fe2fa760",
+  "name": "Zapy Dô Tri",
+  "stickers": [
+   {
+    "id": "b0804fe872ad9bf3c2bc",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=98930&size=130&version=2"
+   },
+   {
+    "id": "1391edf9d0bc39e260ad",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=98931&size=130&version=2"
+   },
+   {
+    "id": "1c66e50ed84b3115685a",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=98932&size=130&version=2"
+   },
+   {
+    "id": "a155593d64788d26d469",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=98933&size=130&version=2"
+   },
+   {
+    "id": "2cdad7b2eaf703a95ae6",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=98934&size=130&version=2"
+   },
+   {
+    "id": "f5eb0f8332c6db9882d7",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=98935&size=130&version=2"
+   },
+   {
+    "id": "76be83d6be9357cd0e82",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=98936&size=130&version=2"
+   },
+   {
+    "id": "e5eb11832cc6c5989cd7",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=98937&size=130&version=2"
+   },
+   {
+    "id": "2ddcdab4e7f10eaf57e0",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=98938&size=130&version=2"
+   },
+   {
+    "id": "a2fd549569d0808ed9c1",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=98939&size=130&version=2"
+   },
+   {
+    "id": "5bccaaa497e17ebf27f0",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=98940&size=130&version=2"
+   },
+   {
+    "id": "1342e32ade6f37316e7e",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=98941&size=130&version=2"
+   }
+  ]
+ },
+ {
+  "id": "172cabf497b17eef27a0",
+  "name": "LEO Ciao",
+  "stickers": [
+   {
+    "id": "d90a1f6c2229cb779238",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101451&size=130&version=3"
+   },
+   {
+    "id": "ad7c6c1a515fb801e14e",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101452&size=130&version=3"
+   },
+   {
+    "id": "43c883aebeeb57b50efa",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101453&size=130&version=3"
+   },
+   {
+    "id": "0e68cd0ef04b1915405a",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101454&size=130&version=3"
+   },
+   {
+    "id": "ad046f625227bb79e236",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101455&size=130&version=3"
+   },
+   {
+    "id": "809e5df860bd89e3d0ac",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101456&size=130&version=3"
+   },
+   {
+    "id": "6224be4283076a593316",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101457&size=130&version=3"
+   },
+   {
+    "id": "882157476a02835cda13",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101458&size=130&version=3"
+   },
+   {
+    "id": "c3061d602025c97b9034",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101459&size=130&version=3"
+   },
+   {
+    "id": "7c3aa55c981971472808",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101460&size=130&version=3"
+   },
+   {
+    "id": "2c74f412c95720097946",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101461&size=130&version=3"
+   },
+   {
+    "id": "592d824bbf0e56500f1f",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101462&size=130&version=3"
+   }
+  ]
+ },
+ {
+  "id": "f144529c6ed98787dec8",
+  "name": "Heo Chất FLEXinh",
+  "stickers": [
+   {
+    "id": "7384c1e2fca715f94cb6",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101439&size=130&version=4"
+   },
+   {
+    "id": "abee66885bcdb293ebdc",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101440&size=130&version=4"
+   },
+   {
+    "id": "a81064765933b06de922",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101441&size=130&version=4"
+   },
+   {
+    "id": "969359f564b08deed4a1",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101442&size=130&version=4"
+   },
+   {
+    "id": "da3c145a291fc041990e",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101443&size=130&version=4"
+   },
+   {
+    "id": "24f8ed9ed0db398560ca",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101444&size=130&version=4"
+   },
+   {
+    "id": "7e61b6078b42621c3b53",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101445&size=130&version=4"
+   },
+   {
+    "id": "a6e16d8750c2b99ce0d3",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101446&size=130&version=4"
+   },
+   {
+    "id": "d8b512d32f96c6c89f87",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101447&size=130&version=4"
+   },
+   {
+    "id": "eed42bb216f7ffa9a6e6",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101448&size=130&version=4"
+   },
+   {
+    "id": "f64c322a0f6fe631bf7e",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101449&size=130&version=4"
+   },
+   {
+    "id": "cc4c0b2a366fdf31867e",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101450&size=130&version=4"
+   }
+  ]
+ },
+ {
+  "id": "f13653ee6fab86f5dfba",
+  "name": "100% Hồn Nhiên",
+  "stickers": [
+   {
+    "id": "99683f0e024beb15b25a",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101419&size=130&version=3"
+   },
+   {
+    "id": "3e469f20a2654b3b1274",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101420&size=130&version=3"
+   },
+   {
+    "id": "7e0fde69e32c0a72533d",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101421&size=130&version=3"
+   },
+   {
+    "id": "4444e722da6733396a76",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101422&size=130&version=3"
+   },
+   {
+    "id": "843d265b1b1ef240ab0f",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101423&size=130&version=3"
+   },
+   {
+    "id": "e8bd55db689e81c0d88f",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101424&size=130&version=3"
+   },
+   {
+    "id": "fc4740217d64943acd75",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101425&size=130&version=3"
+   },
+   {
+    "id": "befd019b3cded5808ccf",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101426&size=130&version=3"
+   },
+   {
+    "id": "81163f700235eb6bb224",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101427&size=130&version=3"
+   },
+   {
+    "id": "ef6256046b41821fdb50",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101428&size=130&version=3"
+   },
+   {
+    "id": "25739d15a050490e1041",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101429&size=130&version=3"
+   },
+   {
+    "id": "254a9e2ca3694a371378",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101430&size=130&version=3"
+   },
+   {
+    "id": "2d4c972aaa6f43311a7e",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101431&size=130&version=3"
+   },
+   {
+    "id": "b79702f13fb4d6ea8fa5",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101432&size=130&version=3"
+   },
+   {
+    "id": "3ee08a86b7c35e9d07d2",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101433&size=130&version=3"
+   },
+   {
+    "id": "d8626f045241bb1fe250",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101434&size=130&version=3"
+   },
+   {
+    "id": "5e1fe879d53c3c62652d",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101435&size=130&version=3"
+   },
+   {
+    "id": "060ab76c8a2963773a38",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101436&size=130&version=3"
+   },
+   {
+    "id": "0698b6fe8bbb62e53baa",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101437&size=130&version=3"
+   },
+   {
+    "id": "973d245b191ef040a90f",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101438&size=130&version=3"
+   }
+  ]
+ },
+ {
+  "id": "2bc4811cbd5954070d48",
+  "name": "Shama Hí Hí",
+  "stickers": [
+   {
+    "id": "cbdee9bfd4fa3da464eb",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101295&size=130&version=2"
+   },
+   {
+    "id": "e227df46e2030b5d5212",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101296&size=130&version=2"
+   },
+   {
+    "id": "e5efd98ee4cb0d9554da",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101297&size=130&version=2"
+   },
+   {
+    "id": "d45beb3ad67f3f21666e",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101298&size=130&version=2"
+   },
+   {
+    "id": "cebaf0dbcd9e24c07d8f",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101299&size=130&version=2"
+   },
+   {
+    "id": "2b0f126e2f2bc6759f3a",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101300&size=130&version=2"
+   },
+   {
+    "id": "33fa0b9b36dedf8086cf",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101301&size=130&version=2"
+   },
+   {
+    "id": "14b42fd51290fbcea281",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101302&size=130&version=2"
+   },
+   {
+    "id": "a6f39c92a1d7488911c6",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101303&size=130&version=2"
+   },
+   {
+    "id": "6ece5baf66ea8fb4d6fb",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101304&size=130&version=2"
+   },
+   {
+    "id": "46d372b24ff7a6a9ffe6",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101305&size=130&version=2"
+   },
+   {
+    "id": "bfb388d2b5975cc90586",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101306&size=130&version=2"
+   },
+   {
+    "id": "9ae3ac8291c7789921d6",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101307&size=130&version=2"
+   },
+   {
+    "id": "ce6cff0dc2482b167259",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101308&size=130&version=2"
+   },
+   {
+    "id": "37b907d83a9dd3c38a8c",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101309&size=130&version=2"
+   },
+   {
+    "id": "e63dd55ce81901475808",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101310&size=130&version=2"
+   },
+   {
+    "id": "6672541369568008d947",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101311&size=130&version=2"
+   },
+   {
+    "id": "4e2f034e3e0bd7558e1a",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101312&size=130&version=2"
+   },
+   {
+    "id": "0530495174149d4ac405",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101313&size=130&version=2"
+   },
+   {
+    "id": "52711d102055c90b9044",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101314&size=130&version=2"
+   }
+  ]
+ },
+ {
+  "id": "754bd993e5d60c8855c7",
+  "name": "Zapy Thanh Âm Tiếng Việt",
+  "stickers": [
+   {
+    "id": "0143d722ea6703395a76",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101211&size=130&version=3"
+   },
+   {
+    "id": "c60817692a2cc3729a3d",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101212&size=130&version=3"
+   },
+   {
+    "id": "88ff589e65db8c85d5ca",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101213&size=130&version=3"
+   },
+   {
+    "id": "9f304c517114984ac105",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101214&size=130&version=3"
+   },
+   {
+    "id": "728fa0ee9dab74f52dba",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101215&size=130&version=3"
+   },
+   {
+    "id": "58d6b5b788f261ac38e3",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101216&size=130&version=3"
+   },
+   {
+    "id": "69fc859db8d8518608c9",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101217&size=130&version=3"
+   },
+   {
+    "id": "30c5dfa4e2e10bbf52f0",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101218&size=130&version=3"
+   },
+   {
+    "id": "3d4dd32cee6907375e78",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101219&size=130&version=3"
+   },
+   {
+    "id": "3940d021ed64043a5d75",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101220&size=130&version=3"
+   },
+   {
+    "id": "7d159574a831416f1820",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101221&size=130&version=3"
+   },
+   {
+    "id": "e99a02fb3fbed6e08faf",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101222&size=130&version=3"
+   }
+  ]
+ },
+ {
+  "id": "02489a90a6d54f8b16c4",
+  "name": "Sẻ Chia PEPERO",
+  "stickers": [
+   {
+    "id": "238e71ee4caba5f5fcba",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101087&size=130&version=2"
+   },
+   {
+    "id": "4d5f203f1d7af424ad6b",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101088&size=130&version=2"
+   },
+   {
+    "id": "bef6d296efd3068d5fc2",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101089&size=130&version=2"
+   },
+   {
+    "id": "d124be4483016a5f3310",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101090&size=130&version=2"
+   },
+   {
+    "id": "782a164a2b0fc2519b1e",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101091&size=130&version=2"
+   },
+   {
+    "id": "e1a588c5b5805cde0591",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101092&size=130&version=2"
+   },
+   {
+    "id": "59ba31da0c9fe5c1bc8e",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101093&size=130&version=2"
+   },
+   {
+    "id": "80dcebbcd6f93fa766e8",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101094&size=130&version=2"
+   },
+   {
+    "id": "a362c902f4471d194456",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101095&size=130&version=2"
+   },
+   {
+    "id": "6a8e0fee32abdbf582ba",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101096&size=130&version=2"
+   },
+   {
+    "id": "a489c0e9fdac14f24dbd",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101097&size=130&version=2"
+   },
+   {
+    "id": "b6c9d1a9ecec05b25cfd",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101098&size=130&version=2"
+   }
+  ]
+ },
+ {
+  "id": "daec593465718c2fd560",
+  "name": "Bé Hai",
+  "stickers": [
+   {
+    "id": "b995bdf580b069ee30a1",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101001&size=130&version=2"
+   },
+   {
+    "id": "0a720d123057d9098046",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101002&size=130&version=2"
+   },
+   {
+    "id": "b3cdb5ad88e861b638f9",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101003&size=130&version=2"
+   },
+   {
+    "id": "4ae74b8776c29f9cc6d3",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101004&size=130&version=2"
+   },
+   {
+    "id": "ba01ba6187246e7a3735",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101005&size=130&version=2"
+   },
+   {
+    "id": "eb55e835d5703c2e6561",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101006&size=130&version=2"
+   },
+   {
+    "id": "232b214b1c0ef550ac1f",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101007&size=130&version=2"
+   },
+   {
+    "id": "b958a438997d7023296c",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101008&size=130&version=2"
+   },
+   {
+    "id": "e212fe72c3372a697326",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101009&size=130&version=2"
+   },
+   {
+    "id": "ea59f539c87c2122786d",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101010&size=130&version=2"
+   },
+   {
+    "id": "e9eef78ecacb23957ada",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101011&size=130&version=2"
+   },
+   {
+    "id": "7fce66ae5bebb2b5ebfa",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101012&size=130&version=2"
+   },
+   {
+    "id": "2fe137810ac4e39abad5",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101013&size=130&version=2"
+   },
+   {
+    "id": "c55dde3de3780a265369",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101014&size=130&version=2"
+   },
+   {
+    "id": "c0a0dac0e7850edb5794",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101015&size=130&version=2"
+   },
+   {
+    "id": "072812482f0dc6539f1c",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101016&size=130&version=2"
+   },
+   {
+    "id": "b4f9a0999ddc74822dcd",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101017&size=130&version=2"
+   },
+   {
+    "id": "39b82ed8139dfac3a38c",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101018&size=130&version=2"
+   },
+   {
+    "id": "79196f79523cbb62e22d",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101019&size=130&version=2"
+   },
+   {
+    "id": "12e403843ec1d79f8ed0",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101020&size=130&version=2"
+   },
+   {
+    "id": "246734070942e01cb953",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101021&size=130&version=2"
+   },
+   {
+    "id": "d3f4c094fdd1148f4dc0",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101022&size=130&version=2"
+   },
+   {
+    "id": "beb5acd5919078ce2181",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101023&size=130&version=2"
+   },
+   {
+    "id": "d55cf83cc5792c277568",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101024&size=130&version=2"
+   },
+   {
+    "id": "7b6157016a44831ada55",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101025&size=130&version=2"
+   },
+   {
+    "id": "42516d315074b92ae065",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101026&size=130&version=2"
+   },
+   {
+    "id": "efcec1aefceb15b54cfa",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101027&size=130&version=2"
+   },
+   {
+    "id": "39d010b02df5c4ab9de4",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101028&size=130&version=2"
+   },
+   {
+    "id": "079f2fff12bafbe4a2ab",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101029&size=130&version=2"
+   },
+   {
+    "id": "343e1f5e221bcb45920a",
+    "url": "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=101030&size=130&version=2"
+   }
+  ]
+ }
+]

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
-use contracts::{InboundAttachment, MockWebhookRequest};
+use contracts::{InboundAttachment, MockWebhookRequest, SendReplyRequest};
 
 pub const MAX_ID_LEN: usize = 128;
 pub const MAX_CONTENT_CHARS: usize = 4000;
@@ -87,11 +87,22 @@ pub const MAX_REPLY_CHARS: usize = 2000;
 pub const CLIENT_ID_LEN: std::ops::RangeInclusive<usize> = 8..=64;
 
 /// `Err` is a human-readable reason, returned as HTTP 400.
-pub fn validate_reply(client_message_id: &str, content: &str, attachment_ids: &[String]) -> Result<(), String> {
+pub fn validate_reply(reply: &SendReplyRequest) -> Result<(), String> {
+    let SendReplyRequest { client_message_id, content, attachment_ids, sticker_id } = reply;
     if !CLIENT_ID_LEN.contains(&client_message_id.len())
         || !client_message_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
         return Err("clientMessageId must be 8-64 characters of A-Z, a-z, 0-9, '-' or '_'".to_string());
+    }
+    if let Some(id) = sticker_id {
+        // Form only: Zalo refuses an id it does not know.
+        if id.len() != 20 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err("stickerId must be 20 hexadecimal digits".to_string());
+        }
+        if !content.is_empty() || !attachment_ids.is_empty() {
+            return Err("a sticker is sent alone, without content or attachments".to_string());
+        }
+        return Ok(());
     }
     if content.trim().is_empty() && attachment_ids.is_empty() {
         return Err("content must not be empty without an attachment".to_string());
@@ -115,13 +126,29 @@ mod tests {
 
     #[test]
     fn reply_validation() {
-        assert!(validate_reply("0b8f2c1e-6f1a-4c55-9d3e-1f2a3b4c5d6e", "Dạ shop còn hàng ạ", &[]).is_ok());
-        assert!(validate_reply("short", "x", &[]).is_err());
-        assert!(validate_reply("has space in it", "x", &[]).is_err());
-        assert!(validate_reply("abcdefgh", "   ", &[]).is_err());
-        assert!(validate_reply("abcdefgh", &"x".repeat(MAX_REPLY_CHARS + 1), &[]).is_err());
-        assert!(validate_reply("abcdefgh", "", &["a".into()]).is_ok());
-        assert!(validate_reply("abcdefgh", "", &["a".into(), "a".into()]).is_err());
+        let check = |id: &str, content: &str, attachments: &[&str], sticker: Option<&str>| {
+            validate_reply(&SendReplyRequest {
+                client_message_id: id.into(),
+                content: content.into(),
+                attachment_ids: attachments.iter().map(|a| a.to_string()).collect(),
+                sticker_id: sticker.map(Into::into),
+            })
+        };
+        assert!(check("0b8f2c1e-6f1a-4c55-9d3e-1f2a3b4c5d6e", "Dạ shop còn hàng ạ", &[], None).is_ok());
+        assert!(check("short", "x", &[], None).is_err());
+        assert!(check("has space in it", "x", &[], None).is_err());
+        assert!(check("abcdefgh", "   ", &[], None).is_err());
+        assert!(check("abcdefgh", &"x".repeat(MAX_REPLY_CHARS + 1), &[], None).is_err());
+        assert!(check("abcdefgh", "", &["a"], None).is_ok());
+        assert!(check("abcdefgh", "", &["a", "a"], None).is_err());
+
+        let sticker = Some("d90a1f6c2229cb779238");
+        assert!(check("abcdefgh", "", &[], sticker).is_ok());
+        assert!(check("abcdefgh", "hi", &[], sticker).is_err());
+        assert!(check("abcdefgh", "", &["a"], sticker).is_err());
+        for bad in ["", "d90a1f6c2229cb77923", "D90A1F6C2229CB779238", "../../../../../../etc"] {
+            assert!(check("abcdefgh", "", &[], Some(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

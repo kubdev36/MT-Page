@@ -52,15 +52,17 @@ pub enum HistoryKind {
     /// ASSUMPTION: the docs list no type for a file message. If Zalo uses another word, a file whose answer was lost
     /// is not found and is left to the agent; it is never sent twice.
     File,
+    Sticker,
     /// Text, and everything the sender does not produce.
     Other,
 }
 
-/// An upload's id at Zalo.
+/// Zalo's id of what goes with a message: our upload, or one of Zalo's stickers.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Uploaded {
     Image(String),
     File(String),
+    Sticker(String),
 }
 
 pub struct ZaloApi {
@@ -187,12 +189,14 @@ fn message_body(user: &str, text: &str, with: Option<&Uploaded>) -> Value {
     if !text.is_empty() {
         message["text"] = json!(text);
     }
+    let media = |kind: &str, id: &str| {
+        json!({ "type": "template", "payload": {
+            "template_type": "media", "elements": [{ "media_type": kind, "attachment_id": id }],
+        }})
+    };
     match with {
-        Some(Uploaded::Image(id)) => {
-            message["attachment"] = json!({ "type": "template", "payload": {
-                "template_type": "media", "elements": [{ "media_type": "image", "attachment_id": id }],
-            }});
-        }
+        Some(Uploaded::Image(id)) => message["attachment"] = media("image", id),
+        Some(Uploaded::Sticker(id)) => message["attachment"] = media("sticker", id),
         Some(Uploaded::File(token)) => message["attachment"] = json!({ "type": "file", "payload": { "token": token } }),
         None => {}
     }
@@ -244,6 +248,7 @@ fn history_item(v: &Value) -> Option<HistoryItem> {
         kind: match v["type"].as_str() {
             Some("photo") => HistoryKind::Image,
             Some("file") => HistoryKind::File,
+            Some("sticker") => HistoryKind::Sticker,
             _ => HistoryKind::Other,
         },
         text: v["message"].as_str().unwrap_or_default().to_string(),
@@ -336,6 +341,8 @@ mod tests {
         assert!(message_body("u1", "hi", None)["message"].get("attachment").is_none());
         let file = message_body("u1", "", Some(&Uploaded::File("tok".into())));
         assert_eq!(file["message"], json!({ "attachment": { "type": "file", "payload": { "token": "tok" } } }));
+        let sticker = message_body("u1", "", Some(&Uploaded::Sticker("stk".into())));
+        assert_eq!(sticker["message"]["attachment"]["payload"]["elements"], json!([{ "media_type": "sticker", "attachment_id": "stk" }]));
     }
 
     #[test]

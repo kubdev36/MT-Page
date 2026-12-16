@@ -29,6 +29,8 @@ pub enum AttachmentKind {
     Image,
     /// Anything else: only offered for download, never shown.
     File,
+    /// An image, shown without a bubble. In a reply its id is Zalo's id of the sticker, and there is no `media` row.
+    Sticker,
 }
 
 impl AttachmentKind {
@@ -37,6 +39,7 @@ impl AttachmentKind {
         match self {
             Self::Image => "image",
             Self::File => "file",
+            Self::Sticker => "sticker",
         }
     }
 }
@@ -86,6 +89,7 @@ pub struct AttachmentDto {
 }
 
 pub const IMAGE_PREVIEW: &str = "[Hình ảnh]";
+pub const STICKER_PREVIEW: &str = "[Sticker]";
 
 /// Conversation list preview. Same rule as the SQL function `message_preview` and the web UI.
 pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
@@ -93,6 +97,7 @@ pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
         Some(a) if content.is_empty() => match a.kind {
             AttachmentKind::Image => IMAGE_PREVIEW.to_string(),
             AttachmentKind::File => format!("[File] {}", a.name.as_deref().unwrap_or_default()),
+            AttachmentKind::Sticker => STICKER_PREVIEW.to_string(),
         },
         _ => content.to_string(),
     }
@@ -158,6 +163,9 @@ pub struct SendReplyRequest {
     /// Ids returned by `POST /conversations/{id}/media`.
     #[serde(default)]
     pub attachment_ids: Vec<String>,
+    /// Zalo's id of a sticker. Sent alone: no text, no attachments.
+    #[serde(default)]
+    pub sticker_id: Option<String>,
 }
 
 /// Derived from the client id, so the unique `(channel_id, external_message_id)` is the idempotency check.
@@ -182,7 +190,7 @@ pub struct PlatformSendRequest {
 pub struct PlatformAttachment {
     #[serde(rename = "type")]
     pub kind: AttachmentKind,
-    /// From [`PlatformUploadResponse`].
+    /// From [`PlatformUploadResponse`]; for a sticker, its id at the platform.
     pub media_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -371,7 +379,9 @@ mod tests {
     fn preview_names_the_attachment_only_without_text() {
         let image = [AttachmentDto { id: "1".into(), kind: AttachmentKind::Image, name: None, size: None }];
         let file = [AttachmentDto { kind: AttachmentKind::File, name: Some("a.pdf".into()), ..image[0].clone() }];
+        let sticker = [AttachmentDto { kind: AttachmentKind::Sticker, ..image[0].clone() }];
         assert_eq!(message_preview("", &file), "[File] a.pdf");
+        assert_eq!(message_preview("", &sticker), STICKER_PREVIEW);
         assert_eq!(message_preview("", &image), IMAGE_PREVIEW);
         assert_eq!(message_preview("xem giúp mình", &image), "xem giúp mình");
         assert_eq!(message_preview("hi", &[]), "hi");

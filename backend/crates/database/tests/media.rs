@@ -6,7 +6,7 @@ use std::time::Duration;
 use chrono::Utc;
 use common::AppConfig;
 use contracts::{
-    AttachmentDto, AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, IMAGE_PREVIEW, MessageEnvelope,
+    AttachmentDto, AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, IMAGE_PREVIEW, STICKER_PREVIEW, MessageEnvelope,
 };
 use database::{
     ingest::persist_one,
@@ -108,6 +108,12 @@ async fn files_keep_their_name_and_rust_and_sql_agree_on_previews_and_parts() {
     assert_eq!(conversation.last_message_preview.as_deref(), Some("[File] Báo giá.pdf"));
     let stored = list_messages(&pool, &scope, conversation.id, None, 10).await.unwrap().unwrap().items.remove(0);
     assert_eq!(stored.attachments, inbound.attachment_dtos());
+
+    let mut sticker = image_message(&channel, 2, 1);
+    sticker.attachments[0].kind = AttachmentKind::Sticker;
+    persist_batch(&pool, &[sticker]).await.unwrap();
+    let conversation = list_conversations(&pool, &scope, None, 10).await.unwrap().items.remove(0);
+    assert_eq!(conversation.last_message_preview.as_deref(), Some(STICKER_PREVIEW));
 
     let (file_id, image_id) = (format!("{channel}-f"), format!("{channel}-i"));
     media::insert_upload(&pool, &file_id, &channel, "application/pdf", 9, Some("a.pdf")).await.unwrap();

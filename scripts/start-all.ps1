@@ -17,6 +17,10 @@ Write-Step "migrate"
 & "$Bin\mtm-api.exe" migrate | Out-Null
 if ($LASTEXITCODE) { throw "migrate failed" }
 
+# Only the sticker picker needs them: no reason to stop without internet.
+Write-Step "sticker pictures"
+node "$PSScriptRoot\get-stickers.mjs"
+
 Write-Step "start api + worker + mock platform"
 $api = Start-Api
 $worker = Start-Worker

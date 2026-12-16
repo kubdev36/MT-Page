@@ -1,6 +1,6 @@
 //! Mock messaging platform for agent replies (ADR-009), in memory. The same `Idempotency-Key` is
 //! delivered once; a repeat returns the same providerMessageId. Content with `#reject` -> 400.
-//! `GET /images/{name}` and `GET /files/{name}` = what a customer sent; `POST /media` = upload by us, its id is then used
+//! `GET /images/{name}`, `GET /files/{name}` and `GET /api/emoticon/oasticker` = what a customer sent; `POST /media` = upload by us, its id is then used
 //! in `/send`; `GET /media/{id}` returns the uploaded bytes.
 //! `POST /admin/config` changes behaviour at runtime: `down` (everything 503), `failRate`, `lostResponseRate`.
 //! The Zalo-style API is in `zalo.rs`; `down`, the rates and the latency apply to it too.
@@ -10,7 +10,7 @@ use std::{collections::HashMap, sync::Mutex, time::Duration};
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, get, post, web};
 use chrono::{DateTime, Utc};
 use clap::Args;
-use contracts::{PlatformSendRequest, PlatformSendResponse, PlatformUploadResponse};
+use contracts::{AttachmentKind, PlatformSendRequest, PlatformSendResponse, PlatformUploadResponse};
 use serde::{Deserialize, Serialize};
 
 use crate::zalo;
@@ -63,7 +63,7 @@ struct Delivery {
     conversation_id: String,
     recipient_id: String,
     content: String,
-    /// Ids of uploaded images and files, see `GET /media/{id}`.
+    /// Ids of uploaded images and files, see `GET /media/{id}`, or of a sticker.
     media_ids: Vec<String>,
     /// Names of the files among them.
     file_names: Vec<String>,
@@ -161,6 +161,7 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.service(send)
         .service(image)
         .service(file)
+        .service(sticker)
         .service(upload)
         .service(uploaded)
         .service(deliveries)
@@ -232,6 +233,23 @@ async fn image(state: Shared, name: web::Path<String>) -> HttpResponse {
     }
     state.lock().unwrap().counters.image_downloads += 1;
     HttpResponse::Ok().content_type("image/png").body(crate::png::image(&name))
+}
+
+#[derive(Deserialize)]
+struct StickerQuery {
+    eid: String,
+}
+
+/// The path of Zalo's sticker URLs. Any `eid` is a sticker, except `missing*` (404).
+#[get("/api/emoticon/oasticker")]
+async fn sticker(state: Shared, q: web::Query<StickerQuery>) -> HttpResponse {
+    if let Some(failure) = injected_failure(&state).await {
+        return failure;
+    }
+    if q.eid.starts_with("missing") {
+        return HttpResponse::NotFound().finish();
+    }
+    HttpResponse::Ok().content_type("image/png").body(crate::png::sticker(&q.eid))
 }
 
 /// Any name is a small PDF, except `missing*` (404) and `big*` (one byte over the 50 MB the worker takes).
@@ -317,7 +335,8 @@ async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendReque
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": "content refused by the platform" }));
     }
     let media_ids: Vec<String> = body.attachments.iter().map(|a| a.media_id.clone()).collect();
-    if media_ids.iter().any(|id| !s.media.contains_key(id)) {
+    // Stickers are the platform's own, not uploads.
+    if body.attachments.iter().any(|a| a.kind != AttachmentKind::Sticker && !s.media.contains_key(&a.media_id)) {
         s.counters.rejected += 1;
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": "unknown mediaId" }));
     }

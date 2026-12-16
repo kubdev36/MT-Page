@@ -158,6 +158,21 @@ async fn one_small_image_per_message() {
 }
 
 #[actix_web::test]
+async fn a_sticker_goes_alone() {
+    let (url, zalo) = serve(&[], Settings::default()).await;
+    customer_writes(&url, "u1", 0).await;
+    let id = "d90a1f6c2229cb779238";
+    let mut message = json!({ "attachment": { "type": "template", "payload": {
+        "template_type": "media", "elements": [{ "media_type": "sticker", "attachment_id": id }],
+    }}});
+    assert_eq!(send_as(&url, TOKEN, "u1", message.clone()).await.unwrap()["error"], 0);
+    assert_eq!(history(&url, "u1").await[0]["type"], "sticker");
+    assert_eq!(zalo.lock().unwrap().messages.last().unwrap().sticker_id.as_deref(), Some(id));
+    message["text"] = json!("Dạ");
+    assert_eq!(send_as(&url, TOKEN, "u1", message).await.unwrap()["error"], -201);
+}
+
+#[actix_web::test]
 async fn a_file_goes_alone_and_only_in_four_types() {
     let (url, zalo) = serve(&[], Settings::default()).await;
     customer_writes(&url, "u1", 0).await;

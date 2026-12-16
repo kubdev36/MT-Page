@@ -29,7 +29,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import {
   type ConversationDto,
@@ -41,12 +41,14 @@ import {
   MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
   type MessageDto,
+  stickerUrl,
 } from "@/lib/api";
 import { useMessages } from "@/lib/queries";
 import { confirmSent, type PickedFile, retryReply, sendReply } from "@/lib/replies";
 import { Avatar } from "./Avatar";
 import { FileBadge, MessageFiles } from "./MessageFiles";
-import { MessageImages } from "./MessageImages";
+import { MessageImages, MessageSticker } from "./MessageImages";
+import { StickerPicker } from "./StickerPicker";
 import { channelLabel, clockTime, dayLabel, fileSize, relativeTime, shortDateTime } from "@/lib/format";
 
 /** Same limit as the API (domain::MAX_REPLY_CHARS). */
@@ -226,6 +228,7 @@ function Bubble({
   const failed = delivery?.status === "failed";
   const images = m.attachments?.filter((a) => a.type === "image") ?? [];
   const files = m.attachments?.filter((a) => a.type === "file") ?? [];
+  const stickers = m.attachments?.filter((a) => a.type === "sticker") ?? [];
   const hasImages = images.length > 0;
   const info = delivery
     ? `gửi: ${delivery.status} · lần thử ${delivery.attempts}${delivery.error ? ` · ${delivery.error}` : ""}`
@@ -259,6 +262,9 @@ function Bubble({
               {m.content && <p className={cn("whitespace-pre-wrap break-words", hasImages && "px-3 py-2")}>{m.content}</p>}
             </div>
           )}
+          {stickers.map((a) => (
+            <MessageSticker key={a.id} attachment={inbound ? a : { ...a, localUrl: stickerUrl(a.id) }} />
+          ))}
           {files.length > 0 && <MessageFiles files={files} inbound={inbound} sentAt={m.sentAt} />}
         </div>
         {inbound ? <MessageMeta message={m} /> : avatar}
@@ -347,6 +353,8 @@ function Composer({ conversation }: { conversation: ConversationDto }) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<PickedFile[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [stickersOpen, setStickersOpen] = useState(false);
+  const closeStickers = useCallback(() => setStickersOpen(false), []);
   const input = useRef<HTMLTextAreaElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -388,11 +396,18 @@ function Composer({ conversation }: { conversation: ConversationDto }) {
     setText("");
     setPicked([]);
     setNotice(null);
-    void sendReply(qc, conversation, text.trim(), picked);
+    void sendReply(qc, conversation, { content: text.trim(), files: picked });
+  };
+  // Goes out at once and alone; a text being typed stays.
+  const sendSticker = (stickerId: string) => {
+    closeStickers();
+    void sendReply(qc, conversation, { stickerId });
+    input.current?.focus();
   };
 
   return (
-    <div className="shrink-0 bg-white">
+    <div className="relative shrink-0 bg-white">
+      {stickersOpen && <StickerPicker onPick={sendSticker} onClose={closeStickers} />}
       {picked.length > 0 && (
         <div className="flex flex-wrap gap-2 px-3 pt-3">
           {picked.map((item) => (
@@ -479,7 +494,15 @@ function Composer({ conversation }: { conversation: ConversationDto }) {
           >
             <Paperclip className="size-5" />
           </button>
-          <OutOfScope icon={Smile} title="Biểu tượng cảm xúc" />
+          <button
+            data-sticker-toggle
+            onClick={() => setStickersOpen(!stickersOpen)}
+            disabled={provisional}
+            title="Gửi sticker"
+            className={cn(TOOL, stickersOpen && "text-[#0068ff]")}
+          >
+            <Smile className="size-5" />
+          </button>
           <OutOfScope icon={Bot} title="Trả lời tự động" />
           <OutOfScope icon={CreditCard} title="Thanh toán" />
           <OutOfScope icon={MapPin} title="Vị trí" />

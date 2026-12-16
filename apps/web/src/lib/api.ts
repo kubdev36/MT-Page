@@ -22,7 +22,8 @@ export type MessageDto = {
 
 export type AttachmentDto = {
   id: string;
-  type: "image" | "file";
+  /** sticker: in a reply, `id` is Zalo's id of it, see `stickerUrl`. */
+  type: "image" | "file" | "sticker";
   /** Files only. */
   name?: string;
   /** Bytes. Files only, when known. */
@@ -111,13 +112,13 @@ export const api = {
   markRead: (conversationId: number) =>
     http<ConversationDto>(`/conversations/${conversationId}/read?${scope()}`, { method: "POST" }),
   /** Agent reply. Idempotent on clientMessageId: retry with the same id after any error. */
-  sendReply: (conversationId: number, clientMessageId: string, content: string, attachmentIds: string[]) =>
+  sendReply: (conversationId: number, clientMessageId: string, content: string, attachmentIds: string[], stickerId?: string) =>
     http<MessageDto>(`/conversations/${conversationId}/messages?${scope()}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clientMessageId, content, ...(attachmentIds.length > 0 && { attachmentIds }) }),
+      body: JSON.stringify({ clientMessageId, content, ...(attachmentIds.length > 0 && { attachmentIds }), stickerId }),
     }),
-  upload: (conversationId: number, file: File, type: AttachmentDto["type"]) =>
+  upload: (conversationId: number, file: File, type: "image" | "file") =>
     http<{ id: string }>(`/conversations/${conversationId}/media?${scope()}&type=${type}&name=${encodeURIComponent(file.name)}`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
@@ -137,6 +138,9 @@ export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"
 /** By extension: browsers often do not know the type of these. */
 export const FILE_EXTENSIONS = [".pdf", ".doc", ".docx", ".csv"];
 
+/** Stickers agents can send. Downloaded by scripts/get-stickers.mjs. */
+export const stickerUrl = (id: string) => `/stickers/${id}.png`;
+
 export const mediaUrl = (id: string, attempt = 0) =>
   `/api/media/${encodeURIComponent(id)}?${scope()}${attempt > 0 ? `&try=${attempt}` : ""}`;
 
@@ -153,7 +157,8 @@ export async function fileStatus(id: string): Promise<"ready" | "waiting" | "gon
 export function messagePreview(m: MessageDto) {
   const first = m.attachments?.[0];
   if (m.content !== "" || !first) return m.content;
-  return first.type === "file" ? `[File] ${first.name ?? ""}` : "[Hình ảnh]";
+  if (first.type === "file") return `[File] ${first.name ?? ""}`;
+  return first.type === "sticker" ? "[Sticker]" : "[Hình ảnh]";
 }
 
 /** Same order as the backend: last_message_at DESC, id DESC. */

@@ -1,4 +1,4 @@
-//! Rows of images and files (ADR-011, ADR-013). Inbound: `pending` -> `stored` | `failed`, downloaded by the worker.
+//! Rows of images, files and stickers (ADR-011, ADR-013, ADR-014). Inbound: `pending` -> `stored` | `failed`, downloaded by the worker.
 //! Agent uploads are inserted as `stored` and linked to a message when the reply is created.
 
 use std::time::Duration;
@@ -51,6 +51,7 @@ pub(crate) async fn insert_pending(
 pub struct DownloadJob {
     pub id: String,
     pub source_url: String,
+    /// Stickers included.
     pub is_image: bool,
     /// Attempts including this one.
     pub attempts: i32,
@@ -64,7 +65,7 @@ pub async fn claim_downloads(pool: &PgPool, limit: i64) -> Result<Vec<DownloadJo
              SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now()
              ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED
          )
-         RETURNING id, source_url AS "source_url!", kind = 'image' AS "is_image!", attempts"#,
+         RETURNING id, source_url AS "source_url!", kind <> 'file' AS "is_image!", attempts"#,
         limit,
         DOWNLOAD_LEASE_SECS as f64,
     )
@@ -173,10 +174,12 @@ pub(crate) async fn link_uploads(
     message_id: i64,
     attachments: &[AttachmentDto],
 ) -> Result<bool, sqlx::Error> {
-    if attachments.is_empty() {
+    // A sticker is not an upload.
+    let uploads = attachments.iter().filter(|a| a.kind != AttachmentKind::Sticker);
+    let ids: Vec<&str> = uploads.map(|a| a.id.as_str()).collect();
+    if ids.is_empty() {
         return Ok(true);
     }
-    let ids: Vec<&str> = attachments.iter().map(|a| a.id.as_str()).collect();
     let linked = sqlx::query!(
         "UPDATE media SET message_id = $1
          WHERE id = ANY($2) AND channel_id = $3 AND status = 'stored' AND message_id IS NULL",

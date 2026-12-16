@@ -5,7 +5,7 @@
 //! - 503 DB unavailable: retry with the SAME `clientMessageId`.
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
-use contracts::SendReplyRequest;
+use contracts::{AttachmentDto, AttachmentKind, SendReplyRequest};
 use database::outbound::{self, CreateReply, ReplyChange};
 use serde::Deserialize;
 
@@ -37,17 +37,20 @@ async fn send_reply(
         Ok(v) => v,
         Err(e) => return bad_request(format!("invalid body: {e}")),
     };
-    if let Err(e) = domain::validate_reply(&input.client_message_id, &input.content, &input.attachment_ids) {
+    if let Err(e) = domain::validate_reply(&input) {
         return bad_request(e);
     }
     let conversation_id = path.into_inner();
     if conversation_id < 0 {
         return not_stored_yet();
     }
-    let attachments = match common::timing::pg(database::media::uploads(&state.pg, &input.attachment_ids)).await {
-        Ok(Some(v)) => v,
-        Ok(None) => return unusable_attachment(),
-        Err(e) => return db_error("reply.store", e),
+    let attachments = match input.sticker_id {
+        Some(id) => vec![AttachmentDto { id, kind: AttachmentKind::Sticker, name: None, size: None }],
+        None => match common::timing::pg(database::media::uploads(&state.pg, &input.attachment_ids)).await {
+            Ok(Some(v)) => v,
+            Ok(None) => return unusable_attachment(),
+            Err(e) => return db_error("reply.store", e),
+        },
     };
 
     match common::timing::pg(outbound::create_reply(

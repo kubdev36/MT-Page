@@ -78,6 +78,7 @@ struct Message {
     text: String,
     image_url: Option<String>,
     file: Option<SentFile>,
+    sticker_id: Option<String>,
     quote_message_id: Option<String>,
     time: DateTime<Utc>,
 }
@@ -101,6 +102,7 @@ struct Upload {
 enum Attached {
     Image(String),
     File(String),
+    Sticker(String),
 }
 
 struct Oa {
@@ -273,8 +275,8 @@ impl Zalo {
             return Err(TOO_LARGE);
         }
         let attached = m.attachment.as_ref().map(|a| self.check_attachment(oa_id, a)).transpose()?;
-        // ASSUMPTION: the docs show no text next to a file.
-        if matches!(attached, Some(Attached::File(_))) && !m.text.is_empty() {
+        // ASSUMPTION: the docs show no text next to a file or a sticker.
+        if matches!(attached, Some(Attached::File(_) | Attached::Sticker(_))) && !m.text.is_empty() {
             return Err(INVALID);
         }
         if let Some(quoted) = &m.quote_message_id
@@ -305,6 +307,7 @@ impl Zalo {
         match (element.media_type.as_str(), &element.attachment_id, &element.url) {
             ("image", Some(id), None) if known(id, false) => Ok(Attached::Image(self.upload_url(id))),
             ("image", None, Some(url)) => Ok(Attached::Image(url.clone())),
+            ("sticker", Some(id), None) if id.len() == 20 => Ok(Attached::Sticker(id.clone())),
             _ => Err(INVALID),
         }
     }
@@ -356,7 +359,7 @@ fn history_item(m: &Message) -> Value {
         "src": m.src, "time": m.time.timestamp_millis(), "message_id": m.message_id, "message": m.text,
         "from_id": from, "to_id": to,
         // ASSUMPTION: the docs list no type for a file message.
-        "type": if m.image_url.is_some() { "photo" } else if m.file.is_some() { "file" } else { "text" },
+        "type": if m.image_url.is_some() { "photo" } else if m.file.is_some() { "file" } else if m.sticker_id.is_some() { "sticker" } else { "text" },
     });
     if let Some(url) = &m.image_url {
         item["url"] = json!(url);
@@ -378,7 +381,12 @@ fn signature(body: &str, timestamp: &str) -> String {
 /// Returns the body and its timestamp.
 fn event_of(m: &Message) -> (String, String) {
     let timestamp = Utc::now().timestamp_millis().to_string();
-    let kind = if m.image_url.is_some() { "image" } else if m.file.is_some() { "file" } else { "text" };
+    let kind = match (&m.image_url, &m.file, &m.sticker_id) {
+        (Some(_), ..) => "image",
+        (_, Some(_), _) => "file",
+        (.., Some(_)) => "sticker",
+        _ => "text",
+    };
     let mut message = json!({ "msg_id": m.message_id });
     if !m.text.is_empty() {
         message["text"] = json!(m.text);
@@ -391,6 +399,9 @@ fn event_of(m: &Message) -> (String, String) {
         message["attachments"] = json!([{ "type": "file", "payload": {
             "size": f.size.to_string(), "name": f.name, "type": extension, "url": f.url,
         }}]);
+    }
+    if let Some(id) = &m.sticker_id {
+        message["attachments"] = json!([{ "type": "sticker", "payload": { "id": id } }]);
     }
     if let Some(quoted) = &m.quote_message_id {
         message["quote_msg_id"] = json!(quoted);
@@ -523,10 +534,11 @@ async fn send(req: HttpRequest, faults: Shared, state: ZaloData, body: web::Byte
     let (message, echo, free) = {
         let mut s = state.lock().unwrap();
         let last = s.oas[&oa_id].last_interaction[&input.recipient.user_id];
-        let (image_url, file) = match attached {
-            Some(Attached::Image(url)) => (Some(url), None),
-            Some(Attached::File(token)) => (None, Some(s.sent_file(&token))),
-            None => (None, None),
+        let (image_url, file, sticker_id) = match attached {
+            Some(Attached::Image(url)) => (Some(url), None, None),
+            Some(Attached::File(token)) => (None, Some(s.sent_file(&token)), None),
+            Some(Attached::Sticker(id)) => (None, None, Some(id)),
+            None => (None, None, None),
         };
         let message = s.record(Message {
             message_id: String::new(),
@@ -537,6 +549,7 @@ async fn send(req: HttpRequest, faults: Shared, state: ZaloData, body: web::Byte
             text: input.message.text,
             image_url,
             file,
+            sticker_id,
             quote_message_id: input.message.quote_message_id,
             time: now,
         });
@@ -752,6 +765,7 @@ async fn admin_message(state: ZaloData, body: web::Json<AdminMessage>) -> HttpRe
             text: b.text,
             image_url: b.image_url,
             file: None,
+            sticker_id: None,
             quote_message_id: None,
             time: Utc::now() - chrono::Duration::hours(b.hours_ago),
         })

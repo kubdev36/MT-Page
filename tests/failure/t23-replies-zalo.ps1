@@ -6,6 +6,7 @@
 # C: answer lost and nothing in the history -> "unknown", the conversation goes on; the agent resends one reply (the
 #    only way to a second copy) and marks the other as sent.
 # D: a reply with a text and 3 images is 3 messages, in order, despite lost answers; an image over 1 MB fails at once.
+# E: a sticker whose answer is lost -> found in the history, received once.
 param([int]$Count = 180, [int]$Conversations = 12)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
@@ -139,6 +140,18 @@ try {
     $sentD = Get-Count "$run-d" "sent"
     $bigRefused = [int](Invoke-Psql "SELECT count(*) FROM messages WHERE external_message_id = 'out-$run-e' AND delivery_status = 'failed' AND delivery_attempts = 1 AND delivery_error LIKE '%1 MB%'")
     Write-Host "images received=$($photos.Count) intact and in order=$intact captions=$captions sent=$sentD; big image refused=$bigRefused"
+
+    Write-Step "E. a sticker, its answer lost"
+    Set-Platform @{ lostResponseRate = 1 }
+    $stickerId = "d90a1f6c2229cb779238"
+    Send-Json "$ApiUrl/conversations/$conv/messages" @{ clientMessageId = "$run-stk"; content = ""; stickerId = $stickerId } | Out-Null
+    Start-Sleep 1
+    $lostE = [int](Invoke-Psql "SELECT count(*) FROM messages WHERE external_message_id = 'out-$run-stk' AND send_started_at IS NOT NULL")
+    Set-Platform @{ lostResponseRate = 0 }
+    Wait-Decided "$run-stk" 60
+    $sentE = Get-Count "$run-stk" "sent"
+    $stickers = @((Get-Zalo).messages | Where-Object { $_.stickerId -eq $stickerId })
+    Write-Host "answer lost=$lostE sent=$sentE received=$($stickers.Count)"
 } finally {
     Start-Platform   # back to a healthy platform and a normal worker for the next tests
     Restart-Worker
@@ -157,6 +170,7 @@ $checks = [ordered]@{
     "C double clicks: resent once, marked one not sent again"        = ($copies1 -eq 2 -and $copies2 -eq 1 -and $sentC -eq 2)
     "D 3 images once each, in order, byte for byte, text on the 1st" = ($sentD -eq 1 -and $photos.Count -eq 3 -and $intact -eq 3 -and $captions -eq "text,-,-")
     "D image over 1 MB refused at once with a reason"                = ($bigRefused -eq 1)
+    "E sticker: answer lost, found again, received once"             = ($lostE -eq 1 -and $sentE -eq 1 -and $stickers.Count -eq 1)
 }
 $pass = $true
 foreach ($k in $checks.Keys) { Write-Host "$(if ($checks[$k]) { 'PASS' } else { 'FAIL' }) $k"; $pass = $pass -and $checks[$k] }

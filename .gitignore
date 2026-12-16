@@ -11,3 +11,6 @@ next-env.d.ts
 *.tsbuildinfo
 
 docs/
+
+# Zalo's pictures: node scripts/get-stickers.mjs
+apps/web/public/stickers/

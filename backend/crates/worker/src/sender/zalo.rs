@@ -54,10 +54,11 @@ enum Found {
 
 /// `known` = ids that already belong to another reply.
 fn find_part(part: &Part, items: &[HistoryItem], known: &[String]) -> Found {
-    // Photos and files are compared by kind only: the docs do not say what else the history has of them.
+    // Photos, files and stickers are compared by kind only: the docs do not say what else the history has of them.
     let same = |i: &&HistoryItem| match part.attachment.map(|a| a.kind) {
         Some(AttachmentKind::Image) => i.kind == HistoryKind::Image,
         Some(AttachmentKind::File) => i.kind == HistoryKind::File,
+        Some(AttachmentKind::Sticker) => i.kind == HistoryKind::Sticker,
         None => i.kind == HistoryKind::Other && i.text.trim() == part.text.trim(),
     };
     let mut matches = items.iter().filter(|i| i.from_oa && !known.contains(&i.id)).filter(same);
@@ -115,15 +116,19 @@ impl Sender {
         }
         if job.provider_part_ids.is_empty() {
             // All of them before the first one goes out, so the customer does not get half a reply.
-            for a in job.attachments.iter() {
+            for a in job.attachments.iter().filter(|a| a.kind != AttachmentKind::Sticker) {
                 self.read_for_zalo(a).await?;
             }
         }
         let Some(a) = part.attachment else { return Ok(None) };
         let uploaded = |id| match a.kind {
+            AttachmentKind::Sticker => Some(Uploaded::Sticker(id)),
             AttachmentKind::Image => Some(Uploaded::Image(id)),
             AttachmentKind::File => Some(Uploaded::File(id)),
         };
+        if a.kind == AttachmentKind::Sticker {
+            return Ok(uploaded(a.id.clone()));
+        }
         let db = |e: sqlx::Error| ZaloError::NotSent(short(format!("database: {e}")));
         if let Some(id) = media_rows::provider_attachment(&self.pool, &a.id).await.map_err(db)? {
             return Ok(uploaded(id));
@@ -235,7 +240,7 @@ impl Sender {
 mod tests {
     use super::*;
 
-    use HistoryKind::{File, Image, Other};
+    use HistoryKind::{File, Image, Other, Sticker};
 
     fn item(id: &str, from_oa: bool, kind: HistoryKind, text: &str) -> HistoryItem {
         HistoryItem { id: id.into(), from_oa, time: Utc::now(), kind, text: text.into() }
@@ -266,6 +271,11 @@ mod tests {
         let items = [item("p", true, Image, ""), item("t", true, Other, ""), item("f", true, File, "")];
         assert_eq!(find_part(&part, &items, &[]), Found::Yes("f".into()));
         assert_eq!(find_part(&part, &items[..2], &[]), Found::No);
+
+        let sticker = attachment("s1", AttachmentKind::Sticker);
+        let part = Part { text: "", attachment: Some(&sticker) };
+        assert_eq!(find_part(&part, &items, &[]), Found::No);
+        assert_eq!(find_part(&part, &[item("s", true, Sticker, "")], &[]), Found::Yes("s".into()));
     }
 
     #[test]

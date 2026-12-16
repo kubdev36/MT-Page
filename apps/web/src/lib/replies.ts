@@ -1,13 +1,13 @@
 "use client";
 
 import type { QueryClient } from "@tanstack/react-query";
-import { api, type AttachmentDto, type ConversationDto, HttpError, type MessageDto } from "./api";
+import { api, type ConversationDto, HttpError, type MessageDto } from "./api";
 import { upsertTimeline } from "./realtime";
 
 const CLIENT_RETRIES = 4;
 
 /** `url` = object URL of the file, for the preview. */
-export type PickedFile = { file: File; type: AttachmentDto["type"]; url: string };
+export type PickedFile = { file: File; type: "image" | "file"; url: string };
 
 /** Attachments of replies the server has not stored yet, by clientMessageId, with the upload id once uploaded. */
 const unsentFiles = new Map<string, (PickedFile & { id?: string })[]>();
@@ -22,12 +22,11 @@ const queues = new Map<number, Promise<void>>();
 export async function sendReply(
   qc: QueryClient,
   conversation: ConversationDto,
-  content: string,
-  files: PickedFile[] = [],
+  { content = "", files = [], stickerId }: { content?: string; files?: PickedFile[]; stickerId?: string },
   clientMessageId: string = crypto.randomUUID(),
 ) {
   if (files.length > 0) unsentFiles.set(clientMessageId, files);
-  const local = localReply(conversation, clientMessageId, content);
+  const local = localReply(conversation, clientMessageId, content, stickerId);
   upsertTimeline(qc, conversation.id, local);
 
   const turn = (queues.get(conversation.id) ?? Promise.resolve()).then(() =>
@@ -41,11 +40,12 @@ export async function sendReply(
 /** Never rejects: a failure is shown on the bubble. */
 async function storeReply(qc: QueryClient, conversation: ConversationDto, local: MessageDto, clientMessageId: string) {
   const files = unsentFiles.get(clientMessageId) ?? [];
+  const stickerId = stickerOf(local);
   for (let attempt = 0; ; attempt++) {
     try {
       const ids: string[] = [];
       for (const f of files) ids.push((f.id ??= (await api.upload(conversation.id, f.file, f.type)).id));
-      const stored = await api.sendReply(conversation.id, clientMessageId, local.content, ids);
+      const stored = await api.sendReply(conversation.id, clientMessageId, local.content, ids, stickerId);
       upsertTimeline(qc, conversation.id, stored);
       unsentFiles.delete(clientMessageId);
       for (const f of files) URL.revokeObjectURL(f.url);
@@ -68,7 +68,8 @@ async function storeReply(qc: QueryClient, conversation: ConversationDto, local:
 export async function retryReply(qc: QueryClient, conversation: ConversationDto, m: MessageDto) {
   if (m.id == null) {
     const clientMessageId = m.externalMessageId.replace(/^out-/, "");
-    await sendReply(qc, conversation, m.content, unsentFiles.get(clientMessageId), clientMessageId);
+    const files = unsentFiles.get(clientMessageId);
+    await sendReply(qc, conversation, { content: m.content, files, stickerId: stickerOf(m) }, clientMessageId);
     return;
   }
   try {
@@ -87,7 +88,10 @@ export async function confirmSent(qc: QueryClient, conversation: ConversationDto
   }
 }
 
-function localReply(c: ConversationDto, clientMessageId: string, content: string): MessageDto {
+const stickerOf = (m: MessageDto) => m.attachments?.find((a) => a.type === "sticker")?.id;
+
+function localReply(c: ConversationDto, clientMessageId: string, content: string, stickerId?: string): MessageDto {
+  const files = unsentFiles.get(clientMessageId) ?? [];
   const now = new Date().toISOString();
   const externalMessageId = `out-${clientMessageId}`;
   return {
@@ -100,12 +104,14 @@ function localReply(c: ConversationDto, clientMessageId: string, content: string
     senderId: "agent",
     direction: "outbound",
     content,
-    attachments: (unsentFiles.get(clientMessageId) ?? []).map((f) => ({
-      id: f.url,
-      type: f.type,
-      localUrl: f.url,
-      ...(f.type === "file" && { name: f.file.name, size: f.file.size }),
-    })),
+    attachments: stickerId
+      ? [{ id: stickerId, type: "sticker" }]
+      : files.map((f) => ({
+          id: f.url,
+          type: f.type,
+          localUrl: f.url,
+          ...(f.type === "file" && { name: f.file.name, size: f.file.size }),
+        })),
     sentAt: now,
     receivedAt: now,
     persistedAt: null,

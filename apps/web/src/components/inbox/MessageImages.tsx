@@ -21,7 +21,29 @@ export function MessageImages({ attachments }: { attachments: AttachmentDto[] })
   );
 }
 
-function MessageImage({ attachment, tile }: { attachment: AttachmentDto; tile: "square" | "wide" | null }) {
+/** Shown as it is, without a bubble, in the size Zalo uses. */
+export function MessageSticker({ attachment }: { attachment: AttachmentDto }) {
+  const { state, retry, image } = useRetriedImage(attachment);
+  if (state === "failed") {
+    return (
+      <button onClick={retry} className="flex items-center gap-1.5 rounded-lg bg-slate-200 px-3 py-2 text-xs text-slate-600">
+        <ImageOff className="size-4" />
+        Không tải được sticker · Thử lại
+      </button>
+    );
+  }
+  return (
+    <div className={cn("size-[130px]", state !== "loaded" && "animate-pulse rounded-lg bg-slate-200")}>
+      {state !== "waiting" && (
+        // eslint-disable-next-line @next/next/no-img-element -- already served by our API, nothing to optimise
+        <img {...image} alt="Sticker" className={cn("size-full object-contain", state !== "loaded" && "opacity-0")} />
+      )}
+    </div>
+  );
+}
+
+/** Tries again with growing delays, then gives up until `retry`. No <img> while `waiting`. */
+function useRetriedImage(attachment: AttachmentDto) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<"loading" | "waiting" | "loaded" | "failed">("loading");
 
@@ -37,14 +59,27 @@ function MessageImage({ attachment, tile }: { attachment: AttachmentDto; tile: "
     return () => clearTimeout(timer);
   }, [state, attempt]);
 
+  const retry = () => {
+    setAttempt((n) => n + 1);
+    setState("loading");
+  };
+  const image = {
+    // A new URL per attempt: browsers may remember a failed image.
+    src: attachment.localUrl ?? mediaUrl(attachment.id, attempt),
+    onLoad: () => setState("loaded"),
+    onError: () => setState((attempt + 1) % MAX_TRIES === 0 ? "failed" : "waiting"),
+  };
+  return { state, retry, image };
+}
+
+function MessageImage({ attachment, tile }: { attachment: AttachmentDto; tile: "square" | "wide" | null }) {
+  const { state, retry, image } = useRetriedImage(attachment);
+
   const placeholder = tile === "wide" ? "col-span-2 aspect-[2/1] w-full" : tile ? "aspect-square w-full" : "h-44 w-60";
   if (state === "failed") {
     return (
       <button
-        onClick={() => {
-          setAttempt((n) => n + 1);
-          setState("loading");
-        }}
+        onClick={retry}
         className={cn("flex flex-col items-center justify-center gap-2 bg-slate-200 text-xs text-slate-600", placeholder)}
       >
         <ImageOff className="size-6" />
@@ -67,11 +102,8 @@ function MessageImage({ attachment, tile }: { attachment: AttachmentDto; tile: "
       {state !== "waiting" && (
         // eslint-disable-next-line @next/next/no-img-element -- already served by our API, nothing to optimise
         <img
-          // A new URL per attempt: browsers may remember a failed image.
-          src={attachment.localUrl ?? mediaUrl(attachment.id, attempt)}
+          {...image}
           alt="Ảnh trong hội thoại"
-          onLoad={() => setState("loaded")}
-          onError={() => setState((attempt + 1) % MAX_TRIES === 0 ? "failed" : "waiting")}
           className={cn(
             "transition hover:brightness-95",
             tile ? "size-full object-cover" : "mx-auto block max-h-80 max-w-72",

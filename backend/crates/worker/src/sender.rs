@@ -7,7 +7,7 @@ mod zalo;
 use std::{sync::Arc, time::Duration};
 
 use common::AppConfig;
-use contracts::{PlatformAttachment, PlatformSendRequest, PlatformSendResponse, PlatformUploadResponse};
+use contracts::{AttachmentKind, PlatformAttachment, PlatformSendRequest, PlatformSendResponse, PlatformUploadResponse};
 use database::outbound::{self, OutboundJob};
 use media::MediaStore;
 use serde::de::DeserializeOwned;
@@ -169,7 +169,8 @@ impl Sender {
         // Uploaded again on every attempt: only the message itself is deduplicated by the platform.
         let mut attachments = Vec::with_capacity(job.attachments.len());
         for a in job.attachments.iter() {
-            attachments.push(PlatformAttachment { kind: a.kind, media_id: self.upload(&a.id).await?, name: a.name.clone() });
+            let media_id = if a.kind == AttachmentKind::Sticker { a.id.clone() } else { self.upload(&a.id).await? };
+            attachments.push(PlatformAttachment { kind: a.kind, media_id, name: a.name.clone() });
         }
         let body = PlatformSendRequest {
             channel_id: job.channel_id.clone(),
