@@ -2,14 +2,19 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessagesSquare } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ChatPanel } from "@/components/inbox/ChatPanel";
 import { ConversationList } from "@/components/inbox/ConversationList";
 import { CustomerPanel } from "@/components/inbox/CustomerPanel";
 import { type QuickFilter, SideBar } from "@/components/inbox/SideBar";
 import { TopNav } from "@/components/inbox/TopNav";
 import { api, CHANNELS, convKey, sortConversations } from "@/lib/api";
-import { flattenConversations, qk, replaceConversation, useRealtime } from "@/lib/realtime";
+import { applyRead, flattenConversations, qk, useRealtime } from "@/lib/realtime";
+
+const onVisibility = (changed: () => void) => {
+  document.addEventListener("visibilitychange", changed);
+  return () => document.removeEventListener("visibilitychange", changed);
+};
 
 export default function InboxPage() {
   const qc = useQueryClient();
@@ -27,10 +32,10 @@ export default function InboxPage() {
   });
   // The list is paged, so the header counter comes from the server, not from the loaded pages.
   const unreadCount = useQuery({ queryKey: qk.unreadCount, queryFn: api.unreadCount });
-  const markRead = useMutation({
+  const { mutate: markRead } = useMutation({
     mutationFn: api.markRead,
     onSuccess: (conv) => {
-      replaceConversation(qc, conv);
+      applyRead(qc, conv);
       qc.invalidateQueries({ queryKey: qk.unreadCount });
     },
   });
@@ -44,6 +49,15 @@ export default function InboxPage() {
     [all, channel, filter],
   );
   const selected = all.find((c) => convKey(c) === selectedKey) ?? null;
+  // Opening a conversation reads it, and so does a message that arrives while it is open and the tab is in view.
+  // Provisional (negative id): not in PG yet, nothing to mark as read. `updatedAt`: a pending message counts as
+  // unread before it is stored, so its stored copy must be marked again although the count stays the same.
+  const tabVisible = useSyncExternalStore(onVisibility, () => !document.hidden, () => false);
+  const unreadId = tabVisible && selected && selected.id > 0 && selected.unreadCount > 0 ? selected.id : null;
+  const unreadSince = selected?.updatedAt;
+  useEffect(() => {
+    if (unreadId !== null) markRead(unreadId);
+  }, [unreadId, unreadSince, markRead]);
   const unreadConversations = unreadCount.data?.count ?? all.filter((c) => c.unreadCount > 0).length;
 
   return (
@@ -74,11 +88,7 @@ export default function InboxPage() {
           loadingMore={conversations.isFetchingNextPage}
           onLoadMore={conversations.fetchNextPage}
           selected={selected?.id ?? null}
-          onSelect={(c) => {
-            setSelectedKey(convKey(c));
-            // Provisional (negative id): not in PG yet, nothing to mark as read.
-            if (c.unreadCount > 0 && c.id > 0) markRead.mutate(c.id);
-          }}
+          onSelect={(c) => setSelectedKey(convKey(c))}
         />
         {selected ? (
           <>

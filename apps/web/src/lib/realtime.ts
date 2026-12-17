@@ -69,12 +69,15 @@ function putFirst(data: ConversationPages, conv: ConversationDto): ConversationP
   };
 }
 
-/** Replace a conversation in place (same id), on whichever page it is. */
-export function replaceConversation(qc: QueryClient, conv: ConversationDto) {
+/**
+ * Take the unread count of a mark-as-read answer. Only the count: the answer knows stored messages, the list may
+ * already show a pending one. An answer older than the list is dropped (a message was stored in the meantime).
+ */
+export function applyRead(qc: QueryClient, conv: ConversationDto) {
+  const read = (c: ConversationDto) =>
+    c.id === conv.id && conv.updatedAt >= c.updatedAt ? { ...c, unreadCount: conv.unreadCount, updatedAt: conv.updatedAt } : c;
   qc.setQueryData<ConversationPages>(qk.conversations, (old) =>
-    old
-      ? { ...old, pages: old.pages.map((p) => ({ ...p, items: p.items.map((c) => (c.id === conv.id ? conv : c)) })) }
-      : old,
+    old ? { ...old, pages: old.pages.map((p) => ({ ...p, items: p.items.map(read) })) } : old,
   );
 }
 
