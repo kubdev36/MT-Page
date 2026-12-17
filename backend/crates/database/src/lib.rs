@@ -17,10 +17,32 @@ macro_rules! query_messages {
                    message_quote(m.conversation_id, m.quoted_id) AS "quote?: sqlx::types::Json<contracts::Quote>",
                    m.sent_at, m.received_at,
                    m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,
-                   m.delivery_error, m.delivered_at, m.provider_message_id,
+                   m.delivery_error, m.delivery_dismissed, m.delivered_at, m.provider_message_id,
                    CASE WHEN m.delivery_status = 'sent'
                         THEN message_receipts_of(m.channel_id, m.provider_message_id, m.provider_part_ids)
                    END AS "receipts?: sqlx::types::Json<contracts::Receipts>""#
+                + $tail
+            $(, $arg)*
+        )
+    };
+}
+
+/// `query_as!` into [`rows::ConversationRow`]: the conversation SELECT + `$tail`.
+/// sqlx infers nullability from the query plan, which changes with the data, so every column is forced:
+/// `!` never NULL, `?` may be NULL.
+macro_rules! select_conversations {
+    ($tail:literal $(, $arg:expr)* $(,)?) => {
+        sqlx::query_as!(
+            $crate::rows::ConversationRow,
+            r#"SELECT c.id AS "id!", c.channel_id AS "channel_id!",
+                    c.external_conversation_id AS "external_conversation_id!",
+                    cu.external_customer_id AS "external_customer_id!",
+                    c.last_message_at AS "last_message_at?", c.last_message_external_id AS "last_message_external_id?",
+                    message_preview(m.content, m.attachments) AS "last_message_preview?",
+                    c.unread_count AS "unread_count!", c.updated_at AS "updated_at!"
+             FROM conversations c
+             JOIN customers cu ON cu.id = c.customer_id
+             LEFT JOIN messages m ON m.id = c.last_message_id"#
                 + $tail
             $(, $arg)*
         )
@@ -52,6 +74,7 @@ pub mod outbox;
 pub mod read;
 pub mod receipts;
 mod rows;
+pub mod search;
 
 use std::time::Duration;
 

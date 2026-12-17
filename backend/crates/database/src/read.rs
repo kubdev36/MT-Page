@@ -6,30 +6,8 @@ use sqlx::PgPool;
 
 use crate::{
     ingest::DEFAULT_READER,
-    rows::{ConversationRow, MessageRow},
+    rows::MessageRow,
 };
-
-/// `query_as!` into [`ConversationRow`]: the conversation SELECT + `$tail`.
-/// sqlx infers nullability from the query plan, which changes with the data, so every column is forced:
-/// `!` never NULL, `?` may be NULL.
-macro_rules! select_conversations {
-    ($tail:literal $(, $arg:expr)* $(,)?) => {
-        sqlx::query_as!(
-            ConversationRow,
-            r#"SELECT c.id AS "id!", c.channel_id AS "channel_id!",
-                    c.external_conversation_id AS "external_conversation_id!",
-                    cu.external_customer_id AS "external_customer_id!",
-                    c.last_message_at AS "last_message_at?", c.last_message_external_id AS "last_message_external_id?",
-                    message_preview(m.content, m.attachments) AS "last_message_preview?",
-                    c.unread_count AS "unread_count!", c.updated_at AS "updated_at!"
-             FROM conversations c
-             JOIN customers cu ON cu.id = c.customer_id
-             LEFT JOIN messages m ON m.id = c.last_message_id"#
-                + $tail
-            $(, $arg)*
-        )
-    };
-}
 
 /// Keyset cursor `(last_message_at, id)` of the last conversation of the previous page.
 /// `at = None` (no message yet) sorts last, as `-infinity`, matching `idx_conversations_recent`.
@@ -174,6 +152,22 @@ pub async fn count_unread_conversations(pool: &PgPool, channels: &[String]) -> R
     )
     .fetch_one(pool)
     .await
+}
+
+/// Conversations with a reply that did not reach the customer, or may not have, and that no agent has dealt with.
+pub async fn undelivered_conversations(pool: &PgPool, channels: &[String], limit: i64) -> Result<Vec<ConversationDto>, sqlx::Error> {
+    let rows = select_conversations!(
+        " WHERE c.channel_id = ANY($1)
+            AND c.id IN (SELECT conversation_id FROM messages
+                         WHERE delivery_status IN ('failed', 'unknown') AND NOT delivery_dismissed)
+          ORDER BY c.last_message_at DESC NULLS LAST, c.id DESC
+          LIMIT $2",
+        channels,
+        limit,
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
 }
 
 // ---- Read merge helpers (write-behind) ----

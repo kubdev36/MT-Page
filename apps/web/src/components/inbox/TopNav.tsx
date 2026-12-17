@@ -1,4 +1,5 @@
-import { Bell, ChevronDown, User } from "lucide-react";
+import { Bell, BellOff, ChevronDown, User } from "lucide-react";
+import { setSound, useSound } from "@/lib/alerts";
 import { cn } from "@/lib/utils";
 import type { WsStatus } from "@/lib/realtime";
 
@@ -26,6 +27,7 @@ export function TopNav({
   status: WsStatus;
   lastEventAt: number | null;
 }) {
+  const sound = useSound();
   return (
     <header className="flex h-[60px] z-10 shrink-0 items-center bg-white pr-3 text-slate-600 shadow-[0_1px_6px_rgba(15,23,42,0.18)]">
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -90,8 +92,12 @@ export function TopNav({
         <User className="size-5" />
         <ChevronDown className="size-3.5" />
       </button>
-      <button disabled className="px-2 opacity-90">
-        <Bell className="size-5" />
+      <button
+        onClick={() => setSound(!sound)}
+        title={sound ? "Đang bật âm báo tin mới. Bấm để tắt" : "Đã tắt âm báo tin mới. Bấm để bật"}
+        className={cn("px-2 hover:text-[#3b6fcf]", !sound && "text-slate-400")}
+      >
+        {sound ? <Bell className="size-5" /> : <BellOff className="size-5" />}
       </button>
     </header>
   );

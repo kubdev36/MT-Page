@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE messages m SET delivery_error = $3, claimed_by = NULL, claimed_at = NULL, send_started_at = NULL,\n             next_attempt_at = now() + make_interval(secs => $4), delivery_version = m.delivery_version + 1\n         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id,\n                   CASE WHEN m.delivery_status = 'sent'\n                        THEN message_receipts_of(m.channel_id, m.provider_message_id, m.provider_part_ids)\n                   END AS \"receipts?: sqlx::types::Json<contracts::Receipts>\"",
+  "query": "SELECT m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivery_dismissed, m.delivered_at, m.provider_message_id,\n                   CASE WHEN m.delivery_status = 'sent'\n                        THEN message_receipts_of(m.channel_id, m.provider_message_id, m.provider_part_ids)\n                   END AS \"receipts?: sqlx::types::Json<contracts::Receipts>\" FROM messages m WHERE m.id = $1 AND m.direction = 'outbound' AND m.channel_id = ANY($2)",
   "describe": {
     "columns": [
       {
@@ -193,6 +193,17 @@
       },
       {
         "ordinal": 18,
+        "name": "delivery_dismissed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivery_dismissed"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
         "name": "delivered_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -203,7 +214,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "provider_message_id",
         "type_info": "Text",
         "origin": {
@@ -214,7 +225,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "receipts?: sqlx::types::Json<contracts::Receipts>",
         "type_info": "Jsonb",
         "origin": "Expression"
@@ -223,9 +234,7 @@
     "parameters": {
       "Left": [
         "Int8",
-        "Text",
-        "Text",
-        "Float8"
+        "TextArray"
       ]
     },
     "nullable": [
@@ -247,10 +256,11 @@
       false,
       false,
       true,
+      false,
       true,
       true,
       null
     ]
   },
-  "hash": "5852f45fbe13c9c704d4d5ce39aebb53079287cc954a2ed28207a37856999711"
+  "hash": "9cc66c72ead5c42421a0ad229768f3630430b821901d2846f2552b02ca7d97f4"
 }

@@ -12,7 +12,7 @@ use serde::Deserialize;
 use crate::{conversations::{db_error, forbidden, not_found}, state::AppState, webhook::trace_id_from};
 
 pub fn routes(cfg: &mut web::ServiceConfig) {
-    cfg.service(send_reply).service(retry_reply).service(confirm_reply);
+    cfg.service(send_reply).service(retry_reply).service(confirm_reply).service(dismiss_reply);
 }
 
 #[derive(Deserialize)]
@@ -104,6 +104,17 @@ async fn confirm_reply(state: web::Data<AppState>, path: web::Path<i64>, q: web:
     };
     let result = common::timing::pg(outbound::confirm_sent(&state.pg, &scope, path.into_inner())).await;
     change_answer(&state, "reply.confirm_sent", result)
+}
+
+/// For a `failed` or `unknown` reply the agent has dealt with, e.g. by calling the customer.
+#[post("/messages/{id}/dismiss")]
+async fn dismiss_reply(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
+    let scope = match state.scope(q.channels.as_deref()) {
+        Ok(s) => s,
+        Err(e) => return forbidden(e),
+    };
+    let result = common::timing::pg(outbound::dismiss(&state.pg, &scope, path.into_inner())).await;
+    change_answer(&state, "reply.dismiss", result)
 }
 
 fn change_answer(state: &AppState, stage: &'static str, result: Result<ReplyChange, sqlx::Error>) -> HttpResponse {

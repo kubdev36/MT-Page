@@ -2,14 +2,18 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessagesSquare } from "lucide-react";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ChatPanel } from "@/components/inbox/ChatPanel";
 import { ConversationList } from "@/components/inbox/ConversationList";
 import { CustomerPanel } from "@/components/inbox/CustomerPanel";
 import { type QuickFilter, SideBar } from "@/components/inbox/SideBar";
 import { TopNav } from "@/components/inbox/TopNav";
-import { api, CHANNELS, convKey, sortConversations } from "@/lib/api";
-import { applyRead, flattenConversations, qk, useRealtime } from "@/lib/realtime";
+import { alertNewMessage } from "@/lib/alerts";
+import { api, CHANNELS, type ConversationDto, convKey, type MessageDto, needsAttention, sortConversations } from "@/lib/api";
+import { applyRead, flattenConversations, qk, resync, useRealtime } from "@/lib/realtime";
+import { useUnsaved } from "@/lib/replies";
+
+const TITLE = "MTMPage POC";
 
 const onVisibility = (changed: () => void) => {
   document.addEventListener("visibilitychange", changed);
@@ -18,9 +22,15 @@ const onVisibility = (changed: () => void) => {
 
 export default function InboxPage() {
   const qc = useQueryClient();
-  const { status, lastEventAt } = useRealtime();
-  // Keyed by channel + external id, not DB id, so the selection survives the provisional -> stored id switch.
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  // As it was when selected: a search result may not be in the loaded list.
+  const [selection, setSelection] = useState<ConversationDto | null>(null);
+  // Channel + external id, not DB id, so the selection survives the provisional -> stored id switch.
+  const selectedKey = selection && convKey(selection);
+  const [goTo, setGoTo] = useState<{ messageKey: string } | null>(null);
+  const tabVisible = useSyncExternalStore(onVisibility, () => !document.hidden, () => false);
+  const { status, lastEventAt } = useRealtime((m: MessageDto) => {
+    if (!tabVisible || convKey(m) !== selectedKey) alertNewMessage();
+  });
   const [channel, setChannel] = useState("all");
   const [filter, setFilter] = useState<QuickFilter>("all");
 
@@ -36,29 +46,49 @@ export default function InboxPage() {
     mutationFn: api.markRead,
     onSuccess: (conv) => {
       applyRead(qc, conv);
+      // Also when it is not in the loaded list.
+      setSelection((s) => (s?.id === conv.id ? { ...s, unreadCount: conv.unreadCount } : s));
+      qc.invalidateQueries({ queryKey: ["search"] });
       qc.invalidateQueries({ queryKey: qk.unreadCount });
     },
   });
 
   const all = useMemo(() => flattenConversations(conversations.data), [conversations.data]);
-  const items = useMemo(
-    () =>
-      sortConversations(all).filter(
-        (c) => (channel === "all" || c.channelId === channel) && (filter === "all" || c.unreadCount > 0),
-      ),
-    [all, channel, filter],
+  // Replies the platform did not take, and those our server did not.
+  const undelivered = useQuery({ queryKey: qk.undelivered, queryFn: api.undelivered });
+  const unsaved = useUnsaved();
+  const attention = useMemo(() => {
+    const local = [...unsaved.values()].filter((u) => needsAttention(u.message.delivery)).map((u) => u.conversation);
+    return new Map([...(undelivered.data?.items ?? []), ...local].map((c) => [convKey(c), c]));
+  }, [undelivered.data, unsaved]);
+  const attentionKeys = useMemo(() => new Set(attention.keys()), [attention]);
+
+  // The open conversation stays in a filtered list although reading it or resending ends the reason for it.
+  const accepts = useCallback(
+    (c: ConversationDto) =>
+      (channel === "all" || c.channelId === channel) &&
+      (filter === "all" || convKey(c) === selectedKey || (filter === "unread" ? c.unreadCount > 0 : attentionKeys.has(convKey(c)))),
+    [channel, filter, selectedKey, attentionKeys],
   );
-  const selected = all.find((c) => convKey(c) === selectedKey) ?? null;
+  const items = useMemo(() => {
+    const loaded = new Map(all.map((c) => [convKey(c), c]));
+    // Those may be far down the paged list.
+    const older = filter === "undelivered" ? [...attention.values()].filter((c) => !loaded.has(convKey(c))) : [];
+    return sortConversations([...all, ...older]).filter(accepts);
+  }, [all, filter, attention, accepts]);
+  const selected = all.find((c) => convKey(c) === selectedKey) ?? selection;
   // Opening a conversation reads it, and so does a message that arrives while it is open and the tab is in view.
   // Provisional (negative id): not in PG yet, nothing to mark as read. `updatedAt`: a pending message counts as
   // unread before it is stored, so its stored copy must be marked again although the count stays the same.
-  const tabVisible = useSyncExternalStore(onVisibility, () => !document.hidden, () => false);
   const unreadId = tabVisible && selected && selected.id > 0 && selected.unreadCount > 0 ? selected.id : null;
   const unreadSince = selected?.updatedAt;
   useEffect(() => {
     if (unreadId !== null) markRead(unreadId);
   }, [unreadId, unreadSince, markRead]);
   const unreadConversations = unreadCount.data?.count ?? all.filter((c) => c.unreadCount > 0).length;
+  useEffect(() => {
+    document.title = unreadConversations > 0 ? `(${unreadConversations > 99 ? "99+" : unreadConversations}) ${TITLE}` : TITLE;
+  }, [unreadConversations]);
 
   return (
     <div className="flex h-screen flex-col text-zinc-900">
@@ -74,25 +104,28 @@ export default function InboxPage() {
         <SideBar
           filter={filter}
           onFilter={setFilter}
-          onRefresh={() => {
-            qc.invalidateQueries({ queryKey: qk.conversations });
-            qc.invalidateQueries({ queryKey: ["messages"] });
-            qc.invalidateQueries({ queryKey: qk.unreadCount });
-          }}
+          onRefresh={() => resync(qc)}
+          undelivered={attention.size}
         />
         <ConversationList
           items={items}
+          loaded={all}
+          accepts={accepts}
+          undelivered={attentionKeys}
           isLoading={conversations.isLoading}
           error={conversations.error as Error | null}
-          hasMore={conversations.hasNextPage}
+          hasMore={conversations.hasNextPage && filter !== "undelivered"}
           loadingMore={conversations.isFetchingNextPage}
           onLoadMore={conversations.fetchNextPage}
-          selected={selected?.id ?? null}
-          onSelect={(c) => setSelectedKey(convKey(c))}
+          selected={selectedKey}
+          onSelect={(c, messageKey) => {
+            setSelection(c);
+            setGoTo(messageKey ? { messageKey } : null);
+          }}
         />
         {selected ? (
           <>
-            <ChatPanel key={selected.id} conversation={selected} />
+            <ChatPanel key={selected.id} conversation={selected} goTo={goTo} />
             <CustomerPanel key={`p${selected.id}`} conversation={selected} />
           </>
         ) : (

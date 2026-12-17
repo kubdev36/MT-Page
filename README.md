@@ -33,6 +33,12 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 
 **Đã nhận, đã xem:** nền tảng báo qua webhook thì dòng dưới tin trả lời đổi từ "Đã gửi" sang "Đã nhận", "Đã xem". Zalo chỉ báo khi khách dùng **điện thoại**, nên không thấy "Đã xem" không có nghĩa là khách chưa xem. `start-all.ps1` bật sẵn phần giả lập: sau khi gửi 1 giây thì báo đã nhận, 4 giây thì báo đã xem.
 
+**Tin chưa tới khách:** hội thoại có tin "Gửi lỗi" hoặc "Chưa rõ đã gửi" hiện nhãn đỏ trong danh sách; nút dấu chấm than ở thanh bên lọc riêng các hội thoại này. Nhãn mất khi gửi lại được, hoặc khi nhân viên bấm "Bỏ qua".
+
+**Tìm kiếm:** tìm theo khách và trong toàn bộ nội dung tin, không cần gõ dấu; bấm vào kết quả thì tới đúng tin đó. Từ 3 ký tự trở lên mới tìm trong nội dung tin.
+
+**Tin nháp và âm báo:** chữ, ảnh, file đang soạn được giữ khi chuyển hội thoại, nhưng mất khi tải lại trang. Tin mới ở hội thoại khác có âm báo, bật tắt bằng nút chuông; tên tab hiện số hội thoại chưa đọc.
+
 ## Yêu cầu
 
 Docker Desktop, Rust stable (≥ 1.85, edition 2024), PowerShell hoặc bash. Máy chạy worker cần `ffmpeg` (`winget install Gyan.FFmpeg`) để nghe được tin thoại; thiếu thì mọi thứ khác vẫn chạy, tin thoại chỉ tải về được.

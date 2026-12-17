@@ -434,7 +434,7 @@ pub enum ReplyChange {
 pub async fn retry_failed(pool: &PgPool, channels: &[String], id: i64) -> Result<ReplyChange, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = query_messages!(
-        "UPDATE messages m SET delivery_status = 'sending', delivery_attempts = 0, next_attempt_at = now(),
+        "UPDATE messages m SET delivery_status = 'sending', delivery_attempts = 0, next_attempt_at = now(), delivery_dismissed = FALSE,
              delivery_error = NULL, claimed_by = NULL, claimed_at = NULL, delivery_version = m.delivery_version + 1
          WHERE m.id = $1 AND m.delivery_status IN ('failed', 'unknown') AND m.channel_id = ANY($2)
          RETURNING ",
@@ -457,10 +457,26 @@ pub async fn confirm_sent(pool: &PgPool, channels: &[String], id: i64) -> Result
              next_attempt_at = CASE WHEN p.last THEN NULL ELSE now() END,
              provider_part_ids = m.provider_part_ids || ''::text,
              delivery_attempts = CASE WHEN p.last THEN m.delivery_attempts ELSE 0 END,
-             delivery_error = NULL, delivery_version = m.delivery_version + 1
+             delivery_error = NULL, delivery_dismissed = FALSE, delivery_version = m.delivery_version + 1
          FROM (SELECT cardinality(provider_part_ids) + 1 >= reply_part_count(content, attachments) AS last
                FROM messages WHERE id = $1) p
          WHERE m.id = $1 AND m.delivery_status = 'unknown' AND m.channel_id = ANY($2)
+         RETURNING ",
+        "",
+        id,
+        channels,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    finish_change(tx, row, channels, id).await
+}
+
+/// An agent has dealt with a `failed` or `unknown` reply in another way: it stops asking for attention.
+pub async fn dismiss(pool: &PgPool, channels: &[String], id: i64) -> Result<ReplyChange, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let row = query_messages!(
+        "UPDATE messages m SET delivery_dismissed = TRUE, delivery_version = m.delivery_version + 1
+         WHERE m.id = $1 AND m.delivery_status IN ('failed', 'unknown') AND NOT m.delivery_dismissed AND m.channel_id = ANY($2)
          RETURNING ",
         "",
         id,

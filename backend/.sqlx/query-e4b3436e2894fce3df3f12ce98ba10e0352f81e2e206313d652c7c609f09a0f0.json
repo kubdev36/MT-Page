@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE messages m SET delivery_version = m.delivery_version + 1\n         WHERE m.id IN (SELECT x.id FROM messages x JOIN conversations c ON c.id = x.conversation_id\n                        WHERE c.channel_id = $1 AND c.external_conversation_id = $2 AND x.direction = 'outbound'\n                          AND (x.provider_message_id = ANY($3) OR x.provider_part_ids && $3)\n                        ORDER BY x.id FOR UPDATE OF x)\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id,\n                   CASE WHEN m.delivery_status = 'sent'\n                        THEN message_receipts_of(m.channel_id, m.provider_message_id, m.provider_part_ids)\n                   END AS \"receipts?: sqlx::types::Json<contracts::Receipts>\"",
+  "query": "UPDATE messages m SET delivery_dismissed = TRUE, delivery_version = m.delivery_version + 1\n         WHERE m.id = $1 AND m.delivery_status IN ('failed', 'unknown') AND NOT m.delivery_dismissed AND m.channel_id = ANY($2)\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivery_dismissed, m.delivered_at, m.provider_message_id,\n                   CASE WHEN m.delivery_status = 'sent'\n                        THEN message_receipts_of(m.channel_id, m.provider_message_id, m.provider_part_ids)\n                   END AS \"receipts?: sqlx::types::Json<contracts::Receipts>\"",
   "describe": {
     "columns": [
       {
@@ -193,6 +193,17 @@
       },
       {
         "ordinal": 18,
+        "name": "delivery_dismissed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivery_dismissed"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
         "name": "delivered_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -203,7 +214,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "provider_message_id",
         "type_info": "Text",
         "origin": {
@@ -214,7 +225,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "receipts?: sqlx::types::Json<contracts::Receipts>",
         "type_info": "Jsonb",
         "origin": "Expression"
@@ -222,8 +233,7 @@
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Text",
+        "Int8",
         "TextArray"
       ]
     },
@@ -246,10 +256,11 @@
       false,
       false,
       true,
+      false,
       true,
       true,
       null
     ]
   },
-  "hash": "e908552c11b20c08acfd31b6af395c0c30c902809cfb25aa5c55247f83be6bc5"
+  "hash": "e4b3436e2894fce3df3f12ce98ba10e0352f81e2e206313d652c7c609f09a0f0"
 }

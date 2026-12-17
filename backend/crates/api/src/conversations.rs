@@ -6,9 +6,11 @@ use crate::{read_merge, state::AppState};
 
 const DEFAULT_PAGE: i64 = 50;
 const MAX_PAGE: i64 = 200;
+const MAX_UNDELIVERED: i64 = 100;
+const MAX_SEARCH_CHARS: usize = 100;
 
 pub fn routes(cfg: &mut web::ServiceConfig) {
-    cfg.service(conversations).service(unread_count).service(messages).service(read);
+    cfg.service(conversations).service(unread_count).service(undelivered).service(search).service(messages).service(read);
 }
 
 /// Inbox header counter. The list is paged, so the client cannot count it from what it has loaded.
@@ -21,6 +23,41 @@ async fn unread_count(state: web::Data<AppState>, q: web::Query<ScopeQuery>) -> 
     match read_merge::unread_conversations(&state.pg, &state.pending, &scope).await {
         Ok(count) => HttpResponse::Ok().json(serde_json::json!({ "count": count })),
         Err(e) => db_error("conversations.unread_count", e),
+    }
+}
+
+/// Conversations with a reply that did not reach the customer, wherever they are in the paged list.
+#[get("/conversations/undelivered")]
+async fn undelivered(state: web::Data<AppState>, q: web::Query<ScopeQuery>) -> HttpResponse {
+    let scope = match state.scope(q.channels.as_deref()) {
+        Ok(s) => s,
+        Err(e) => return forbidden(e),
+    };
+    match common::timing::pg(database::read::undelivered_conversations(&state.pg, &scope, MAX_UNDELIVERED)).await {
+        Ok(items) => HttpResponse::Ok().json(serde_json::json!({ "items": items })),
+        Err(e) => db_error("conversations.undelivered", e),
+    }
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    channels: Option<String>,
+    q: String,
+}
+
+/// Stored messages only: one that is still pending is found a moment later.
+#[get("/conversations/search")]
+async fn search(state: web::Data<AppState>, q: web::Query<SearchQuery>) -> HttpResponse {
+    let scope = match state.scope(q.channels.as_deref()) {
+        Ok(s) => s,
+        Err(e) => return forbidden(e),
+    };
+    if q.q.chars().count() > MAX_SEARCH_CHARS {
+        return HttpResponse::BadRequest().json(serde_json::json!({ "error": "the text to search for is too long" }));
+    }
+    match common::timing::pg(database::search::search(&state.pg, &scope, &q.q)).await {
+        Ok(items) => HttpResponse::Ok().json(serde_json::json!({ "items": items })),
+        Err(e) => db_error("conversations.search", e),
     }
 }
 

@@ -1,4 +1,5 @@
 import {
+  ArrowDown,
   Bot,
   Check,
   CheckCheck,
@@ -29,10 +30,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import {
   type ConversationDto,
+  convKey,
   type DeliveryDto,
   FILE_EXTENSIONS,
   IMAGE_TYPES,
@@ -45,7 +47,8 @@ import {
 } from "@/lib/api";
 import { useMessages } from "@/lib/queries";
 import { splitStores } from "@/lib/stores";
-import { confirmSent, type PickedFile, retryReply, sendReply } from "@/lib/replies";
+import { draftOf, publishDrafts, saveDraft } from "@/lib/drafts";
+import { confirmSent, dismissReply, type PickedFile, retryReply, sendReply } from "@/lib/replies";
 import { Avatar } from "./Avatar";
 import { FileBadge, MessageFiles } from "./MessageFiles";
 import { MessageImages, MessageSticker } from "./MessageImages";
@@ -89,22 +92,53 @@ const TAGS: [string, string][] = [
   ["KHÁCH ĐẶT HẸN", "bg-orange-300 text-white"],
 ];
 
-/** Keyed by conversation: switching conversations clears the draft, the quote and the scroll state. */
-export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
+/**
+ * Keyed by conversation: switching starts again at the end, with the draft left there.
+ * `goTo`: a message to show, e.g. a search result. A new object = go there again.
+ */
+export function ChatPanel({ conversation, goTo }: { conversation: ConversationDto; goTo: { messageKey: string } | null }) {
   const { q, messages } = useMessages(conversation.id);
 
   const [bottom, setBottom] = useState<HTMLDivElement | null>(null);
   const newestKey = messages.at(-1)?.messageKey;
   const newestReplyKey = messages.findLast((m) => m.direction === "outbound")?.messageKey;
   const lastSeenKey = messages.findLast((m) => m.delivery?.seenAt)?.messageKey;
+  const atEnd = useRef(true);
+  // The first message that came while the agent was reading older ones: they stay there, and a button tells.
+  const [missedFrom, setMissedFrom] = useState<string | null>(null);
+  const sentHere = messages.at(-1)?.delivery?.version === -1;
   useEffect(() => {
-    // Braces matter: newer browsers return a Promise from scrollIntoView, and an effect must not return one.
-    bottom?.scrollIntoView({ block: "end" });
+    if (atEnd.current || sentHere) {
+      atEnd.current = true;
+      // Braces matter: newer browsers return a Promise from scrollIntoView, and an effect must not return one.
+      bottom?.scrollIntoView({ block: "end" });
+    } else if (newestKey) setMissedFrom((first) => first ?? newestKey);
+    // Only a new message moves the view: not `sentHere`, which changes once the reply is stored.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bottom, newestKey]);
+  const missed = missedFrom === null ? 0 : messages.length - messages.findIndex((m) => m.messageKey === missedFrom);
 
   // Images get their height only once loaded. Stay at the end while they do, unless the agent scrolled up.
-  const atEnd = useRef(true);
   const lastTop = useRef(0);
+  const box = useRef<HTMLDivElement>(null);
+
+  // Older messages come in above: what the agent reads stays in its place. The browser would do it by itself, but not
+  // at the very top, nor when it holds on to the date above the oldest message, which moves.
+  const oldestKey = messages[0]?.messageKey;
+  const oldest = useRef<{ key: string; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const view = box.current;
+    const element = oldestKey && document.getElementById(oldestKey);
+    if (!view || !element) return;
+    const before = oldest.current;
+    const same = before && document.getElementById(before.key);
+    if (same && before.key !== oldestKey) {
+      view.style.overflowAnchor = "none"; // or the browser may move it as well
+      view.scrollTop += same.offsetTop - before.top;
+      requestAnimationFrame(() => (view.style.overflowAnchor = ""));
+    }
+    oldest.current = { key: oldestKey, top: element.offsetTop };
+  }, [oldestKey]);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!content || !bottom) return;
@@ -116,24 +150,28 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
     return () => observer.disconnect();
   }, [content, bottom]);
 
-  const [quoting, setQuoting] = useState<MessageDto | null>(null);
+  const [quoting, setQuoting] = useState<MessageDto | null>(() => draftOf(convKey(conversation)).quoting);
   const stopQuoting = useCallback(() => setQuoting(null), []);
 
   // Going to a quoted message: loads older pages until it is there.
   const [target, setTarget] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
-  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = q;
+  const { isPending, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = q;
   useEffect(() => {
-    if (!target) return;
+    if (goTo) setTarget(goTo.messageKey);
+  }, [goTo]);
+  useEffect(() => {
+    if (!target || isPending) return;
     const element = document.getElementById(target);
     if (element) {
       atEnd.current = false;
-      element.scrollIntoView({ block: "center", behavior: "smooth" });
+      // At once into a conversation just opened: a long way to glide, and its first scroll events are still to come.
+      element.scrollIntoView({ block: "center", behavior: target === goTo?.messageKey ? "instant" : "smooth" });
       setFlash(target);
       setTarget(null);
     } else if (!hasNextPage || isFetchNextPageError) setTarget(null);
     else if (!isFetchingNextPage) void fetchNextPage();
-  }, [target, messages, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+  }, [target, goTo, messages, isPending, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
   useEffect(() => {
     if (!flash) return;
     const timer = setTimeout(() => setFlash(null), 2000);
@@ -164,60 +202,74 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
         </div>
       </header>
 
-      <div
-        onScroll={(e) => {
-          const box = e.currentTarget;
-          // A growing image also fires scroll events, away from the end: only moving up means the agent left it.
-          if (box.scrollHeight - box.scrollTop - box.clientHeight < 80) atEnd.current = true;
-          else if (box.scrollTop < lastTop.current) atEnd.current = false;
-          lastTop.current = box.scrollTop;
-        }}
-        className="min-h-0 flex-1 overflow-y-auto px-5 py-3"
-      >
-        <div ref={setContent}>
-          {q.hasNextPage && (
-            <div className="mb-3 text-center">
-              <button
-                onClick={() => q.fetchNextPage()}
-                disabled={q.isFetchingNextPage}
-                className="rounded-full bg-white px-4 py-1.5 text-xs font-medium text-[#3b6fcf] shadow-sm hover:bg-blue-50 disabled:opacity-50"
-              >
-                {q.isFetchingNextPage ? "Đang tải…" : "Xem tin nhắn cũ hơn"}
-              </button>
-            </div>
-          )}
-          {q.isLoading && <p className="py-8 text-center text-xs text-slate-500">Đang tải tin nhắn…</p>}
-          {q.error && <p className="py-8 text-center text-xs text-red-600">Lỗi: {(q.error as Error).message}</p>}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={box}
+          onScroll={(e) => {
+            const box = e.currentTarget;
+            // A growing image also fires scroll events, away from the end: only moving up means the agent left it.
+            if (box.scrollHeight - box.scrollTop - box.clientHeight < 80) {
+              atEnd.current = true;
+              setMissedFrom(null);
+            } else if (box.scrollTop < lastTop.current) atEnd.current = false;
+            lastTop.current = box.scrollTop;
+          }}
+          className="min-h-0 flex-1 overflow-y-auto px-5 py-3"
+        >
+          <div ref={setContent}>
+            {q.hasNextPage && (
+              <div className="mb-3 text-center">
+                <button
+                  onClick={() => q.fetchNextPage()}
+                  disabled={q.isFetchingNextPage}
+                  className="rounded-full bg-white px-4 py-1.5 text-xs font-medium text-[#3b6fcf] shadow-sm hover:bg-blue-50 disabled:opacity-50"
+                >
+                  {q.isFetchingNextPage ? "Đang tải…" : "Xem tin nhắn cũ hơn"}
+                </button>
+              </div>
+            )}
+            {q.isLoading && <p className="py-8 text-center text-xs text-slate-500">Đang tải tin nhắn…</p>}
+            {q.error && <p className="py-8 text-center text-xs text-red-600">Lỗi: {(q.error as Error).message}</p>}
 
-          {messages.map((m, i) => {
-            const prev = messages[i - 1];
-            const next = messages[i + 1];
-            const newDay = !prev || new Date(prev.sentAt).toDateString() !== new Date(m.sentAt).toDateString();
-            const firstOfGroup = newDay || !sameGroup(prev, m);
-            const lastOfGroup = !next || !sameGroup(m, next);
-            return (
-              <Fragment key={m.messageKey}>
-                {newDay && (
-                  <div className="my-3 flex justify-center">
-                    <span className="rounded-full bg-slate-400/60 px-3 py-0.5 text-[11px] text-white">{dayLabel(m.sentAt)}</span>
-                  </div>
-                )}
-                <Bubble
-                  message={m}
-                  conversation={conversation}
-                  first={firstOfGroup}
-                  last={lastOfGroup}
-                  showDelivery={m.messageKey === newestReplyKey || m.messageKey === lastSeenKey}
-                  quoted={m.quote && findQuoted(m.quote, messages)}
-                  flash={m.messageKey === flash}
-                  onQuote={() => setQuoting(m)}
-                  onOpenQuoted={setTarget}
-                />
-              </Fragment>
-            );
-          })}
-          <div ref={setBottom} />
+            {messages.map((m, i) => {
+              const prev = messages[i - 1];
+              const next = messages[i + 1];
+              const newDay = !prev || new Date(prev.sentAt).toDateString() !== new Date(m.sentAt).toDateString();
+              const firstOfGroup = newDay || !sameGroup(prev, m);
+              const lastOfGroup = !next || !sameGroup(m, next);
+              return (
+                <Fragment key={m.messageKey}>
+                  {newDay && (
+                    <div className="my-3 flex justify-center">
+                      <span className="rounded-full bg-slate-400/60 px-3 py-0.5 text-[11px] text-white">{dayLabel(m.sentAt)}</span>
+                    </div>
+                  )}
+                  <Bubble
+                    message={m}
+                    conversation={conversation}
+                    first={firstOfGroup}
+                    last={lastOfGroup}
+                    showDelivery={m.messageKey === newestReplyKey || m.messageKey === lastSeenKey}
+                    quoted={m.quote && findQuoted(m.quote, messages)}
+                    flash={m.messageKey === flash}
+                    onQuote={() => setQuoting(m)}
+                    onOpenQuoted={setTarget}
+                  />
+                </Fragment>
+              );
+            })}
+            <div ref={setBottom} />
+          </div>
         </div>
+        {missed > 0 && (
+          <button
+            onClick={() => bottom?.scrollIntoView({ block: "end", behavior: "smooth" })}
+            className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-[#0068ff] px-4 py-2 text-sm font-medium text-white shadow-lg hover:bg-[#0057d6]"
+          >
+            <ArrowDown className="size-4" />
+            {missed > 1 ? `Có ${missed} tin mới` : "Có tin mới"}
+          </button>
+        )}
       </div>
 
       <div className="shrink-0 bg-slate-100">
@@ -367,20 +419,33 @@ function Bubble({
           <button onClick={() => confirmSent(qc, conversation, m)} className="font-medium hover:underline">
             Đánh dấu đã gửi
           </button>
+          <DismissButton message={m} onClick={() => dismissReply(qc, conversation, m)} />
         </div>
       ) : failed ? (
-        <button
-          onClick={() => retryReply(qc, conversation, m)}
-          title={delivery?.error ?? undefined}
-          className="mt-1 mr-10 ml-auto flex items-center gap-1 text-xs text-red-600 hover:underline"
-        >
-          <CircleAlert className="size-3" />
-          Gửi lỗi · Thử lại
-        </button>
+        <div title={delivery?.error ?? undefined} className="mt-1 mr-10 flex items-center justify-end gap-2 text-xs text-red-600">
+          <span className="flex items-center gap-1">
+            <CircleAlert className="size-3" />
+            Gửi lỗi
+          </span>
+          <button onClick={() => retryReply(qc, conversation, m)} className="font-medium hover:underline">
+            Thử lại
+          </button>
+          <DismissButton message={m} onClick={() => dismissReply(qc, conversation, m)} />
+        </div>
       ) : (
         showDelivery && delivery && <DeliveryLine delivery={delivery} />
       )}
     </div>
+  );
+}
+
+/** The conversation is marked in the list until the reply is sent or the agent says it needs nothing more. */
+function DismissButton({ message: m, onClick }: { message: MessageDto; onClick: () => void }) {
+  if (m.delivery?.dismissed) return <span className="text-slate-500">Đã bỏ qua</span>;
+  return (
+    <button onClick={onClick} title={m.id == null ? "Xóa tin này, không gửi nữa" : "Không nhắc tin này nữa"} className="text-slate-600 hover:underline">
+      Bỏ qua
+    </button>
   );
 }
 
@@ -470,8 +535,11 @@ function Composer({
   onQuoteDone: () => void;
 }) {
   const qc = useQueryClient();
-  const [text, setText] = useState("");
-  const [picked, setPicked] = useState<PickedFile[]>([]);
+  const key = convKey(conversation);
+  const [text, setText] = useState(() => draftOf(key).text);
+  const [picked, setPicked] = useState<PickedFile[]>(() => draftOf(key).picked);
+  useEffect(() => saveDraft(key, { text, picked, quoting }), [key, text, picked, quoting]);
+  useEffect(() => publishDrafts, []);
   const [notice, setNotice] = useState<string | null>(null);
   const [panel, setPanel] = useState<"stickers" | "stores" | null>(null);
   const closePanel = useCallback(() => setPanel(null), []);

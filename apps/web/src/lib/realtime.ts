@@ -9,6 +9,7 @@ import {
   isNewer,
   messagePreview,
   type MessageDto,
+  needsAttention,
   type Page,
   provisionalId,
   type RealtimeEvent,
@@ -21,6 +22,7 @@ export const qk = {
   conversations: ["conversations"] as const,
   messages: (id: number) => ["messages", id] as const,
   unreadCount: ["unread-count"] as const,
+  undelivered: ["undelivered"] as const,
 };
 
 /** Refetch the unread counter at most once per second: under load every event would otherwise trigger a request. */
@@ -31,6 +33,21 @@ export function refreshUnreadCount(qc: QueryClient) {
     unreadTimer = undefined;
     qc.invalidateQueries({ queryKey: qk.unreadCount });
   }, 1000);
+}
+
+/** Same for the conversations with an undelivered reply. */
+let undeliveredTimer: ReturnType<typeof setTimeout> | undefined;
+function refreshUndelivered(qc: QueryClient) {
+  undeliveredTimer ??= setTimeout(() => {
+    undeliveredTimer = undefined;
+    qc.invalidateQueries({ queryKey: qk.undelivered });
+  }, 1000);
+}
+
+/** Does this change of a reply add its conversation to the undelivered ones, or may it remove it? */
+function touchesUndelivered(qc: QueryClient, m: MessageDto) {
+  const listed = qc.getQueryData<{ items: ConversationDto[] }>(qk.undelivered)?.items ?? [];
+  return needsAttention(m.delivery) || listed.some((c) => c.id === m.conversationId);
 }
 
 export type ConversationPages = InfiniteData<Page<ConversationDto>>;
@@ -86,16 +103,28 @@ export function applyRead(qc: QueryClient, conv: ConversationDto) {
  * a message backwards (any order is fine); after a reconnect or `resync` we refetch over REST, because Redis
  * Pub/Sub does not replay what was missed.
  */
-export function useRealtime() {
+export function useRealtime(onInbound: (message: MessageDto) => void) {
   const qc = useQueryClient();
   const [status, setStatus] = useState<WsStatus>("connecting");
   const [lastEventAt, setLastEventAt] = useState<number | null>(null);
   const attempt = useRef(0);
+  const inbound = useRef(onInbound);
+  useEffect(() => {
+    inbound.current = onInbound;
+  });
 
   useEffect(() => {
     let ws: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let closed = false;
+    // A message comes twice, pending and then stored, but is new once.
+    const known = new Set<string>();
+    const isNew = (m: MessageDto) => {
+      if (m.direction !== "inbound" || known.has(m.messageKey)) return false;
+      if (known.size >= 2000) known.clear();
+      known.add(m.messageKey);
+      return true;
+    };
 
     const connect = () => {
       setStatus(attempt.current === 0 ? "connecting" : "reconnecting");
@@ -110,10 +139,13 @@ export function useRealtime() {
         setLastEventAt(Date.now());
         if (ev.type === "message.persisted") applyMessage(qc, ev.message, ev.conversation);
         else if (ev.type === "message.pending") applyPending(qc, ev.message);
-        if (ev.type === "message.persisted" || ev.type === "message.pending") refreshUnreadCount(qc);
-        else if (ev.type === "message.updated" && ev.message.conversationId != null)
+        if (ev.type === "message.persisted" || ev.type === "message.pending") {
+          refreshUnreadCount(qc);
+          if (isNew(ev.message)) inbound.current(ev.message);
+        } else if (ev.type === "message.updated" && ev.message.conversationId != null) {
           upsertTimeline(qc, ev.message.conversationId, ev.message);
-        else if (ev.type === "resync") resync(qc);
+          if (touchesUndelivered(qc, ev.message)) refreshUndelivered(qc);
+        } else if (ev.type === "resync") resync(qc);
       };
       ws.onclose = () => {
         if (closed) return;
@@ -134,9 +166,10 @@ export function useRealtime() {
   return { status, lastEventAt };
 }
 
-function resync(qc: QueryClient) {
+export function resync(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: qk.conversations });
   qc.invalidateQueries({ queryKey: qk.unreadCount });
+  qc.invalidateQueries({ queryKey: qk.undelivered });
   qc.invalidateQueries({ queryKey: ["messages"] });
 }
 

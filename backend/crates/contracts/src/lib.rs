@@ -372,6 +372,9 @@ pub struct DeliveryDto {
     /// +1 on every change; clients keep the highest version (events may arrive out of order).
     pub version: i32,
     pub error: Option<String>,
+    /// `failed` or `unknown`, and an agent has dealt with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dismissed: bool,
     pub delivered_at: Option<DateTime<Utc>>,
     pub provider_message_id: Option<String>,
     #[serde(flatten)]
@@ -460,6 +463,22 @@ pub struct ConversationDto {
     pub last_message_preview: Option<String>,
     pub unread_count: i32,
     pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub conversation: ConversationDto,
+    /// The newest message that matches. `None` = only the customer matches.
+    pub message: Option<MatchedMessage>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchedMessage {
+    pub message_key: String,
+    pub content: String,
+    pub sent_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id,\n                   CASE WHEN m.delivery_status = 'sent'\n                        THEN message_receipts_of(m.channel_id, m.provider_message_id, m.provider_part_ids)\n                   END AS \"receipts?: sqlx::types::Json<contracts::Receipts>\" FROM messages m WHERE m.id = $1 AND m.direction = 'outbound' AND m.channel_id = ANY($2)",
+  "query": "UPDATE messages m SET\n             delivery_status = CASE WHEN p.last THEN 'sent' ELSE 'sending' END,\n             delivered_at = CASE WHEN p.last THEN now() END,\n             next_attempt_at = CASE WHEN p.last THEN NULL ELSE now() END,\n             provider_message_id = COALESCE(m.provider_message_id, NULLIF($3, '')),\n             provider_part_ids = m.provider_part_ids || $3::text,\n             delivery_attempts = CASE WHEN p.last THEN m.delivery_attempts ELSE 0 END,\n             send_started_at = NULL, delivery_checks = 0, delivery_error = NULL,\n             claimed_by = NULL, claimed_at = NULL, delivery_version = m.delivery_version + 1\n         FROM (SELECT cardinality(provider_part_ids) + 1 >= reply_part_count(content, attachments) AS last\n               FROM messages WHERE id = $1) p\n         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivery_dismissed, m.delivered_at, m.provider_message_id,\n                   CASE WHEN m.delivery_status = 'sent'\n                        THEN message_receipts_of(m.channel_id, m.provider_message_id, m.provider_part_ids)\n                   END AS \"receipts?: sqlx::types::Json<contracts::Receipts>\"",
   "describe": {
     "columns": [
       {
@@ -193,6 +193,17 @@
       },
       {
         "ordinal": 18,
+        "name": "delivery_dismissed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivery_dismissed"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
         "name": "delivered_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -203,7 +214,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "provider_message_id",
         "type_info": "Text",
         "origin": {
@@ -214,7 +225,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "receipts?: sqlx::types::Json<contracts::Receipts>",
         "type_info": "Jsonb",
         "origin": "Expression"
@@ -223,7 +234,8 @@
     "parameters": {
       "Left": [
         "Int8",
-        "TextArray"
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -245,10 +257,11 @@
       false,
       false,
       true,
+      false,
       true,
       true,
       null
     ]
   },
-  "hash": "cc54a1ab3deda8acdc6a3c3f3a5cf67084b73d399c29fc22f13c8a6fbd535193"
+  "hash": "f579622f1bbd06bf89e7dd745cbfbd7c3e54c78b53298c250f259dc3b414ca5f"
 }

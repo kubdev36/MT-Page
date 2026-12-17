@@ -1,0 +1,107 @@
+//! Search by customer and by message text, without accents or case (ADR-022).
+
+use std::collections::HashMap;
+
+use contracts::{ConversationDto, MatchedMessage, SearchHit, message_key};
+use sqlx::PgPool;
+
+/// A trigram index cannot help with less, and such a text would match nearly every message.
+pub const MIN_MESSAGE_CHARS: usize = 3;
+const MAX_CUSTOMERS: i64 = 20;
+/// Only the newest matching messages are looked at, so a very common word stays cheap.
+const MAX_MESSAGES: i64 = 500;
+const MAX_CONVERSATIONS: usize = 50;
+
+/// Matching customers first, then the conversations with the newest matching messages.
+pub async fn search(pool: &PgPool, channels: &[String], text: &str) -> Result<Vec<SearchHit>, sqlx::Error> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pattern = escape_like(text);
+    let mut tx = pool.begin().await?;
+    // The right plan depends on how common the text is, so a plan made for any text is not good enough.
+    sqlx::raw_sql("SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL statement_timeout = '3s'").execute(&mut *tx).await?;
+
+    let customers: Vec<ConversationDto> = select_conversations!(
+        " WHERE c.channel_id = ANY($1) AND search_text(cu.external_customer_id) LIKE '%' || search_text($2) || '%'
+          ORDER BY c.last_message_at DESC NULLS LAST, c.id DESC
+          LIMIT $3",
+        channels,
+        pattern,
+        MAX_CUSTOMERS,
+    )
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .map(Into::into)
+    .collect();
+
+    let mut matched: HashMap<i64, MatchedMessage> = HashMap::new();
+    let mut order = Vec::new();
+    if text.chars().count() >= MIN_MESSAGE_CHARS {
+        let rows = sqlx::query!(
+            "SELECT conversation_id, channel_id, external_message_id, content, sent_at FROM messages
+             WHERE channel_id = ANY($1) AND search_text(content) LIKE '%' || search_text($2) || '%'
+             ORDER BY id DESC
+             LIMIT $3",
+            channels,
+            pattern,
+            MAX_MESSAGES,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for r in rows {
+            matched.entry(r.conversation_id).or_insert_with(|| {
+                order.push(r.conversation_id);
+                MatchedMessage {
+                    message_key: message_key(&r.channel_id, &r.external_message_id),
+                    content: r.content,
+                    sent_at: r.sent_at,
+                }
+            });
+        }
+    }
+
+    let listed: Vec<i64> = customers.iter().map(|c| c.id).collect();
+    order.retain(|id| !listed.contains(id));
+    order.truncate(MAX_CONVERSATIONS.saturating_sub(customers.len()));
+    let mut others: HashMap<i64, ConversationDto> = if order.is_empty() {
+        HashMap::new()
+    } else {
+        select_conversations!(" WHERE c.id = ANY($1)", &order)
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .map(|r| (r.id, r.into()))
+            .collect()
+    };
+    tx.commit().await?;
+
+    let others = order.iter().filter_map(|id| others.remove(id));
+    Ok(customers
+        .into_iter()
+        .chain(others)
+        .map(|conversation| SearchHit { message: matched.remove(&conversation.id), conversation })
+        .collect())
+}
+
+/// `%` and `_` typed by the agent are ordinary characters.
+fn escape_like(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn wildcards_are_escaped() {
+        assert_eq!(super::escape_like(r"50%_a\b"), r"50\%\_a\\b");
+    }
+}

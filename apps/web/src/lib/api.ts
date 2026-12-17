@@ -60,6 +60,8 @@ export type DeliveryDto = {
   receivedAt?: string | null;
   seenAt?: string | null;
   providerMessageId: string | null;
+  /** failed or unknown, and an agent has dealt with it. */
+  dismissed?: boolean;
 };
 
 export type ConversationDto = {
@@ -72,6 +74,12 @@ export type ConversationDto = {
   lastMessagePreview: string | null;
   unreadCount: number;
   updatedAt: string;
+};
+
+/** `message` = the newest message that matches; without it only the customer matches. */
+export type SearchHit = {
+  conversation: ConversationDto;
+  message: { messageKey: string; content: string; sentAt: string } | null;
 };
 
 export type Page<T> = { items: T[]; nextCursor: string | null };
@@ -128,6 +136,10 @@ export const api = {
       `/conversations/${conversationId}/messages?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`,
     ),
   unreadCount: () => http<{ count: number }>(`/conversations/unread-count?${scope()}`),
+  /** Conversations with a reply that did not reach the customer, also those the list has not loaded. */
+  undelivered: () => http<{ items: ConversationDto[] }>(`/conversations/undelivered?${scope()}`),
+  search: (text: string, signal?: AbortSignal) =>
+    http<{ items: SearchHit[] }>(`/conversations/search?${scope()}&q=${encodeURIComponent(text)}`, { signal }),
   markRead: (conversationId: number) =>
     http<ConversationDto>(`/conversations/${conversationId}/read?${scope()}`, { method: "POST" }),
   /** Agent reply. Idempotent on clientMessageId: retry with the same id after any error. */
@@ -154,6 +166,7 @@ export const api = {
   /** An "unknown" reply the agent has seen in the platform's own app. */
   confirmSent: (messageId: number) =>
     http<MessageDto>(`/messages/${messageId}/confirm-sent?${scope()}`, { method: "POST" }),
+  dismissReply: (messageId: number) => http<MessageDto>(`/messages/${messageId}/dismiss?${scope()}`, { method: "POST" }),
 };
 
 /** Same limits as the API (media crate, domain::MAX_ATTACHMENTS). */
@@ -210,6 +223,9 @@ export function sortMessages(list: MessageDto[]): MessageDto[] {
     return t !== 0 ? t : a.externalMessageId.localeCompare(b.externalMessageId);
   });
 }
+
+/** Did not reach the customer, or may not have, and nobody has dealt with it. */
+export const needsAttention = (d: DeliveryDto | undefined) => (d?.status === "failed" || d?.status === "unknown") && !d.dismissed;
 
 /** Conversation identity that survives the provisional -> stored switch. */
 export const convKey = (c: { channelId: string; externalConversationId: string }) => `${c.channelId}:${c.externalConversationId}`;
