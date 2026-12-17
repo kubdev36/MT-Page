@@ -4,7 +4,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 
 ```powershell
 .\scripts\start-all.ps1           # build, migrate, chạy API + worker + nền tảng giả
-.\tests\run-all.ps1               # chạy toàn bộ T01–T30, in bảng PASS/FAIL
+.\tests\run-all.ps1               # chạy toàn bộ T01–T31, in bảng PASS/FAIL
 # Chỉ còn một chế độ xử lý: write-behind (ADR-010)
 .\tests\failure\t02-kill-worker.ps1 -Count 5000   # chạy 1 bài, đổi tham số
 ```
@@ -36,6 +36,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 | `failure/` | T28 `t28-voice.ps1` | Khách gửi tin thoại (AMR), mỗi tin gửi 2 lần, nền tảng sập rồi trả 30 % lỗi: lưu 1 lần, đổi sang MP3 đúng thời lượng, đọc từng phần được. File hỏng hoặc worker không có ffmpeg: giữ nguyên file gốc. Cần `ffmpeg` và `ffprobe` |
 | `failure/` | T29 `t29-quote.ps1` | Trả lời trích dẫn, cả hai chiều. Nhân viên trích dẫn tin của khách khi nền tảng lỗi 30 % và mất 20 % phản hồi: gửi đúng 1 lần, đúng mã tin được trích. Khách trích dẫn tin của nhân viên: hiện đúng từ lúc tin còn pending. Tin gốc về sau vẫn tìm ra; không có tin gốc thì tin vẫn giữ. Qua API kiểu Zalo: mất phản hồi vẫn gửi đúng 1 lần |
 | `failure/` | T30 `t30-receipts.ps1` | Khách đã nhận, đã xem tin trả lời, mỗi sự kiện báo 2 lần: hiện đúng, mỗi thay đổi chỉ một event. Sự kiện tới trước khi worker kịp ghi mã tin: không mất. 40 tin cùng lúc, nền tảng tự báo: tất cả thành đã xem |
+| `failure/` | T31 `t31-unsupported.ps1` | Khách gửi loại tin chưa biết, mỗi tin gửi 2 lần: vẫn lưu 1 lần, hiện "[Tin chưa hỗ trợ]", giữ nguyên dữ liệu gốc, chữ đi kèm không mất. GIF hiện như ảnh. Loại đã biết mà sai dữ liệu vẫn bị từ chối |
 | `load/` | `bench-stages.ps1 [-Rate 100] [-Repeat 1]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
 | `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
 | `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): `notify` (cách cũ), `commit_delay`, `redis_wakeup` (mặc định hiện tại), `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG. Nên dọn `apalis.jobs` trước khi đo |

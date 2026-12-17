@@ -18,11 +18,28 @@ pub struct MockWebhookRequest {
     /// May be empty when there is an attachment.
     pub content: String,
     pub sent_at: DateTime<Utc>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known_or_unsupported")]
     pub attachments: Vec<InboundAttachment>,
     /// The platform's id of the message this one answers.
     #[serde(default)]
     pub quote_message_id: Option<String>,
+}
+
+/// A type we do not know must not lose the customer's message: it becomes [`AttachmentKind::Unsupported`], whatever
+/// its other fields are. A GIF is an image to us.
+fn known_or_unsupported<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<InboundAttachment>, D::Error> {
+    let read = |mut a: serde_json::Value| {
+        let Some(kind) = a.get("type").and_then(|t| t.as_str()).map(str::to_string) else {
+            return serde_json::from_value(a);
+        };
+        if kind == "gif" {
+            a = serde_json::json!({ "type": AttachmentKind::Image, "url": a.get("url") });
+        } else if serde_json::from_value(kind.into()).unwrap_or(AttachmentKind::Unsupported) == AttachmentKind::Unsupported {
+            return Ok(InboundAttachment { kind: AttachmentKind::Unsupported, ..Default::default() });
+        }
+        serde_json::from_value(a)
+    };
+    Vec::<serde_json::Value>::deserialize(d)?.into_iter().map(read).collect::<Result<_, _>>().map_err(serde::de::Error::custom)
 }
 
 /// Body of `POST /webhooks/mock/receipts`: what became of our messages on the customer's phone.
@@ -62,6 +79,8 @@ pub enum AttachmentKind {
     Video,
     /// Voice message, from customers only.
     Audio,
+    /// From customers only: something we cannot show. What it was is in the message's `raw_payload`.
+    Unsupported,
 }
 
 impl AttachmentKind {
@@ -75,6 +94,7 @@ impl AttachmentKind {
             Self::Link => "link",
             Self::Video => "video",
             Self::Audio => "audio",
+            Self::Unsupported => "unsupported",
         }
     }
 }
@@ -115,7 +135,7 @@ pub struct Video {
 pub struct InboundAttachment {
     #[serde(rename = "type")]
     pub kind: AttachmentKind,
-    /// Everything but a location. For a link, the page itself.
+    /// Everything but a location and an unsupported one. For a link, the page itself.
     pub url: Option<String>,
     /// Files only.
     pub name: Option<String>,
@@ -137,7 +157,7 @@ pub struct EnvelopeAttachment {
     pub id: String,
     #[serde(rename = "type")]
     pub kind: AttachmentKind,
-    /// What to download. `None` for a location and for a link without a picture.
+    /// What to download. `None` for a location, for a link without a picture and when unsupported.
     pub source_url: Option<String>,
     /// Always set for a file.
     #[serde(default)]
@@ -184,6 +204,7 @@ pub const STICKER_PREVIEW: &str = "[Sticker]";
 pub const LOCATION_PREVIEW: &str = "[Vị trí]";
 pub const VIDEO_PREVIEW: &str = "[Video]";
 pub const VOICE_PREVIEW: &str = "[Tin thoại]";
+pub const UNSUPPORTED_PREVIEW: &str = "[Tin chưa hỗ trợ]";
 
 /// Conversation list preview. Same rule as the SQL function `message_preview` and the web UI.
 pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
@@ -195,6 +216,7 @@ pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
             AttachmentKind::Location => LOCATION_PREVIEW.to_string(),
             AttachmentKind::Video => VIDEO_PREVIEW.to_string(),
             AttachmentKind::Audio => VOICE_PREVIEW.to_string(),
+            AttachmentKind::Unsupported => UNSUPPORTED_PREVIEW.to_string(),
             AttachmentKind::Link => {
                 let shown = a.link.as_ref().map(|l| l.description.as_ref().unwrap_or(&l.url));
                 format!("[Liên kết] {}", shown.map_or("", String::as_str))
@@ -524,6 +546,31 @@ mod tests {
         let body = r#"{"platform":"mock","channelId":"c","messageId":"m","senderId":"s",
             "conversationId":"v","content":"x","sentAt":"2026-12-08T06:00:00Z","extra":1}"#;
         assert!(serde_json::from_str::<MockWebhookRequest>(body).is_err());
+    }
+
+    #[test]
+    fn unknown_attachments_are_kept_as_unsupported_and_a_gif_is_an_image() {
+        let parse = |attachment: &str| {
+            let body = format!(
+                r#"{{"platform":"mock","channelId":"c","messageId":"m","senderId":"s","conversationId":"v","content":"",
+                "sentAt":"2026-12-08T06:00:00Z","attachments":[{attachment}]}}"#
+            );
+            serde_json::from_str::<MockWebhookRequest>(&body).map(|mut r| r.attachments.remove(0))
+        };
+        let unsupported = InboundAttachment { kind: AttachmentKind::Unsupported, ..Default::default() };
+        for a in [
+            r#"{"type":"business_card","payload":{"phone":"0900"}}"#,
+            r#"{"type":"unsupported","url":"http://x/a"}"#,
+            r#"{"type":""}"#,
+        ] {
+            assert_eq!(parse(a).unwrap(), unsupported, "{a}");
+        }
+        let image = InboundAttachment { url: Some("http://x/a.gif".into()), ..Default::default() };
+        assert_eq!(parse(r#"{"type":"gif","url":"http://x/a.gif","thumbnail":"http://x/a.jpg"}"#).unwrap(), image);
+        // A type we know must still be well formed.
+        for a in [r#"{"url":"http://x/a"}"#, r#"{"type":1}"#, r#"{"type":"image","url":"http://x/a","extra":1}"#, "1"] {
+            assert!(parse(a).is_err(), "{a}");
+        }
     }
 
     #[test]

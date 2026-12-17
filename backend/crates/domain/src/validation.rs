@@ -78,6 +78,7 @@ fn validate_attachment(a: &InboundAttachment) -> Result<(), String> {
         return Err("only a link or a video has a description and a thumbnail".to_string());
     }
     match (a.kind, &a.url, a.coordinates) {
+        (AttachmentKind::Unsupported, ..) => Ok(()),
         (AttachmentKind::Location, None, Some(at)) => {
             if !(-90.0..=90.0).contains(&at.latitude) || !(-180.0..=180.0).contains(&at.longitude) {
                 return Err("coordinates out of range".to_string());

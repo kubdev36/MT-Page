@@ -29,6 +29,8 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 
 **Trích dẫn (cả hai chiều):** bấm mũi tên cạnh một tin để trả lời đúng tin đó; bấm vào khối trích dẫn để tới tin gốc. Zalo chỉ cho trích dẫn kèm tin chữ, nên ảnh và file đi thành tin riêng ngay sau. Chỉ trích dẫn được tin khách đã lưu hoặc tin của ta đã gửi xong.
 
+**Loại tin chưa hỗ trợ** (danh thiếp, loại Zalo thêm sau này): hiện "[Tin chưa hỗ trợ]" để nhân viên biết khách có nhắn. Dữ liệu gốc nằm ở cột `raw_payload`. GIF hiện như ảnh.
+
 **Đã nhận, đã xem:** nền tảng báo qua webhook thì dòng dưới tin trả lời đổi từ "Đã gửi" sang "Đã nhận", "Đã xem". Zalo chỉ báo khi khách dùng **điện thoại**, nên không thấy "Đã xem" không có nghĩa là khách chưa xem. `start-all.ps1` bật sẵn phần giả lập: sau khi gửi 1 giây thì báo đã nhận, 4 giây thì báo đã xem.
 
 ## Yêu cầu
@@ -73,7 +75,7 @@ Tin trả lời có chứa `#reject` sẽ bị nền tảng giả từ chối (4
 | `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, tải hình sticker, chạy API, worker và nền tảng giả ở nền. Log ghi ở `backend\logs\` |
 | `scripts\stop-all.ps1` | Tắt API, worker và nền tảng giả |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
-| `tests\run-all.ps1` | Chạy toàn bộ T01–T30. Xem [tests/README.md](tests/README.md) |
+| `tests\run-all.ps1` | Chạy toàn bộ T01–T31. Xem [tests/README.md](tests/README.md) |
 | `tests\load\bench-stages.ps1` | Đo độ trễ từng chặng và tải PG. Kết quả CSV ở `backend\runs\`. Các script đo khác xem [tests/README.md](tests/README.md) |
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
@@ -204,7 +206,7 @@ POC-MTPAGE/
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify, nền tảng giả, gửi trả lời
 ├── tests/
 │   ├── load/                   # T01, T07, các script đo hiệu năng
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn), T30 (đã nhận, đã xem)
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn), T30 (đã nhận, đã xem), T31 (tin chưa hỗ trợ)
 ├── scripts/                    # start-all, stop-all, reset-db, get-stickers (tải hình sticker của Zalo), get-store-maps (vẽ bản đồ cửa hàng)
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docker-compose.yml

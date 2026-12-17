@@ -103,6 +103,10 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
         );
     }
 
+    for (i, _) in input.attachments.iter().enumerate().filter(|(_, a)| a.kind == AttachmentKind::Unsupported) {
+        // The payload itself is stored in `messages.raw_payload`.
+        tracing::warn!(stage = "webhook.unsupported", trace_id = %trace_id, kind = %raw["attachments"][i]["type"]);
+    }
     let attachments = input
         .attachments
         .into_iter()

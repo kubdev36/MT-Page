@@ -19,7 +19,7 @@ pub(crate) async fn insert_pending(
     let (mut kinds, mut names) = (Vec::new(), Vec::new());
     for (message_id, env) in messages {
         for a in &env.attachments {
-            // A location has nothing to download, nor has a link without a picture.
+            // Nothing to download for a location, a link without a picture or an unsupported one.
             let main = a.source_url.as_ref().map(|url| (a.id.as_str(), url, a.kind));
             let poster_id = a.video.as_ref().and_then(|v| v.poster_id.as_deref());
             let poster = poster_id.zip(a.poster_url.as_ref()).map(|(id, url)| (id, url, AttachmentKind::Image));

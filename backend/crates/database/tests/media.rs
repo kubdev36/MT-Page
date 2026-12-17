@@ -7,7 +7,7 @@ use chrono::Utc;
 use common::AppConfig;
 use contracts::{
     AttachmentDto, AttachmentKind, Coordinates, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, IMAGE_PREVIEW,
-    LOCATION_PREVIEW, Link, MessageEnvelope, STICKER_PREVIEW, VIDEO_PREVIEW, VOICE_PREVIEW, Video,
+    LOCATION_PREVIEW, Link, MessageEnvelope, STICKER_PREVIEW, UNSUPPORTED_PREVIEW, VIDEO_PREVIEW, VOICE_PREVIEW, Video,
 };
 use database::{
     ingest::persist_one,
@@ -168,6 +168,17 @@ async fn files_keep_their_name_and_rust_and_sql_agree_on_previews_and_parts() {
     assert_eq!(conversation.last_message_preview.as_deref(), Some(VOICE_PREVIEW));
     let stored = list_messages(&pool, &scope, conversation.id, None, 10).await.unwrap().unwrap().items.remove(0);
     assert_eq!(stored.attachments, voice.attachment_dtos());
+
+    let media_before = media_count(&pool, &channel).await;
+    let mut unsupported = image_message(&channel, 8, 1);
+    let a = &mut unsupported.attachments[0];
+    (a.kind, a.source_url) = (AttachmentKind::Unsupported, None);
+    persist_batch(&pool, &[unsupported.clone()]).await.unwrap();
+    let conversation = list_conversations(&pool, &scope, None, 10).await.unwrap().items.remove(0);
+    assert_eq!(conversation.last_message_preview.as_deref(), Some(UNSUPPORTED_PREVIEW));
+    let stored = list_messages(&pool, &scope, conversation.id, None, 10).await.unwrap().unwrap().items.remove(0);
+    assert_eq!(stored.attachments, unsupported.attachment_dtos());
+    assert_eq!(media_count(&pool, &channel).await, media_before, "nothing to download");
 
     let (file_id, image_id) = (format!("{channel}-f"), format!("{channel}-i"));
     media::insert_upload(&pool, &file_id, &channel, "application/pdf", 9, Some("a.pdf")).await.unwrap();

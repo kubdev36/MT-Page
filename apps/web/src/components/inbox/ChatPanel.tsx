@@ -53,6 +53,7 @@ import { MessageLink } from "./MessageLink";
 import { MessageLocation, MessageStore } from "./MessageLocation";
 import { canQuote, findQuoted, MessageQuote, QuotedText, quoteOf } from "./MessageQuote";
 import { MessageVideo } from "./MessageVideo";
+import { MessageUnsupported } from "./MessageUnsupported";
 import { MessageVoice } from "./MessageVoice";
 import { StickerPicker } from "./StickerPicker";
 import { StorePicker } from "./StorePicker";
@@ -278,6 +279,7 @@ function Bubble({
   const videos = m.attachments?.filter((a) => a.type === "video") ?? [];
   const voices = m.attachments?.filter((a) => a.type === "audio") ?? [];
   const links = m.attachments?.filter((a) => a.type === "link") ?? [];
+  const unsupported = m.attachments?.filter((a) => a.type === "unsupported") ?? [];
   const hasImages = images.length > 0;
   // The card says it already.
   const onlyTheLink = links.some((a) => a.link?.url === m.content.trim());
@@ -343,6 +345,9 @@ function Bubble({
             <MessageVoice key={a.id} attachment={a} sentAt={m.sentAt} />
           ))}
           {links.map((a) => a.link && <MessageLink key={a.id} attachment={a} link={a.link} sentAt={m.sentAt} />)}
+          {unsupported.map((a) => (
+            <MessageUnsupported key={a.id} sentAt={m.sentAt} />
+          ))}
           {files.length > 0 && <MessageFiles files={files} inbound={inbound} sentAt={m.sentAt} />}
         </div>
         {inbound ? <MessageMeta message={m} onQuote={onQuote} /> : avatar}

@@ -30,7 +30,7 @@ export type QuotedMessage = Pick<MessageDto, "messageKey" | "direction" | "conte
 export type AttachmentDto = {
   id: string;
   /** sticker: in a reply, `id` is Zalo's id of it, see `stickerUrl`. */
-  type: "image" | "file" | "sticker" | "location" | "link" | "video" | "audio";
+  type: "image" | "file" | "sticker" | "location" | "link" | "video" | "audio" | "unsupported";
   /** Files only. */
   name?: string;
   /** Bytes. Files only, when known. */
@@ -185,7 +185,14 @@ export function messagePreview(m: Pick<MessageDto, "content" | "attachments">) {
   if (m.content !== "" || !first) return m.content;
   if (first.type === "file") return `[File] ${first.name ?? ""}`;
   if (first.type === "link") return `[Liên kết] ${first.link?.description ?? first.link?.url ?? ""}`;
-  return { sticker: "[Sticker]", location: "[Vị trí]", video: "[Video]", audio: "[Tin thoại]", image: "[Hình ảnh]" }[first.type];
+  return {
+    sticker: "[Sticker]",
+    location: "[Vị trí]",
+    video: "[Video]",
+    audio: "[Tin thoại]",
+    image: "[Hình ảnh]",
+    unsupported: "[Tin chưa hỗ trợ]",
+  }[first.type];
 }
 
 /** Same order as the backend: last_message_at DESC, id DESC. */
