@@ -93,6 +93,7 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
         raw_payload: raw,
         source: "mock".to_string(),
         attachments,
+        quoted_id: input.quote_message_id,
     };
     let message_id = envelope.external_message_id.clone();
     let channel_id = envelope.channel_id.clone();
@@ -189,6 +190,7 @@ fn pending_dto(e: &MessageEnvelope) -> MessageDto {
         direction: "inbound".to_string(),
         content: e.content.clone(),
         attachments: e.attachment_dtos(),
+        quote: e.quote(),
         sent_at: e.sent_at,
         received_at: e.received_at,
         persisted_at: None,

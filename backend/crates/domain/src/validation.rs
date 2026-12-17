@@ -15,12 +15,13 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
     if input.platform != "mock" {
         return Err(format!("platform must be 'mock', got '{}'", input.platform));
     }
-    for (name, value) in [
+    let ids = [
         ("channelId", &input.channel_id),
         ("messageId", &input.message_id),
         ("senderId", &input.sender_id),
         ("conversationId", &input.conversation_id),
-    ] {
+    ];
+    for (name, value) in ids.into_iter().chain(input.quote_message_id.iter().map(|id| ("quoteMessageId", id))) {
         if value.trim().is_empty() {
             return Err(format!("{name} must not be empty"));
         }
@@ -126,11 +127,14 @@ pub const CLIENT_ID_LEN: std::ops::RangeInclusive<usize> = 8..=64;
 
 /// `Err` is a human-readable reason, returned as HTTP 400.
 pub fn validate_reply(reply: &SendReplyRequest) -> Result<(), String> {
-    let SendReplyRequest { client_message_id, content, attachment_ids, sticker_id } = reply;
+    let SendReplyRequest { client_message_id, content, attachment_ids, sticker_id, quote_message_id } = reply;
     if !CLIENT_ID_LEN.contains(&client_message_id.len())
         || !client_message_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
         return Err("clientMessageId must be 8-64 characters of A-Z, a-z, 0-9, '-' or '_'".to_string());
+    }
+    if quote_message_id.is_some() && (sticker_id.is_some() || !attachment_ids.is_empty()) {
+        return Err("a quote goes with a text only".to_string());
     }
     if let Some(id) = sticker_id {
         // Form only: Zalo refuses an id it does not know.
@@ -170,6 +174,7 @@ mod tests {
                 content: content.into(),
                 attachment_ids: attachments.iter().map(|a| a.to_string()).collect(),
                 sticker_id: sticker.map(Into::into),
+                quote_message_id: None,
             })
         };
         assert!(check("0b8f2c1e-6f1a-4c55-9d3e-1f2a3b4c5d6e", "Dạ shop còn hàng ạ", &[], None).is_ok());
@@ -187,6 +192,20 @@ mod tests {
         for bad in ["", "d90a1f6c2229cb77923", "D90A1F6C2229CB779238", "../../../../../../etc"] {
             assert!(check("abcdefgh", "", &[], Some(bad)).is_err(), "{bad}");
         }
+
+        let quote = |content: &str, attachments: &[&str], sticker: Option<&str>| {
+            validate_reply(&SendReplyRequest {
+                client_message_id: "abcdefgh".into(),
+                content: content.into(),
+                attachment_ids: attachments.iter().map(|a| a.to_string()).collect(),
+                sticker_id: sticker.map(Into::into),
+                quote_message_id: Some(1),
+            })
+        };
+        assert!(quote("Dạ còn ạ", &[], None).is_ok());
+        assert!(quote("", &[], None).is_err());
+        assert!(quote("Dạ còn ạ", &["a"], None).is_err());
+        assert!(quote("", &[], sticker).is_err());
     }
 
     #[test]
@@ -274,6 +293,7 @@ mod tests {
             content: "Shop ơi".into(),
             sent_at: Utc::now(),
             attachments: Vec::new(),
+            quote_message_id: None,
         }
     }
 
@@ -299,5 +319,10 @@ mod tests {
         let mut d = sample();
         d.platform = "zalo".into();
         assert!(validate_inbound(&d, Utc::now()).is_err());
+
+        for (id, ok) in [("m-0", true), ("", false), ("a\nb", false)] {
+            let quoting = MockWebhookRequest { quote_message_id: Some(id.into()), ..sample() };
+            assert_eq!(validate_inbound(&quoting, Utc::now()).is_ok(), ok, "{id:?}");
+        }
     }
 }

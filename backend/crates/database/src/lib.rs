@@ -14,6 +14,7 @@ macro_rules! query_messages {
                        AS "external_conversation_id!",
                    m.external_message_id, m.sender_id, m.direction, m.content,
                    m.attachments AS "attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>",
+                   message_quote(m.conversation_id, m.quoted_id) AS "quote?: sqlx::types::Json<contracts::Quote>",
                    m.sent_at, m.received_at,
                    m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,
                    m.delivery_error, m.delivered_at, m.provider_message_id"#

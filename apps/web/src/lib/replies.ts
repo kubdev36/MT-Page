@@ -1,7 +1,7 @@
 "use client";
 
 import type { QueryClient } from "@tanstack/react-query";
-import { api, type ConversationDto, HttpError, type MessageDto } from "./api";
+import { api, type ConversationDto, HttpError, type MessageDto, type QuoteDto } from "./api";
 import { upsertTimeline } from "./realtime";
 
 const CLIENT_RETRIES = 4;
@@ -22,11 +22,11 @@ const queues = new Map<number, Promise<void>>();
 export async function sendReply(
   qc: QueryClient,
   conversation: ConversationDto,
-  { content = "", files = [], stickerId }: { content?: string; files?: PickedFile[]; stickerId?: string },
+  { content = "", files = [], stickerId, quote }: { content?: string; files?: PickedFile[]; stickerId?: string; quote?: QuoteDto },
   clientMessageId: string = crypto.randomUUID(),
 ) {
   if (files.length > 0) unsentFiles.set(clientMessageId, files);
-  const local = localReply(conversation, clientMessageId, content, stickerId);
+  const local = localReply(conversation, clientMessageId, content, stickerId, quote);
   upsertTimeline(qc, conversation.id, local);
 
   const turn = (queues.get(conversation.id) ?? Promise.resolve()).then(() =>
@@ -45,7 +45,7 @@ async function storeReply(qc: QueryClient, conversation: ConversationDto, local:
     try {
       const ids: string[] = [];
       for (const f of files) ids.push((f.id ??= (await api.upload(conversation.id, f.file, f.type)).id));
-      const stored = await api.sendReply(conversation.id, clientMessageId, local.content, ids, stickerId);
+      const stored = await api.sendReply(conversation.id, clientMessageId, local.content, ids, stickerId, local.quote?.message?.id);
       upsertTimeline(qc, conversation.id, stored);
       unsentFiles.delete(clientMessageId);
       for (const f of files) URL.revokeObjectURL(f.url);
@@ -69,7 +69,7 @@ export async function retryReply(qc: QueryClient, conversation: ConversationDto,
   if (m.id == null) {
     const clientMessageId = m.externalMessageId.replace(/^out-/, "");
     const files = unsentFiles.get(clientMessageId);
-    await sendReply(qc, conversation, { content: m.content, files, stickerId: stickerOf(m) }, clientMessageId);
+    await sendReply(qc, conversation, { content: m.content, files, stickerId: stickerOf(m), quote: m.quote }, clientMessageId);
     return;
   }
   try {
@@ -90,7 +90,7 @@ export async function confirmSent(qc: QueryClient, conversation: ConversationDto
 
 const stickerOf = (m: MessageDto) => m.attachments?.find((a) => a.type === "sticker")?.id;
 
-function localReply(c: ConversationDto, clientMessageId: string, content: string, stickerId?: string): MessageDto {
+function localReply(c: ConversationDto, clientMessageId: string, content: string, stickerId?: string, quote?: QuoteDto): MessageDto {
   const files = unsentFiles.get(clientMessageId) ?? [];
   const now = new Date().toISOString();
   const externalMessageId = `out-${clientMessageId}`;
@@ -112,6 +112,7 @@ function localReply(c: ConversationDto, clientMessageId: string, content: string
           localUrl: f.url,
           ...(f.type === "file" && { name: f.file.name, size: f.file.size }),
         })),
+    quote,
     sentAt: now,
     receivedAt: now,
     persistedAt: null,

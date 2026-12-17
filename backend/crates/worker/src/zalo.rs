@@ -65,6 +65,14 @@ pub enum Uploaded {
     Sticker(String),
 }
 
+#[derive(Default)]
+pub struct OutMessage<'a> {
+    pub text: &'a str,
+    pub with: Option<&'a Uploaded>,
+    /// Zalo's id of the message to quote. The docs have it with a text only.
+    pub quote: Option<&'a str>,
+}
+
 pub struct ZaloApi {
     http: reqwest::Client,
     base: String,
@@ -102,8 +110,8 @@ impl ZaloApi {
     }
 
     /// Returns Zalo's message id.
-    pub async fn send(&self, oa: &str, user: &str, text: &str, with: Option<&Uploaded>) -> Result<String, ZaloError> {
-        let body = message_body(user, text, with);
+    pub async fn send(&self, oa: &str, user: &str, message: &OutMessage<'_>) -> Result<String, ZaloError> {
+        let body = message_body(user, message);
         let data = self.call(oa, self.http.post(format!("{}/v3.0/oa/message/cs", self.base)).json(&body)).await?;
         // "Success" without an id is not proof enough to call it sent.
         string(&data["message_id"]).ok_or_else(|| ZaloError::Unknown("Zalo trả lời thiếu mã tin nhắn".into()))
@@ -184,8 +192,11 @@ impl ZaloApi {
     }
 }
 
-fn message_body(user: &str, text: &str, with: Option<&Uploaded>) -> Value {
+fn message_body(user: &str, &OutMessage { text, with, quote }: &OutMessage<'_>) -> Value {
     let mut message = json!({});
+    if let Some(id) = quote {
+        message["quote_message_id"] = json!(id);
+    }
     if !text.is_empty() {
         message["text"] = json!(text);
     }
@@ -333,15 +344,18 @@ mod tests {
     #[test]
     fn body_has_one_image_and_its_caption() {
         let image = Uploaded::Image("att".into());
-        let b = message_body("u1", "Dạ đây ạ", Some(&image));
+        let body = |text: &str, with: Option<&Uploaded>| message_body("u1", &OutMessage { text, with, quote: None });
+        let b = body("Dạ đây ạ", Some(&image));
         assert_eq!(b["recipient"]["user_id"], "u1");
         assert_eq!(b["message"]["text"], "Dạ đây ạ");
         assert_eq!(b["message"]["attachment"]["payload"]["elements"][0]["attachment_id"], "att");
-        assert!(message_body("u1", "", Some(&image))["message"].get("text").is_none());
-        assert!(message_body("u1", "hi", None)["message"].get("attachment").is_none());
-        let file = message_body("u1", "", Some(&Uploaded::File("tok".into())));
+        assert!(body("", Some(&image))["message"].get("text").is_none());
+        assert!(body("hi", None)["message"].get("attachment").is_none());
+        let quoting = message_body("u1", &OutMessage { text: "hi", quote: Some("m1"), ..Default::default() });
+        assert_eq!(quoting["message"], json!({ "text": "hi", "quote_message_id": "m1" }));
+        let file = body("", Some(&Uploaded::File("tok".into())));
         assert_eq!(file["message"], json!({ "attachment": { "type": "file", "payload": { "token": "tok" } } }));
-        let sticker = message_body("u1", "", Some(&Uploaded::Sticker("stk".into())));
+        let sticker = body("", Some(&Uploaded::Sticker("stk".into())));
         assert_eq!(sticker["message"]["attachment"]["payload"]["elements"], json!([{ "media_type": "sticker", "attachment_id": "stk" }]));
     }
 

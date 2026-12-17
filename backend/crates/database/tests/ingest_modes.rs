@@ -32,6 +32,7 @@ fn env(run: &str, n: u32, sent_at: DateTime<Utc>) -> MessageEnvelope {
         raw_payload: serde_json::json!({ "n": n }),
         source: "test".into(),
         attachments: Vec::new(),
+        quoted_id: None,
     }
 }
 

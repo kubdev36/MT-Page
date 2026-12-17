@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,\n                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at, attachments)\n         SELECT ch, ext, conv, sender, 'inbound', content, sent, received, source, trace, raw, picked, att\n         FROM UNNEST($1::text[], $2::text[], $3::int8[], $4::text[], $5::text[],\n                     $6::timestamptz[], $7::timestamptz[], $8::text[], $9::text[], $10::jsonb[],\n                     $11::timestamptz[], $12::jsonb[])\n              AS t(ch, ext, conv, sender, content, sent, received, source, trace, raw, picked, att)\n         ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING\n         RETURNING id, channel_id, external_message_id, persisted_at",
+  "query": "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,\n                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at, attachments,\n                               quoted_id)\n         SELECT ch, ext, conv, sender, 'inbound', content, sent, received, source, trace, raw, picked, att, quoted\n         FROM UNNEST($1::text[], $2::text[], $3::int8[], $4::text[], $5::text[],\n                     $6::timestamptz[], $7::timestamptz[], $8::text[], $9::text[], $10::jsonb[],\n                     $11::timestamptz[], $12::jsonb[], $13::text[])\n              AS t(ch, ext, conv, sender, content, sent, received, source, trace, raw, picked, att, quoted)\n         ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING\n         RETURNING id, channel_id, external_message_id, persisted_at",
   "describe": {
     "columns": [
       {
@@ -61,7 +61,8 @@
         "TextArray",
         "JsonbArray",
         "TimestamptzArray",
-        "JsonbArray"
+        "JsonbArray",
+        "TextArray"
       ]
     },
     "nullable": [
@@ -71,5 +72,5 @@
       false
     ]
   },
-  "hash": "595be9ac62754289b509871aeeab2ebbdf93b7a48ed11e34082c534484eb10d7"
+  "hash": "18c7cb7f53bb30f48e947b9104604bf5645c5a36a8a6dd6571e9f2d032c98fd7"
 }

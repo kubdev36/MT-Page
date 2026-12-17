@@ -27,6 +27,8 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 
 **Tin thoại (chỉ chiều nhận):** Zalo gửi file AMR, trình duyệt không phát được, nên worker đổi sang MP3 bằng ffmpeg khi tải về. Không đổi được thì giữ file gốc để tải. Tối đa 5 MB. Zalo không cho OA gửi tin thoại.
 
+**Trích dẫn (cả hai chiều):** bấm mũi tên cạnh một tin để trả lời đúng tin đó; bấm vào khối trích dẫn để tới tin gốc. Zalo chỉ cho trích dẫn kèm tin chữ, nên ảnh và file đi thành tin riêng ngay sau. Chỉ trích dẫn được tin khách đã lưu hoặc tin của ta đã gửi xong.
+
 ## Yêu cầu
 
 Docker Desktop, Rust stable (≥ 1.85, edition 2024), PowerShell hoặc bash. Máy chạy worker cần `ffmpeg` (`winget install Gyan.FFmpeg`) để nghe được tin thoại; thiếu thì mọi thứ khác vẫn chạy, tin thoại chỉ tải về được.
@@ -69,7 +71,7 @@ Tin trả lời có chứa `#reject` sẽ bị nền tảng giả từ chối (4
 | `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, tải hình sticker, chạy API, worker và nền tảng giả ở nền. Log ghi ở `backend\logs\` |
 | `scripts\stop-all.ps1` | Tắt API, worker và nền tảng giả |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
-| `tests\run-all.ps1` | Chạy toàn bộ T01–T28. Xem [tests/README.md](tests/README.md) |
+| `tests\run-all.ps1` | Chạy toàn bộ T01–T29. Xem [tests/README.md](tests/README.md) |
 | `tests\load\bench-stages.ps1` | Đo độ trễ từng chặng và tải PG. Kết quả CSV ở `backend\runs\`. Các script đo khác xem [tests/README.md](tests/README.md) |
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
@@ -83,7 +85,7 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 | `GET /conversations/unread-count?channels=` | Số hội thoại có tin chưa đọc (gồm cả hội thoại chỉ đang có tin pending), cho bộ đếm trên thanh trên cùng |
 | `GET /conversations/{id}/messages?before=&limit=` | Lịch sử tin, phân trang bằng cursor |
 | `POST /conversations/{id}/read` | Đánh dấu đã đọc |
-| `POST /conversations/{id}/messages` | Trả lời. Body `{"clientMessageId","content","attachmentIds"?}`; `content` được để trống khi có ảnh hoặc file. 201 = đã lưu, đang gửi; 200 = mã tin này đã lưu trước đó (bấm 2 lần, client gửi lại); 409 = hội thoại chưa ghi xong DB, thử lại sau; 503 = gửi lại với cùng `clientMessageId` |
+| `POST /conversations/{id}/messages` | Trả lời. Body `{"clientMessageId","content","attachmentIds"?,"quoteMessageId"?}`; `quoteMessageId` là `id` của tin muốn trích dẫn, chỉ đi với tin chữ; `content` được để trống khi có ảnh hoặc file. 201 = đã lưu, đang gửi; 200 = mã tin này đã lưu trước đó (bấm 2 lần, client gửi lại); 409 = hội thoại chưa ghi xong DB, thử lại sau; 503 = gửi lại với cùng `clientMessageId` |
 | `POST /conversations/{id}/media` | Tải ảnh lên để trả lời; body là nội dung file ảnh. 201 `{"id"}`, dùng cho **một** tin qua `attachmentIds`. 409 hội thoại chưa ghi xong DB; 413 quá 10 MB; 415 không phải JPEG/PNG/GIF/WebP (xét theo nội dung file, không theo tên). File: thêm `?type=file&name=bao-gia.pdf`; 413 quá 5 MB; 415 không phải PDF/DOC/DOCX/CSV hoặc nội dung không khớp đuôi file |
 | `GET /media/{id}?channels=` | Nội dung ảnh hoặc file (file luôn ở dạng tải về). Dùng `HEAD` để chỉ hỏi trạng thái. 404 = chưa tải xong, thử lại sau; 410 = không tải được từ nền tảng |
 | `POST /messages/{id}/retry` | Gửi lại một tin trả lời bị lỗi hoặc chưa rõ đã gửi ("Thử lại", "Gửi lại"). Bấm 2 lần không sao |
@@ -199,7 +201,7 @@ POC-MTPAGE/
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify, nền tảng giả, gửi trả lời
 ├── tests/
 │   ├── load/                   # T01, T07, các script đo hiệu năng
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại)
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn)
 ├── scripts/                    # start-all, stop-all, reset-db, get-stickers (tải hình sticker của Zalo), get-store-maps (vẽ bản đồ cửa hàng)
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docker-compose.yml

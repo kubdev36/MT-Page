@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id FROM messages m WHERE m.id = $1 AND m.direction = 'outbound' AND m.channel_id = ANY($2)",
+  "query": "UPDATE messages m SET delivery_status = 'failed', delivery_error = $3,\n             claimed_by = NULL, claimed_at = NULL, next_attempt_at = NULL, send_started_at = NULL,\n             delivery_version = m.delivery_version + 1\n         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id",
   "describe": {
     "columns": [
       {
@@ -99,6 +99,12 @@
       },
       {
         "ordinal": 9,
+        "name": "quote?: sqlx::types::Json<contracts::Quote>",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
         "name": "sent_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -109,7 +115,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "received_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -120,7 +126,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "persisted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -131,7 +137,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "trace_id",
         "type_info": "Text",
         "origin": {
@@ -142,7 +148,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "delivery_status",
         "type_info": "Text",
         "origin": {
@@ -153,7 +159,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "delivery_attempts",
         "type_info": "Int4",
         "origin": {
@@ -164,7 +170,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "delivery_version",
         "type_info": "Int4",
         "origin": {
@@ -175,7 +181,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "delivery_error",
         "type_info": "Text",
         "origin": {
@@ -186,7 +192,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "delivered_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -197,7 +203,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "provider_message_id",
         "type_info": "Text",
         "origin": {
@@ -211,7 +217,8 @@
     "parameters": {
       "Left": [
         "Int8",
-        "TextArray"
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -224,6 +231,7 @@
       false,
       false,
       false,
+      null,
       false,
       false,
       false,
@@ -236,5 +244,5 @@
       true
     ]
   },
-  "hash": "6385d8598ec624d490620117433ea29ef93f0dead7186f63007f2f0058bac78b"
+  "hash": "cc8262eb755b7bdd2ef9c9f6c0af71bbeffed1fa6900933966ef3408ae2a11c8"
 }

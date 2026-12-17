@@ -13,7 +13,7 @@ use database::{
     ingest::persist_one,
     ingest_batch::persist_batch,
     media::{self, MediaState},
-    outbound::{CreateReply, create_reply},
+    outbound::{CreateReply, NewReply, create_reply},
     read::{list_conversations, list_messages},
 };
 use sqlx::PgPool;
@@ -54,6 +54,7 @@ fn image_message(channel: &str, n: u32, images: u32) -> MessageEnvelope {
                 ..Default::default()
             })
             .collect(),
+        quoted_id: None,
     }
 }
 
@@ -247,7 +248,11 @@ async fn a_reply_uses_each_upload_once_and_only_from_its_channel() {
     let foreign = upload(format!("{channel}-foreign"), format!("{channel}-other")).await;
     let reply = |client_id: &'static str, images: Vec<AttachmentDto>| {
         let (pool, scope) = (pool.clone(), scope.clone());
-        async move { create_reply(&pool, &scope, conversation, client_id, "", &images, "t").await.unwrap() }
+        async move {
+            let reply =
+                NewReply { client_message_id: client_id, content: "", attachments: &images, quote: None, trace_id: "t" };
+            create_reply(&pool, &scope, conversation, &reply).await.unwrap()
+        }
     };
 
     let CreateReply::Created(message) = reply("cm-000001", mine.clone()).await else { panic!("not created") };

@@ -10,6 +10,7 @@ $Bin     = if ($env:MTM_BIN) { $env:MTM_BIN } else { Join-Path $Backend "target\
 $Logs    = if ($env:MTM_LOGS) { $env:MTM_LOGS } else { Join-Path $Backend "logs" }
 $ApiUrl  = if ($env:MTM_API) { $env:MTM_API } else { "http://127.0.0.1:3001" }
 $DbName  = if ($env:MTM_DB) { $env:MTM_DB } else { "mtmpage" }
+$Redis   = if ($env:MTM_REDIS) { $env:MTM_REDIS } else { "mtmpage_poc_redis" }
 $env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
 # A PROCESSING_MODE left in this shell by an older script makes the API and worker refuse to start.
 Remove-Item env:PROCESSING_MODE -ErrorAction SilentlyContinue

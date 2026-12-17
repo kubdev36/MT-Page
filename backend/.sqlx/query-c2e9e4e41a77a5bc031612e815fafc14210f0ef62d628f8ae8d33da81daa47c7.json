@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH heads AS (\n             SELECT DISTINCT ON (conversation_id) id, claimed_at, next_attempt_at\n             FROM messages\n             WHERE delivery_status = 'sending'\n             ORDER BY conversation_id, sent_at, id\n         ), due AS (\n             SELECT id FROM heads\n             WHERE next_attempt_at <= now()\n               AND (claimed_at IS NULL OR claimed_at < now() - make_interval(secs => $3))\n             ORDER BY next_attempt_at\n             LIMIT $2\n         )\n         UPDATE messages m\n         SET claimed_by = $1, claimed_at = now(),\n             delivery_attempts = m.delivery_attempts + CASE WHEN m.send_started_at IS NULL THEN 1 ELSE 0 END\n         FROM due\n         WHERE m.id = due.id\n           AND m.delivery_status = 'sending'\n           AND (m.claimed_at IS NULL OR m.claimed_at < now() - make_interval(secs => $3))\n         RETURNING m.id, m.conversation_id, m.channel_id, m.external_message_id, m.content, m.delivery_attempts,\n                   m.trace_id, m.send_started_at, m.delivery_checks, m.provider_part_ids,\n                   m.attachments AS \"attachments: Json<Vec<AttachmentDto>>\",\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   (SELECT cu.external_customer_id FROM conversations c JOIN customers cu ON cu.id = c.customer_id\n                    WHERE c.id = m.conversation_id) AS \"recipient_id!\"",
+  "query": "WITH heads AS (\n             SELECT DISTINCT ON (conversation_id) id, claimed_at, next_attempt_at\n             FROM messages\n             WHERE delivery_status = 'sending'\n             ORDER BY conversation_id, sent_at, id\n         ), due AS (\n             SELECT id FROM heads\n             WHERE next_attempt_at <= now()\n               AND (claimed_at IS NULL OR claimed_at < now() - make_interval(secs => $3))\n             ORDER BY next_attempt_at\n             LIMIT $2\n         )\n         UPDATE messages m\n         SET claimed_by = $1, claimed_at = now(),\n             delivery_attempts = m.delivery_attempts + CASE WHEN m.send_started_at IS NULL THEN 1 ELSE 0 END\n         FROM due\n         WHERE m.id = due.id\n           AND m.delivery_status = 'sending'\n           AND (m.claimed_at IS NULL OR m.claimed_at < now() - make_interval(secs => $3))\n         RETURNING m.id, m.conversation_id, m.channel_id, m.external_message_id, m.content, m.delivery_attempts,\n                   m.trace_id, m.quoted_id, m.send_started_at, m.delivery_checks, m.provider_part_ids,\n                   m.attachments AS \"attachments: Json<Vec<AttachmentDto>>\",\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   (SELECT cu.external_customer_id FROM conversations c JOIN customers cu ON cu.id = c.customer_id\n                    WHERE c.id = m.conversation_id) AS \"recipient_id!\"",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,17 @@
       },
       {
         "ordinal": 7,
+        "name": "quoted_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "quoted_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "send_started_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "delivery_checks",
         "type_info": "Int4",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "provider_part_ids",
         "type_info": "TextArray",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "attachments: Json<Vec<AttachmentDto>>",
         "type_info": "Jsonb",
         "origin": {
@@ -125,13 +136,13 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "external_conversation_id!",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "recipient_id!",
         "type_info": "Text",
         "origin": "Expression"
@@ -153,6 +164,7 @@
       false,
       false,
       true,
+      true,
       false,
       false,
       false,
@@ -160,5 +172,5 @@
       null
     ]
   },
-  "hash": "8cdcb9c6744f6115d1d709115c892283fcaf16acc07bb1ffad079964fc748560"
+  "hash": "c2e9e4e41a77a5bc031612e815fafc14210f0ef62d628f8ae8d33da81daa47c7"
 }

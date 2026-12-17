@@ -19,7 +19,7 @@ $sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate {
     & "$bin\mtm-sim.exe" send --run $run --count $count --rate $rate --conversations 10 2>&1
 }
 Start-Sleep $KillAfterSec
-$killed = cmd /c "docker exec mtmpage_poc_redis redis-cli CLIENT KILL TYPE pubsub 2>&1"
+$killed = cmd /c "docker exec $Redis redis-cli CLIENT KILL TYPE pubsub 2>&1"
 Write-Host "redis: killed $killed pubsub connection(s)"
 
 Receive-Job $sender -Wait -AutoRemoveJob | Out-Host

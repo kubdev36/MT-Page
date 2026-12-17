@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT CASE WHEN direction = 'inbound' THEN external_message_id ELSE NULLIF(provider_message_id, '') END\n                 FROM messages WHERE id = $1 AND conversation_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "nullif",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "109dab0c25a5b058efb78c88ee1faa381df6cb04b41c5dc9fbc3ad4b5e3273a3"
+}

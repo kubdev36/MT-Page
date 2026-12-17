@@ -67,6 +67,7 @@ struct Delivery {
     media_ids: Vec<String>,
     /// Names of the files among them.
     file_names: Vec<String>,
+    quote_message_id: Option<String>,
     provider_message_id: String,
     /// Send requests received for this key (> 1 = retries the idempotency key absorbed).
     requests: u32,
@@ -391,6 +392,7 @@ async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendReque
             content: body.content.clone(),
             media_ids,
             file_names: body.attachments.iter().filter_map(|a| a.name.clone()).collect(),
+            quote_message_id: body.quote_message_id.clone(),
             provider_message_id: id.clone(),
             requests: 1,
             delivered_at: Utc::now(),

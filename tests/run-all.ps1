@@ -24,6 +24,7 @@ $tests = @(
     "failure\t26-link.ps1",
     "failure\t27-video.ps1",
     "failure\t28-voice.ps1",
+    "failure\t29-quote.ps1",
     "failure\t12-read-merge-pending.ps1",
     "failure\t13-redis-subscriber-drop.ps1",
     "failure\t14-redis-down.ps1"

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,\n                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at, attachments)\n         VALUES ($1, $2, $3, $4, 'inbound', $5, $6, $7, $8, $9, $10, $11, $12)\n         ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING\n         RETURNING id, persisted_at",
+  "query": "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction,\n                               content, sent_at, received_at, source, trace_id, raw_payload, picked_at, attachments,\n                               quoted_id)\n         VALUES ($1, $2, $3, $4, 'inbound', $5, $6, $7, $8, $9, $10, $11, $12, $13)\n         ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING\n         RETURNING id, persisted_at",
   "describe": {
     "columns": [
       {
@@ -39,7 +39,8 @@
         "Text",
         "Jsonb",
         "Timestamptz",
-        "Jsonb"
+        "Jsonb",
+        "Text"
       ]
     },
     "nullable": [
@@ -47,5 +48,5 @@
       false
     ]
   },
-  "hash": "1effc79e2791ec2965ea71ed5de064ebc3cd0d32599f36665c4b1495c85eec46"
+  "hash": "2e9f8f0822417da3279a949b0457d00669e4c13979410001c0f17c847bf58fa9"
 }

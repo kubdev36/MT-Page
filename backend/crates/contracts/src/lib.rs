@@ -20,6 +20,9 @@ pub struct MockWebhookRequest {
     pub sent_at: DateTime<Utc>,
     #[serde(default)]
     pub attachments: Vec<InboundAttachment>,
+    /// The platform's id of the message this one answers.
+    #[serde(default)]
+    pub quote_message_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -199,9 +202,16 @@ pub struct MessageEnvelope {
     /// Absent in jobs enqueued before images existed.
     #[serde(default)]
     pub attachments: Vec<EnvelopeAttachment>,
+    #[serde(default)]
+    pub quoted_id: Option<String>,
 }
 
 impl MessageEnvelope {
+    /// Not looked up yet.
+    pub fn quote(&self) -> Option<Quote> {
+        self.quoted_id.clone().map(|id| Quote { id, message: None })
+    }
+
     /// Queue idempotency key and realtime/UI key: a redelivered message gets the same key.
     pub fn message_key(&self) -> String {
         message_key(&self.channel_id, &self.external_message_id)
@@ -252,6 +262,9 @@ pub struct SendReplyRequest {
     /// Zalo's id of a sticker. Sent alone: no text, no attachments.
     #[serde(default)]
     pub sticker_id: Option<String>,
+    /// Our id of the message to quote. With a text only: Zalo has no other quotes.
+    #[serde(default)]
+    pub quote_message_id: Option<i64>,
 }
 
 /// Derived from the client id, so the unique `(channel_id, external_message_id)` is the idempotency check.
@@ -269,6 +282,9 @@ pub struct PlatformSendRequest {
     pub content: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<PlatformAttachment>,
+    /// The platform's own id of the quoted message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_message_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -327,6 +343,28 @@ pub enum MessageState {
     Failed,
 }
 
+/// The message that a message answers. Same shape as the SQL function `message_quote`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Quote {
+    /// The platform's id of it.
+    pub id: String,
+    /// `None`: we do not have it (yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<QuotedMessage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotedMessage {
+    pub id: i64,
+    pub message_key: String,
+    pub direction: String,
+    /// Only its beginning.
+    pub content: String,
+    pub attachments: Vec<AttachmentDto>,
+}
+
 /// Same shape over REST and WebSocket.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -343,6 +381,8 @@ pub struct MessageDto {
     pub content: String,
     #[serde(default)]
     pub attachments: Vec<AttachmentDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<Quote>,
     pub sent_at: DateTime<Utc>,
     pub received_at: DateTime<Utc>,
     pub persisted_at: Option<DateTime<Utc>>,

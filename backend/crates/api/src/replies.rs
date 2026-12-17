@@ -1,12 +1,12 @@
 //! Agent replies (ADR-009). `POST /conversations/{id}/messages`:
 //! - 201 stored, `sending`; 200 same `clientMessageId` already stored.
-//! - 400 invalid or an attachment that cannot be used, 403 out of scope, 404 unknown conversation.
+//! - 400 invalid, or an attachment or a quote that cannot be used, 403 out of scope, 404 unknown conversation.
 //! - 409 conversation still provisional: retry shortly.
 //! - 503 DB unavailable: retry with the SAME `clientMessageId`.
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
 use contracts::{AttachmentDto, AttachmentKind, SendReplyRequest};
-use database::outbound::{self, CreateReply, ReplyChange};
+use database::outbound::{self, CreateReply, NewReply, ReplyChange};
 use serde::Deserialize;
 
 use crate::{conversations::{db_error, forbidden, not_found}, state::AppState, webhook::trace_id_from};
@@ -57,10 +57,13 @@ async fn send_reply(
         &state.pg,
         &scope,
         conversation_id,
-        &input.client_message_id,
-        &input.content,
-        &attachments,
-        &trace_id,
+        &NewReply {
+            client_message_id: &input.client_message_id,
+            content: &input.content,
+            attachments: &attachments,
+            quote: input.quote_message_id,
+            trace_id: &trace_id,
+        },
     ))
     .await
     {
@@ -77,6 +80,7 @@ async fn send_reply(
         }
         Ok(CreateReply::NotFound) => not_found(),
         Ok(CreateReply::InvalidAttachment) => unusable_attachment(),
+        Ok(CreateReply::InvalidQuote) => bad_request("the quoted message is not in this conversation or was not sent".to_string()),
         Err(e) => db_error("reply.store", e),
     }
 }

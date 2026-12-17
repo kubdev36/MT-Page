@@ -19,14 +19,14 @@ $sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate {
     & "$bin\mtm-sim.exe" send --run $run --count $count --rate $rate --conversations 10 2>&1
 }
 Start-Sleep $StopAfterSec
-cmd /c "docker stop -t 1 mtmpage_poc_redis 2>&1" | Out-Null
+cmd /c "docker stop -t 1 $Redis 2>&1" | Out-Null
 Write-Host "redis stopped"
 Start-Sleep 2
 # A load balancer must keep sending webhooks to this API: readiness must not depend on Redis.
 $readyWhileDown = curl.exe -s -o NUL -w "%{http_code}" "$ApiUrl/health/ready"
 Write-Host "/health/ready while Redis is down: $readyWhileDown (expect 200)"
 Start-Sleep ([Math]::Max(0, $DownSec - 2))
-cmd /c "docker start mtmpage_poc_redis 2>&1" | Out-Null
+cmd /c "docker start $Redis 2>&1" | Out-Null
 Write-Host "redis started again"
 
 $send = ((Receive-Job $sender -Wait -AutoRemoveJob) | ForEach-Object { "$_" }) -join "`n"

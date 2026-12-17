@@ -12,6 +12,7 @@ export type MessageDto = {
   content: string;
   /** Absent from a backend older than images. */
   attachments?: AttachmentDto[];
+  quote?: QuoteDto;
   sentAt: string;
   receivedAt: string;
   persistedAt: string | null;
@@ -19,6 +20,12 @@ export type MessageDto = {
   traceId: string;
   delivery?: DeliveryDto;
 };
+
+/** The message that a message answers. `id` is the platform's; no `message` = the server does not have it (yet). */
+export type QuoteDto = { id: string; message?: QuotedMessage | null };
+
+/** `content` may be only its beginning. */
+export type QuotedMessage = Pick<MessageDto, "messageKey" | "direction" | "content"> & { id: number; attachments: AttachmentDto[] };
 
 export type AttachmentDto = {
   id: string;
@@ -121,11 +128,18 @@ export const api = {
   markRead: (conversationId: number) =>
     http<ConversationDto>(`/conversations/${conversationId}/read?${scope()}`, { method: "POST" }),
   /** Agent reply. Idempotent on clientMessageId: retry with the same id after any error. */
-  sendReply: (conversationId: number, clientMessageId: string, content: string, attachmentIds: string[], stickerId?: string) =>
+  sendReply: (
+    conversationId: number,
+    clientMessageId: string,
+    content: string,
+    attachmentIds: string[],
+    stickerId?: string,
+    quoteMessageId?: number,
+  ) =>
     http<MessageDto>(`/conversations/${conversationId}/messages?${scope()}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clientMessageId, content, ...(attachmentIds.length > 0 && { attachmentIds }), stickerId }),
+      body: JSON.stringify({ clientMessageId, content, ...(attachmentIds.length > 0 && { attachmentIds }), stickerId, quoteMessageId }),
     }),
   upload: (conversationId: number, file: File, type: "image" | "file") =>
     http<{ id: string }>(`/conversations/${conversationId}/media?${scope()}&type=${type}&name=${encodeURIComponent(file.name)}`, {
@@ -163,7 +177,7 @@ export async function fileStatus(id: string): Promise<"ready" | "waiting" | "gon
 }
 
 /** Must match the backend's contracts::message_preview. */
-export function messagePreview(m: MessageDto) {
+export function messagePreview(m: Pick<MessageDto, "content" | "attachments">) {
   const first = m.attachments?.[0];
   if (m.content !== "" || !first) return m.content;
   if (first.type === "file") return `[File] ${first.name ?? ""}`;

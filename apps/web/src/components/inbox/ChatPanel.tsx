@@ -33,7 +33,6 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import {
   type ConversationDto,
-  convKey,
   type DeliveryDto,
   FILE_EXTENSIONS,
   IMAGE_TYPES,
@@ -41,6 +40,7 @@ import {
   MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
   type MessageDto,
+  type QuotedMessage,
   stickerUrl,
 } from "@/lib/api";
 import { useMessages } from "@/lib/queries";
@@ -51,6 +51,7 @@ import { FileBadge, MessageFiles } from "./MessageFiles";
 import { MessageImages, MessageSticker } from "./MessageImages";
 import { MessageLink } from "./MessageLink";
 import { MessageLocation, MessageStore } from "./MessageLocation";
+import { canQuote, findQuoted, MessageQuote, QuotedText, quoteOf } from "./MessageQuote";
 import { MessageVideo } from "./MessageVideo";
 import { MessageVoice } from "./MessageVoice";
 import { StickerPicker } from "./StickerPicker";
@@ -87,6 +88,7 @@ const TAGS: [string, string][] = [
   ["KHÁCH ĐẶT HẸN", "bg-orange-300 text-white"],
 ];
 
+/** Keyed by conversation: switching conversations clears the draft, the quote and the scroll state. */
 export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
   const { q, messages } = useMessages(conversation.id);
 
@@ -111,6 +113,30 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
     observer.observe(content.parentElement!); // gets shorter when files are picked below
     return () => observer.disconnect();
   }, [content, bottom]);
+
+  const [quoting, setQuoting] = useState<MessageDto | null>(null);
+  const stopQuoting = useCallback(() => setQuoting(null), []);
+
+  // Going to a quoted message: loads older pages until it is there.
+  const [target, setTarget] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = q;
+  useEffect(() => {
+    if (!target) return;
+    const element = document.getElementById(target);
+    if (element) {
+      atEnd.current = false;
+      element.scrollIntoView({ block: "center", behavior: "smooth" });
+      setFlash(target);
+      setTarget(null);
+    } else if (!hasNextPage || isFetchNextPageError) setTarget(null);
+    else if (!isFetchingNextPage) void fetchNextPage();
+  }, [target, messages, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+  useEffect(() => {
+    if (!flash) return;
+    const timer = setTimeout(() => setFlash(null), 2000);
+    return () => clearTimeout(timer);
+  }, [flash]);
 
   return (
     <section className="flex min-w-0 flex-1 flex-col bg-[#e4dcd3]">
@@ -180,6 +206,10 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
                   first={firstOfGroup}
                   last={lastOfGroup}
                   showDelivery={m.messageKey === newestReplyKey}
+                  quoted={m.quote && findQuoted(m.quote, messages)}
+                  flash={m.messageKey === flash}
+                  onQuote={() => setQuoting(m)}
+                  onOpenQuoted={setTarget}
                 />
               </Fragment>
             );
@@ -205,8 +235,7 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
         </div>
       </div>
 
-      {/* Keyed by conversation: switching conversations clears the draft. */}
-      <Composer key={convKey(conversation)} conversation={conversation} />
+      <Composer conversation={conversation} quoting={quoting} onQuoteDone={stopQuoting} />
     </section>
   );
 }
@@ -221,12 +250,21 @@ function Bubble({
   first,
   last,
   showDelivery,
+  quoted,
+  flash,
+  onQuote,
+  onOpenQuoted,
 }: {
   message: MessageDto;
   conversation: ConversationDto;
   first: boolean;
   last: boolean;
   showDelivery: boolean;
+  quoted?: QuotedMessage;
+  /** Just reached from a message that quotes it. */
+  flash: boolean;
+  onQuote: () => void;
+  onOpenQuoted: (messageKey: string) => void;
 }) {
   const qc = useQueryClient();
   const inbound = m.direction === "inbound";
@@ -252,14 +290,17 @@ function Bubble({
     </div>
   );
   return (
-    <div className={cn("group", first ? "mt-3" : "mt-1.5")}>
+    <div
+      id={m.messageKey}
+      className={cn("group rounded-lg transition-colors duration-500", first ? "mt-3" : "mt-1.5", flash && "bg-[#0068ff]/15")}
+    >
       <div className={cn("flex items-end gap-2", inbound ? "justify-start" : "justify-end")}>
-        {inbound ? avatar : <MessageMeta message={m} />}
+        {inbound ? avatar : <MessageMeta message={m} onQuote={onQuote} />}
         <div
           title={`${clockTime(m.sentAt)} · ${info} · trace ${m.traceId}`}
           className={cn("flex max-w-[65%] shrink-0 flex-col gap-1", inbound ? "items-start" : "items-end", failed && "opacity-70")}
         >
-          {(hasImages || text) && (
+          {(hasImages || text || m.quote) && (
             <div
               className={cn(
                 "max-w-full overflow-hidden rounded-lg text-[15px] leading-[1.45] shadow-sm",
@@ -271,6 +312,14 @@ function Bubble({
                 inbound ? "border-slate-200 bg-white" : "border-[#c5dcfb] bg-[#e5efff]",
               )}
             >
+              {m.quote && (
+                <MessageQuote
+                  quoted={quoted}
+                  conversation={conversation}
+                  onOpen={onOpenQuoted}
+                  className={hasImages ? "m-2" : text ? "mb-1.5" : undefined}
+                />
+              )}
               {hasImages && <MessageImages attachments={images} />}
               {text && (
                 <p className={cn("whitespace-pre-wrap break-words", hasImages && "px-3 py-2")}>
@@ -295,7 +344,7 @@ function Bubble({
           {links.map((a) => a.link && <MessageLink key={a.id} attachment={a} link={a.link} sentAt={m.sentAt} />)}
           {files.length > 0 && <MessageFiles files={files} inbound={inbound} sentAt={m.sentAt} />}
         </div>
-        {inbound ? <MessageMeta message={m} /> : avatar}
+        {inbound ? <MessageMeta message={m} onQuote={onQuote} /> : avatar}
       </div>
       {delivery?.status === "unknown" ? (
         <div
@@ -344,7 +393,7 @@ function LinkedText({ text }: { text: string }) {
 }
 
 /** Beside the bubble, on hover. Its place is always reserved, so nothing moves. */
-function MessageMeta({ message: m }: { message: MessageDto }) {
+function MessageMeta({ message: m, onQuote }: { message: MessageDto; onQuote: () => void }) {
   const inbound = m.direction === "inbound";
   return (
     <div
@@ -364,7 +413,12 @@ function MessageMeta({ message: m }: { message: MessageDto }) {
           {inbound && m.state !== "pending" && <Check className="size-3 shrink-0" aria-label="Đã lưu" />}
         </div>
       </div>
-      <button disabled title="Trả lời trích dẫn: ngoài phạm vi POC" className="shrink-0 cursor-not-allowed">
+      <button
+        onClick={onQuote}
+        disabled={!canQuote(m)}
+        title={canQuote(m) ? "Trả lời tin này" : "Chỉ trả lời được tin đã gửi xong"}
+        className="shrink-0 rounded p-1 enabled:hover:bg-white enabled:hover:text-[#0068ff] disabled:opacity-40"
+      >
         <Reply className="size-4" />
       </button>
     </div>
@@ -390,7 +444,15 @@ function attachmentType(file: File): PickedFile["type"] | null {
 }
 
 /** Enter sends, Shift+Enter adds a line; Enter is ignored while an IME is composing Vietnamese. */
-function Composer({ conversation }: { conversation: ConversationDto }) {
+function Composer({
+  conversation,
+  quoting,
+  onQuoteDone,
+}: {
+  conversation: ConversationDto;
+  quoting: MessageDto | null;
+  onQuoteDone: () => void;
+}) {
   const qc = useQueryClient();
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<PickedFile[]>([]);
@@ -414,6 +476,10 @@ function Composer({ conversation }: { conversation: ConversationDto }) {
     return () => window.removeEventListener("keydown", focus);
   }, []);
 
+  useEffect(() => {
+    if (quoting) input.current?.focus();
+  }, [quoting]);
+
   const addFiles = (files: File[]) => {
     const typed = files.map((file) => ({ file, type: attachmentType(file) }));
     const usable = typed.filter((f): f is { file: File; type: PickedFile["type"] } => f.type !== null);
@@ -435,10 +501,20 @@ function Composer({ conversation }: { conversation: ConversationDto }) {
   };
   const send = () => {
     if (empty || provisional) return;
+    if (quoting && !text.trim()) {
+      setNotice("Zalo chỉ cho trích dẫn kèm tin chữ. Hãy nhập nội dung, hoặc bỏ trích dẫn.");
+      return;
+    }
     setText("");
     setPicked([]);
     setNotice(null);
-    void sendReply(qc, conversation, { content: text.trim(), files: picked });
+    const content = text.trim();
+    if (quoting) {
+      // A quote takes a text only, so the pictures and files follow as a message of their own.
+      void sendReply(qc, conversation, { content, quote: quoteOf(quoting) });
+      if (picked.length > 0) void sendReply(qc, conversation, { files: picked });
+      onQuoteDone();
+    } else void sendReply(qc, conversation, { content, files: picked });
   };
   // Goes out at once and alone; a text being typed stays.
   const sendSticker = (stickerId: string) => {
@@ -459,6 +535,17 @@ function Composer({ conversation }: { conversation: ConversationDto }) {
     <div className="relative shrink-0 bg-white">
       {panel === "stickers" && <StickerPicker onPick={sendSticker} onClose={closePanel} />}
       {panel === "stores" && <StorePicker onPick={insertStore} onClose={closePanel} />}
+      {quoting && (
+        <div className="mx-3 mt-2.5 flex items-center gap-2 rounded-r border-l-[3px] border-[#0068ff] bg-slate-100 py-1.5 pr-2 pl-2.5">
+          <Reply className="size-4 shrink-0 text-[#0068ff]" />
+          <div className="min-w-0 flex-1">
+            <QuotedText quoted={quoteOf(quoting).message!} conversation={conversation} />
+          </div>
+          <button onClick={onQuoteDone} title="Bỏ trích dẫn (Esc)" className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-200">
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
       {picked.length > 0 && (
         <div className="flex flex-wrap gap-2 px-3 pt-3">
           {picked.map((item) => (
@@ -507,7 +594,7 @@ function Composer({ conversation }: { conversation: ConversationDto }) {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 send();
-              }
+              } else if (e.key === "Escape" && !e.nativeEvent.isComposing) onQuoteDone();
             }}
             rows={3}
             maxLength={MAX_REPLY_CHARS}

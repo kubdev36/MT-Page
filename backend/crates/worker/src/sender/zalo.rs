@@ -12,7 +12,7 @@ use database::{
 };
 
 use super::{Sender, backoff, short};
-use crate::zalo::{HistoryItem, HistoryKind, MAX_IMAGE_BYTES, MAX_TEXT_CHARS, Uploaded, ZaloError};
+use crate::zalo::{HistoryItem, HistoryKind, MAX_IMAGE_BYTES, MAX_TEXT_CHARS, OutMessage, Uploaded, ZaloError};
 
 /// When to look: after the answer was lost, then after each lookup that did not find it. About 14 s in all.
 const CHECK_DELAYS: [Duration; 4] =
@@ -94,7 +94,8 @@ impl Sender {
         if !outbound::begin_send(&self.pool, job.id, &self.claimer).await? {
             return Ok(false);
         }
-        match self.zalo.send(&job.channel_id, &job.recipient_id, part.text, attachment.as_ref()).await {
+        let message = OutMessage { text: part.text, with: attachment.as_ref(), quote: job.quoted_id.as_deref() };
+        match self.zalo.send(&job.channel_id, &job.recipient_id, &message).await {
             Ok(id) => {
                 self.fault_after_send(&job.message_key()).await;
                 tracing::info!(stage = "outbound.sent", message_key = %job.message_key(), trace_id = %job.trace_id,

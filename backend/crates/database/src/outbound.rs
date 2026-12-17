@@ -24,18 +24,27 @@ pub enum CreateReply {
     NotFound,
     /// An attachment is unknown, of another channel, or already sent. Nothing stored.
     InvalidAttachment,
+    /// The quoted message is not in the conversation, or the platform does not have it. Nothing stored.
+    InvalidQuote,
 }
 
-/// Idempotent on `client_message_id`.
+pub struct NewReply<'a> {
+    pub client_message_id: &'a str,
+    pub content: &'a str,
+    pub attachments: &'a [AttachmentDto],
+    /// Our id of the message to quote.
+    pub quote: Option<i64>,
+    pub trace_id: &'a str,
+}
+
+/// Idempotent on [`NewReply::client_message_id`].
 pub async fn create_reply(
     pool: &PgPool,
     channels: &[String],
     conversation_id: i64,
-    client_message_id: &str,
-    content: &str,
-    attachments: &[AttachmentDto],
-    trace_id: &str,
+    reply: &NewReply<'_>,
 ) -> Result<CreateReply, sqlx::Error> {
+    let &NewReply { client_message_id, content, attachments, quote, trace_id } = reply;
     let mut tx = pool.begin().await?;
     // Lock the conversation row first, like ingest does, so a reply and an inbound batch serialize without a lock cycle.
     let channel_id = sqlx::query_scalar!(
@@ -49,16 +58,38 @@ pub async fn create_reply(
         return Ok(CreateReply::NotFound);
     };
 
+    // The platform's id of it, which a reply only has once it was sent.
+    let quoted_id = match quote {
+        None => None,
+        Some(id) => {
+            let quoted = sqlx::query_scalar!(
+                "SELECT CASE WHEN direction = 'inbound' THEN external_message_id ELSE NULLIF(provider_message_id, '') END
+                 FROM messages WHERE id = $1 AND conversation_id = $2",
+                id,
+                conversation_id,
+            )
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
+            if quoted.is_none() {
+                return Ok(CreateReply::InvalidQuote);
+            }
+            quoted
+        }
+    };
+
     let external_id = outbound_external_id(client_message_id);
-    let raw = serde_json::json!({ "clientMessageId": client_message_id, "content": content, "attachments": attachments });
+    let raw = serde_json::json!({
+        "clientMessageId": client_message_id, "content": content, "attachments": attachments, "quotedId": quoted_id,
+    });
     let inserted = sqlx::query_scalar!(
         "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction, content,
                                sent_at, received_at, persisted_at, source, trace_id, raw_payload,
-                               delivery_status, next_attempt_at, attachments)
+                               delivery_status, next_attempt_at, attachments, quoted_id)
          -- clock_timestamp(), not now(): taken AFTER the conversation lock, so two replies of one
          -- conversation get increasing sent_at in the order they were stored (= sending order).
          VALUES ($1, $2, $3, $4, 'outbound', $5, clock_timestamp(), clock_timestamp(), clock_timestamp(), 'agent',
-                 $6, $7, 'sending', now(), $8)
+                 $6, $7, 'sending', now(), $8, $9)
          ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING
          RETURNING id",
         channel_id,
@@ -69,6 +100,7 @@ pub async fn create_reply(
         trace_id,
         raw,
         Json(attachments) as _,
+        quoted_id,
     )
     .fetch_optional(&mut *tx)
     .await?;
@@ -133,6 +165,8 @@ pub struct OutboundJob {
     pub external_message_id: String,
     pub content: String,
     pub attachments: Json<Vec<AttachmentDto>>,
+    /// The platform's id of the message to quote. Only with a text and no attachments.
+    pub quoted_id: Option<String>,
     /// Attempts including this one. A check is not an attempt.
     pub delivery_attempts: i32,
     /// Set: a request was started and its outcome is unknown.
@@ -176,7 +210,7 @@ pub async fn claim_due(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<O
            AND m.delivery_status = 'sending'
            AND (m.claimed_at IS NULL OR m.claimed_at < now() - make_interval(secs => $3))
          RETURNING m.id, m.conversation_id, m.channel_id, m.external_message_id, m.content, m.delivery_attempts,
-                   m.trace_id, m.send_started_at, m.delivery_checks, m.provider_part_ids,
+                   m.trace_id, m.quoted_id, m.send_started_at, m.delivery_checks, m.provider_part_ids,
                    m.attachments AS "attachments: Json<Vec<AttachmentDto>>",
                    (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)
                        AS "external_conversation_id!",

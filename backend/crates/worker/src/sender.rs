@@ -178,6 +178,7 @@ impl Sender {
             recipient_id: job.recipient_id.clone(),
             content: job.content.clone(),
             attachments,
+            quote_message_id: job.quoted_id.clone(),
         };
         let request =
             self.http.post(&self.send_url).header("Idempotency-Key", key).header("X-Trace-Id", &job.trace_id).json(&body);
