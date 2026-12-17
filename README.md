@@ -29,6 +29,8 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 
 **Trích dẫn (cả hai chiều):** bấm mũi tên cạnh một tin để trả lời đúng tin đó; bấm vào khối trích dẫn để tới tin gốc. Zalo chỉ cho trích dẫn kèm tin chữ, nên ảnh và file đi thành tin riêng ngay sau. Chỉ trích dẫn được tin khách đã lưu hoặc tin của ta đã gửi xong.
 
+**Đã nhận, đã xem:** nền tảng báo qua webhook thì dòng dưới tin trả lời đổi từ "Đã gửi" sang "Đã nhận", "Đã xem". Zalo chỉ báo khi khách dùng **điện thoại**, nên không thấy "Đã xem" không có nghĩa là khách chưa xem. `start-all.ps1` bật sẵn phần giả lập: sau khi gửi 1 giây thì báo đã nhận, 4 giây thì báo đã xem.
+
 ## Yêu cầu
 
 Docker Desktop, Rust stable (≥ 1.85, edition 2024), PowerShell hoặc bash. Máy chạy worker cần `ffmpeg` (`winget install Gyan.FFmpeg`) để nghe được tin thoại; thiếu thì mọi thứ khác vẫn chạy, tin thoại chỉ tải về được.
@@ -71,7 +73,7 @@ Tin trả lời có chứa `#reject` sẽ bị nền tảng giả từ chối (4
 | `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, tải hình sticker, chạy API, worker và nền tảng giả ở nền. Log ghi ở `backend\logs\` |
 | `scripts\stop-all.ps1` | Tắt API, worker và nền tảng giả |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
-| `tests\run-all.ps1` | Chạy toàn bộ T01–T29. Xem [tests/README.md](tests/README.md) |
+| `tests\run-all.ps1` | Chạy toàn bộ T01–T30. Xem [tests/README.md](tests/README.md) |
 | `tests\load\bench-stages.ps1` | Đo độ trễ từng chặng và tải PG. Kết quả CSV ở `backend\runs\`. Các script đo khác xem [tests/README.md](tests/README.md) |
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
@@ -81,6 +83,7 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 | Endpoint | Mô tả |
 |---|---|
 | `POST /webhooks/mock` | Nhận tin giả. 200 = đã vào hàng đợi bền (`duplicate: true` nếu trùng); 400 sai dữ liệu; 403 kênh ngoài phạm vi; 503 PG lỗi, gửi lại. Ảnh: `"attachments":[{"type":"image","url":"…"}]`, khi đó `content` được để trống. File: `{"type":"file","url":"…","name":"bao-gia.pdf","size":12345}` (`name`, `size` không bắt buộc) |
+| `POST /webhooks/mock/receipts` | Khách đã nhận hoặc đã xem tin của ta. Body `{"platform":"mock","channelId","conversationId","event":"received"\|"seen","messageIds":[...],"at"}`, `messageIds` là mã tin của nền tảng. Ghi DB ngay, báo lại nhiều lần không sao; 503 thì gửi lại |
 | `GET /conversations?channels=&before=&limit=` | Danh sách hội thoại, mới nhất trước, phân trang bằng cursor (mặc định 50, tối đa 200 mỗi trang). Trang đầu có thêm hội thoại chưa ghi xong DB (id âm) |
 | `GET /conversations/unread-count?channels=` | Số hội thoại có tin chưa đọc (gồm cả hội thoại chỉ đang có tin pending), cho bộ đếm trên thanh trên cùng |
 | `GET /conversations/{id}/messages?before=&limit=` | Lịch sử tin, phân trang bằng cursor |
@@ -100,7 +103,7 @@ Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng ti
 | `listen --run X [--seconds S] [--expect N] [--disconnect-after N]` | Client WebSocket giống UI: upsert theo key, pending không bao giờ đè persisted, resync qua REST. Ghi `runs/X/ws.csv` |
 | `verify --run X [--reads]` | Chờ hàng đợi rỗng, so tập ID với DB, kiểm tra outbox, unread, tin cuối, DLQ. Độ trễ lưu tính đến lúc COMMIT thật. `--reads`: trong lúc chạy có người đánh dấu đã đọc, nên chỉ yêu cầu unread không vượt số tin |
 | `stages --run X` | Tách độ trễ theo chặng: enqueue → chờ hàng đợi → chờ gom lô → ghi DB → outbox → WebSocket |
-| `platform [--fail-rate P] [--lost-response-rate P] [--latency-ms N]` | Nền tảng giả nhận tin trả lời (cổng 3002). Chống trùng theo `Idempotency-Key`. `GET /deliveries` xem khách đã nhận gì; `GET /images/{tên}`, `GET /files/{tên}`, `GET /videos/{tên}`, `GET /voices/{tên}` và `GET /api/emoticon/oasticker?eid={mã}` là ảnh, file, video, tin thoại và sticker khách gửi; `POST /media` nhận ảnh và file của nhân viên; `POST /admin/config` đổi hành vi |
+| `platform [--fail-rate P] [--lost-response-rate P] [--latency-ms N] [--receipts-url URL]` | Nền tảng giả nhận tin trả lời (cổng 3002). Chống trùng theo `Idempotency-Key`. `GET /deliveries` xem khách đã nhận gì; `GET /images/{tên}`, `GET /files/{tên}`, `GET /videos/{tên}`, `GET /voices/{tên}` và `GET /api/emoticon/oasticker?eid={mã}` là ảnh, file, video, tin thoại và sticker khách gửi; `POST /media` nhận ảnh và file của nhân viên; `POST /admin/config` đổi hành vi |
 | `reply --run X --count N [--tag T] [--dup-each K] [--reject-every N] [--demo]` | Gửi tin trả lời qua API như UI, vào các hội thoại của run X; lỗi mạng/503 thì gửi lại cùng mã tin |
 | `verify-out --run X [--tag T] [--expect-failed N]` | Chờ gửi xong, đối chiếu DB với nền tảng: đủ tin, mỗi khách nhận đúng 1 lần, đúng thứ tự từng hội thoại |
 
@@ -201,7 +204,7 @@ POC-MTPAGE/
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify, nền tảng giả, gửi trả lời
 ├── tests/
 │   ├── load/                   # T01, T07, các script đo hiệu năng
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn)
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn), T30 (đã nhận, đã xem)
 ├── scripts/                    # start-all, stop-all, reset-db, get-stickers (tải hình sticker của Zalo), get-store-maps (vẽ bản đồ cửa hàng)
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docker-compose.yml

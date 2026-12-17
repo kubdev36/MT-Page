@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE messages SET provider_part_ids = '{z-1,z-2,\"\"}' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e5b729b3a56db50a167f31e8754d0f8d0f71febd569d68dac2003e9d8ae12aae"
+}

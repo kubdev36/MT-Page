@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO message_receipts AS r (channel_id, provider_message_id, received_at, seen_at)\n         SELECT $1, id, $3::timestamptz, $4::timestamptz FROM (SELECT DISTINCT unnest($2::text[]) AS id ORDER BY 1) ids\n         ON CONFLICT (channel_id, provider_message_id) DO UPDATE\n             SET received_at = COALESCE(r.received_at, EXCLUDED.received_at), seen_at = COALESCE(r.seen_at, EXCLUDED.seen_at)\n             WHERE (r.received_at IS NULL AND EXCLUDED.received_at IS NOT NULL)\n                OR (r.seen_at IS NULL AND EXCLUDED.seen_at IS NOT NULL)\n         RETURNING provider_message_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "provider_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message_receipts",
+            "name": "provider_message_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "62023f902090b26b1c0717e8742e69953f8ffdaba9f88dfcb3a2ff506a4901b3"
+}

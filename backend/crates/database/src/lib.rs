@@ -17,7 +17,10 @@ macro_rules! query_messages {
                    message_quote(m.conversation_id, m.quoted_id) AS "quote?: sqlx::types::Json<contracts::Quote>",
                    m.sent_at, m.received_at,
                    m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,
-                   m.delivery_error, m.delivered_at, m.provider_message_id"#
+                   m.delivery_error, m.delivered_at, m.provider_message_id,
+                   CASE WHEN m.delivery_status = 'sent'
+                        THEN message_receipts_of(m.channel_id, m.provider_message_id, m.provider_part_ids)
+                   END AS "receipts?: sqlx::types::Json<contracts::Receipts>""#
                 + $tail
             $(, $arg)*
         )
@@ -47,6 +50,7 @@ pub mod media;
 pub mod outbound;
 pub mod outbox;
 pub mod read;
+pub mod receipts;
 mod rows;
 
 use std::time::Duration;

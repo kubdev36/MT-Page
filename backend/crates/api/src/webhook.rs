@@ -2,12 +2,15 @@
 //! - 200 only after the job is committed to the queue; `duplicate: true` if already accepted.
 //! - 400 invalid, 403 channel not allowed, 413 body too large.
 //! - 503 enqueue failed or outcome unknown: retry is safe (idempotency key).
+//!
+//! `POST /webhooks/mock/receipts`: the customer received or saw our messages (ADR-020). Stored at once, not queued:
+//! nothing is lost for the customer if one goes missing. 200 stored or known, 400, 403, 503 retry.
 
 use std::time::{Duration, Instant};
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
 use chrono::Utc;
-use contracts::{AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, InboundAttachment, Link, MessageDto, MessageEnvelope, MessageState, MockWebhookRequest, RealtimeEvent, Video};
+use contracts::{AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, InboundAttachment, Link, MessageDto, MessageEnvelope, MessageState, MockReceiptRequest, MockWebhookRequest, RealtimeEvent, Video};
 use queue::EnqueueOutcome;
 use realtime::PendingAdd;
 use serde::Serialize;
@@ -35,7 +38,33 @@ struct WebhookResponse<'a> {
 }
 
 pub fn routes(cfg: &mut web::ServiceConfig) {
-    cfg.service(mock_webhook);
+    cfg.service(mock_webhook).service(mock_receipts);
+}
+
+#[post("/webhooks/mock/receipts")]
+async fn mock_receipts(body: web::Bytes, state: web::Data<AppState>) -> HttpResponse {
+    let reject = |status: actix_web::http::StatusCode, error: String| {
+        tracing::warn!(stage = "receipt.rejected", status = status.as_u16(), error = %error);
+        HttpResponse::build(status).json(serde_json::json!({ "error": error, "retryable": false }))
+    };
+    let input: MockReceiptRequest = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => return reject(actix_web::http::StatusCode::BAD_REQUEST, format!("invalid body: {e}")),
+    };
+    if let Err(e) = domain::validate_receipt(&input, Utc::now()) {
+        return reject(actix_web::http::StatusCode::BAD_REQUEST, e);
+    }
+    if !state.cfg.mock_channels.contains(&input.channel_id) {
+        return reject(actix_web::http::StatusCode::FORBIDDEN, format!("channel '{}' is not allowed", input.channel_id));
+    }
+    let MockReceiptRequest { channel_id, conversation_id, event, message_ids, at, .. } = input;
+    match common::timing::pg(database::receipts::record(&state.pg, &channel_id, &conversation_id, event, &message_ids, at)).await {
+        Ok(changed) => {
+            tracing::info!(stage = "receipt.stored", channel_id = %channel_id, ?event, ids = message_ids.len(), changed);
+            HttpResponse::Ok().json(serde_json::json!({ "accepted": true, "changed": changed }))
+        }
+        Err(e) => crate::conversations::db_error("receipt.store", e),
+    }
 }
 
 #[post("/webhooks/mock")]

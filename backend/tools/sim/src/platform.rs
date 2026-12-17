@@ -3,6 +3,7 @@
 //! `GET /images/{name}`, `GET /files/{name}`, `GET /videos/{name}`, `GET /voices/{name}` and `GET /api/emoticon/oasticker` = what a customer sent; `POST /media` = upload by us, its id is then used
 //! in `/send`; `GET /media/{id}` returns the uploaded bytes.
 //! `POST /admin/config` changes behaviour at runtime: `down` (everything 503), `failRate`, `lostResponseRate`.
+//! With `--receipts-url`, the customer receives and then sees each reply, and our webhook is told.
 //! The Zalo-style API is in `zalo.rs`; `down`, the rates and the latency apply to it too.
 
 use std::{collections::HashMap, sync::Mutex, time::Duration};
@@ -10,7 +11,9 @@ use std::{collections::HashMap, sync::Mutex, time::Duration};
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, get, post, web};
 use chrono::{DateTime, Utc};
 use clap::Args;
-use contracts::{AttachmentKind, PlatformSendRequest, PlatformSendResponse, PlatformUploadResponse};
+use contracts::{
+    AttachmentKind, MockReceiptRequest, PlatformSendRequest, PlatformSendResponse, PlatformUploadResponse, ReceiptKind,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::zalo;
@@ -28,6 +31,9 @@ pub struct PlatformArgs {
     /// Processing time of one request.
     #[arg(long, default_value_t = 30)]
     pub latency_ms: u64,
+    /// Where to tell that a customer received (after 1 s) and saw (after 4 s) a reply of `/send`.
+    #[arg(long)]
+    pub receipts_url: Option<String>,
     /// OAs of the Zalo-style API. Their first tokens are `at-<oa>-1` and `rt-<oa>-1`.
     #[arg(long, value_delimiter = ',', default_value = "oa-test-001,oa-test-002,oa-test-003")]
     pub zalo_oas: Vec<String>,
@@ -95,6 +101,7 @@ pub struct Inner {
     by_key: HashMap<String, usize>,
     deliveries: Vec<Delivery>,
     media: HashMap<String, web::Bytes>,
+    receipts_url: Option<String>,
     rng: u64,
 }
 
@@ -154,6 +161,7 @@ pub fn new_state(args: &PlatformArgs) -> Shared {
         by_key: HashMap::new(),
         deliveries: Vec::new(),
         media: HashMap::new(),
+        receipts_url: args.receipts_url.clone(),
         rng: Utc::now().timestamp_nanos_opt().unwrap_or(1) as u64 | 1,
     }))
 }
@@ -339,6 +347,23 @@ async fn uploaded(state: Shared, id: web::Path<String>) -> HttpResponse {
     }
 }
 
+async fn tell_receipts(url: String, channel_id: String, conversation_id: String, message_id: String) {
+    let client = reqwest::Client::new();
+    for (event, delay) in [(ReceiptKind::Received, 1), (ReceiptKind::Seen, 3)] {
+        tokio::time::sleep(Duration::from_secs(delay)).await;
+        let receipt = MockReceiptRequest {
+            platform: "mock".into(),
+            channel_id: channel_id.clone(),
+            conversation_id: conversation_id.clone(),
+            event,
+            message_ids: vec![message_id.clone()],
+            at: Utc::now(),
+        };
+        // Like at Zalo, a lost one is not repeated.
+        let _ = client.post(&url).json(&receipt).send().await;
+    }
+}
+
 #[post("/send")]
 async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendRequest>) -> HttpResponse {
     let Some(key) = req.headers().get("idempotency-key").and_then(|v| v.to_str().ok()).map(str::to_string) else {
@@ -398,6 +423,9 @@ async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendReque
             delivered_at: Utc::now(),
         });
         s.by_key.insert(key, i);
+        if let Some(url) = s.receipts_url.clone() {
+            actix_web::rt::spawn(tell_receipts(url, body.channel_id.clone(), body.conversation_id.clone(), id.clone()));
+        }
         id
     };
     let lost_rate = s.behaviour.lost_response_rate;

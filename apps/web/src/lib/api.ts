@@ -56,6 +56,9 @@ export type DeliveryDto = {
   version: number;
   error: string | null;
   deliveredAt: string | null;
+  /** The customer's phone has it / has shown it. Zalo tells nothing about its PC and web apps. */
+  receivedAt?: string | null;
+  seenAt?: string | null;
   providerMessageId: string | null;
 };
 

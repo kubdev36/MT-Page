@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
-use contracts::{AttachmentKind, InboundAttachment, MockWebhookRequest, SendReplyRequest};
+use contracts::{AttachmentKind, InboundAttachment, MockReceiptRequest, MockWebhookRequest, SendReplyRequest};
 
 pub const MAX_ID_LEN: usize = 128;
 pub const MAX_CONTENT_CHARS: usize = 4000;
@@ -9,6 +9,7 @@ pub const MAX_CONTENT_CHARS: usize = 4000;
 pub const MAX_FUTURE_SKEW_MINUTES: i64 = 5;
 pub const MAX_ATTACHMENTS: usize = 10;
 pub const MAX_URL_LEN: usize = 2048;
+pub const MAX_RECEIPT_IDS: usize = 200;
 
 /// `Err` is a human-readable reason, returned as HTTP 400.
 pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Result<(), String> {
@@ -22,15 +23,7 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
         ("conversationId", &input.conversation_id),
     ];
     for (name, value) in ids.into_iter().chain(input.quote_message_id.iter().map(|id| ("quoteMessageId", id))) {
-        if value.trim().is_empty() {
-            return Err(format!("{name} must not be empty"));
-        }
-        if value.len() > MAX_ID_LEN {
-            return Err(format!("{name} longer than {MAX_ID_LEN} bytes"));
-        }
-        if value.chars().any(char::is_control) {
-            return Err(format!("{name} contains control characters"));
-        }
+        validate_id(name, value)?;
     }
     if input.content.trim().is_empty() && input.attachments.is_empty() {
         return Err("content must not be empty without an attachment".to_string());
@@ -42,8 +35,39 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
     if input.content.chars().count() > MAX_CONTENT_CHARS {
         return Err(format!("content longer than {MAX_CONTENT_CHARS} characters"));
     }
-    if input.sent_at > now + chrono::Duration::minutes(MAX_FUTURE_SKEW_MINUTES) {
-        return Err(format!("sentAt is more than {MAX_FUTURE_SKEW_MINUTES} minutes in the future"));
+    validate_time("sentAt", input.sent_at, now)
+}
+
+/// `Err` is a human-readable reason, returned as HTTP 400.
+pub fn validate_receipt(input: &MockReceiptRequest, now: DateTime<Utc>) -> Result<(), String> {
+    if input.platform != "mock" {
+        return Err(format!("platform must be 'mock', got '{}'", input.platform));
+    }
+    validate_id("channelId", &input.channel_id)?;
+    validate_id("conversationId", &input.conversation_id)?;
+    if input.message_ids.is_empty() || input.message_ids.len() > MAX_RECEIPT_IDS {
+        return Err(format!("messageIds must have 1 to {MAX_RECEIPT_IDS} ids"));
+    }
+    input.message_ids.iter().try_for_each(|id| validate_id("messageIds", id))?;
+    validate_time("at", input.at, now)
+}
+
+fn validate_id(name: &str, value: &str) -> Result<(), String> {
+    if value.trim().is_empty() {
+        return Err(format!("{name} must not be empty"));
+    }
+    if value.len() > MAX_ID_LEN {
+        return Err(format!("{name} longer than {MAX_ID_LEN} bytes"));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(format!("{name} contains control characters"));
+    }
+    Ok(())
+}
+
+fn validate_time(name: &str, at: DateTime<Utc>, now: DateTime<Utc>) -> Result<(), String> {
+    if at > now + chrono::Duration::minutes(MAX_FUTURE_SKEW_MINUTES) {
+        return Err(format!("{name} is more than {MAX_FUTURE_SKEW_MINUTES} minutes in the future"));
     }
     Ok(())
 }
@@ -295,6 +319,26 @@ mod tests {
             attachments: Vec::new(),
             quote_message_id: None,
         }
+    }
+
+    #[test]
+    fn a_receipt_names_messages_and_is_not_from_the_future() {
+        let check = |ids: Vec<String>, minutes: i64| {
+            let receipt = MockReceiptRequest {
+                platform: "mock".into(),
+                channel_id: "oa".into(),
+                conversation_id: "c".into(),
+                event: contracts::ReceiptKind::Seen,
+                message_ids: ids,
+                at: Utc::now() + chrono::Duration::minutes(minutes),
+            };
+            validate_receipt(&receipt, Utc::now()).is_ok()
+        };
+        assert!(check(vec!["pm-1".into(), "pm-2".into()], 0));
+        assert!(!check(vec![], 0));
+        assert!(!check(vec!["pm-1".into(), "".into()], 0));
+        assert!(!check(vec!["x".into(); MAX_RECEIPT_IDS + 1], 0));
+        assert!(!check(vec!["pm-1".into()], 60));
     }
 
     #[test]

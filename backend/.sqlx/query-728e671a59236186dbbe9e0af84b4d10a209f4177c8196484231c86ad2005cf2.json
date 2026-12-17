@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id FROM messages m\n         WHERE m.conversation_id = $1\n           AND ($2::timestamptz IS NULL OR (m.sent_at, m.id) < ($2, $3))\n         ORDER BY m.sent_at DESC, m.id DESC\n         LIMIT $4",
+  "query": "SELECT m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id,\n                   CASE WHEN m.delivery_status = 'sent'\n                        THEN message_receipts_of(m.channel_id, m.provider_message_id, m.provider_part_ids)\n                   END AS \"receipts?: sqlx::types::Json<contracts::Receipts>\" FROM messages m WHERE m.channel_id = $1 AND m.external_message_id = $2",
   "describe": {
     "columns": [
       {
@@ -212,14 +212,18 @@
             "name": "provider_message_id"
           }
         }
+      },
+      {
+        "ordinal": 20,
+        "name": "receipts?: sqlx::types::Json<contracts::Receipts>",
+        "type_info": "Jsonb",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Int8",
-        "Timestamptz",
-        "Int8",
-        "Int8"
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -242,8 +246,9 @@
       false,
       true,
       true,
-      true
+      true,
+      null
     ]
   },
-  "hash": "190a6a4ea31a4edcc4beb4f9cbaf938e63d79385a5fdebd984fc70bca952002e"
+  "hash": "728e671a59236186dbbe9e0af84b4d10a209f4177c8196484231c86ad2005cf2"
 }

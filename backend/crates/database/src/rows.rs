@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use contracts::{AttachmentDto, ConversationDto, DeliveryDto, DeliveryStatus, MessageDto, MessageState, Quote, message_key};
+use contracts::{AttachmentDto, ConversationDto, DeliveryDto, DeliveryStatus, MessageDto, MessageState, Quote, Receipts, message_key};
 use sqlx::types::Json;
 
 #[derive(Debug)]
@@ -54,6 +54,7 @@ pub struct MessageRow {
     pub delivery_error: Option<String>,
     pub delivered_at: Option<DateTime<Utc>>,
     pub provider_message_id: Option<String>,
+    pub receipts: Option<Json<Receipts>>,
 }
 
 impl From<MessageRow> for MessageDto {
@@ -70,6 +71,7 @@ impl From<MessageRow> for MessageDto {
             error: r.delivery_error.clone(),
             delivered_at: r.delivered_at,
             provider_message_id: r.provider_message_id.clone(),
+            receipts: r.receipts.map(|x| x.0).unwrap_or_default(),
         });
         Self {
             message_key: message_key(&r.channel_id, &r.external_message_id),

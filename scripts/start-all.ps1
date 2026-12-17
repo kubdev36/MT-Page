@@ -24,6 +24,6 @@ node "$PSScriptRoot\get-stickers.mjs"
 Write-Step "start api + worker + mock platform"
 $api = Start-Api
 $worker = Start-Worker
-Start-Platform
+Start-Platform @("--receipts-url", "$ApiUrl/webhooks/mock/receipts")
 Wait-Ready
 Write-Host "api pid=$($api.Id) worker pid=$($worker.Id)  ready at $ApiUrl  mock platform at $PlatformUrl  logs: $Logs"

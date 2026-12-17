@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE messages m SET delivery_status = 'sending', delivery_attempts = 0, next_attempt_at = now(),\n             delivery_error = NULL, claimed_by = NULL, claimed_at = NULL, delivery_version = m.delivery_version + 1\n         WHERE m.id = $1 AND m.delivery_status IN ('failed', 'unknown') AND m.channel_id = ANY($2)\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id",
+  "query": "UPDATE messages m SET delivery_version = m.delivery_version + 1\n         WHERE m.id IN (SELECT x.id FROM messages x JOIN conversations c ON c.id = x.conversation_id\n                        WHERE c.channel_id = $1 AND c.external_conversation_id = $2 AND x.direction = 'outbound'\n                          AND (x.provider_message_id = ANY($3) OR x.provider_part_ids && $3)\n                        ORDER BY x.id FOR UPDATE OF x)\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivered_at, m.provider_message_id,\n                   CASE WHEN m.delivery_status = 'sent'\n                        THEN message_receipts_of(m.channel_id, m.provider_message_id, m.provider_part_ids)\n                   END AS \"receipts?: sqlx::types::Json<contracts::Receipts>\"",
   "describe": {
     "columns": [
       {
@@ -212,11 +212,18 @@
             "name": "provider_message_id"
           }
         }
+      },
+      {
+        "ordinal": 20,
+        "name": "receipts?: sqlx::types::Json<contracts::Receipts>",
+        "type_info": "Jsonb",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Int8",
+        "Text",
+        "Text",
         "TextArray"
       ]
     },
@@ -240,8 +247,9 @@
       false,
       true,
       true,
-      true
+      true,
+      null
     ]
   },
-  "hash": "e05937cfc6de5adad1687a9d3ef066a487d82551525b1c85d422cfa4fc279edf"
+  "hash": "e908552c11b20c08acfd31b6af395c0c30c902809cfb25aa5c55247f83be6bc5"
 }

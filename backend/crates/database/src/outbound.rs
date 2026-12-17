@@ -405,6 +405,13 @@ async fn publish_update(mut tx: Transaction<'_, Postgres>, row: Option<MessageRo
         tx.rollback().await?;
         return Ok(false);
     };
+    insert_update(&mut tx, row).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// `message.updated`, after a change that raised `delivery_version`.
+pub(crate) async fn insert_update(tx: &mut Transaction<'_, Postgres>, row: MessageRow) -> Result<(), sqlx::Error> {
     let conversation_id = row.conversation_id;
     let message: MessageDto = row.into();
     let (id, version) = (message.id.unwrap_or_default(), message.delivery.as_ref().map(|d| d.version).unwrap_or(0));
@@ -413,9 +420,7 @@ async fn publish_update(mut tx: Transaction<'_, Postgres>, row: Option<MessageRo
         channel_id: message.channel_id.clone(),
         message,
     };
-    insert_event(&mut tx, "message.updated", conversation_id, id, &event).await?;
-    tx.commit().await?;
-    Ok(true)
+    insert_event(tx, "message.updated", conversation_id, id, &event).await
 }
 
 pub enum ReplyChange {

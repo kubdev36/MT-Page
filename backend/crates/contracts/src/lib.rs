@@ -25,6 +25,26 @@ pub struct MockWebhookRequest {
     pub quote_message_id: Option<String>,
 }
 
+/// Body of `POST /webhooks/mock/receipts`: what became of our messages on the customer's phone.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MockReceiptRequest {
+    pub platform: String,
+    pub channel_id: String,
+    pub conversation_id: String,
+    pub event: ReceiptKind,
+    /// The platform's ids, as it gave them when we sent the messages.
+    pub message_ids: Vec<String>,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReceiptKind {
+    Received,
+    Seen,
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum AttachmentKind {
@@ -332,6 +352,19 @@ pub struct DeliveryDto {
     pub error: Option<String>,
     pub delivered_at: Option<DateTime<Utc>>,
     pub provider_message_id: Option<String>,
+    #[serde(flatten)]
+    pub receipts: Receipts,
+}
+
+/// When the customer had the whole reply, and had seen it. Same shape as the SQL function `message_receipts_of`.
+/// Zalo only tells for its phone app, so `None` does not mean "not seen".
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Receipts {
+    #[serde(default)]
+    pub received_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub seen_at: Option<DateTime<Utc>>,
 }
 
 /// Only moves forward: pending -> persisted | failed.

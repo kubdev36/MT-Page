@@ -95,6 +95,7 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
   const [bottom, setBottom] = useState<HTMLDivElement | null>(null);
   const newestKey = messages.at(-1)?.messageKey;
   const newestReplyKey = messages.findLast((m) => m.direction === "outbound")?.messageKey;
+  const lastSeenKey = messages.findLast((m) => m.delivery?.seenAt)?.messageKey;
   useEffect(() => {
     // Braces matter: newer browsers return a Promise from scrollIntoView, and an effect must not return one.
     bottom?.scrollIntoView({ block: "end" });
@@ -205,7 +206,7 @@ export function ChatPanel({ conversation }: { conversation: ConversationDto }) {
                   conversation={conversation}
                   first={firstOfGroup}
                   last={lastOfGroup}
-                  showDelivery={m.messageKey === newestReplyKey}
+                  showDelivery={m.messageKey === newestReplyKey || m.messageKey === lastSeenKey}
                   quoted={m.quote && findQuoted(m.quote, messages)}
                   flash={m.messageKey === flash}
                   onQuote={() => setQuoting(m)}
@@ -425,13 +426,23 @@ function MessageMeta({ message: m, onQuote }: { message: MessageDto; onQuote: ()
   );
 }
 
-/** Under the newest reply. The platform does not tell us when the customer has read it. */
-function DeliveryLine({ delivery }: { delivery: DeliveryDto }) {
-  const sent = delivery.status === "sent";
+/** Under the newest reply, and under the last one the customer has seen. */
+function DeliveryLine({ delivery: d }: { delivery: DeliveryDto }) {
+  const [Icon, text] =
+    d.status !== "sent"
+      ? [Clock, "Đang gửi…"]
+      : d.seenAt
+        ? [CheckCheck, `Đã xem ${clockTime(d.seenAt)}`]
+        : d.receivedAt
+          ? [CheckCheck, `Đã nhận ${clockTime(d.receivedAt)}`]
+          : [Check, `Đã gửi ${clockTime(d.deliveredAt)}`];
   return (
-    <div className="mt-1 mr-10 flex items-center justify-end gap-1 text-xs text-slate-600">
-      {sent ? <CheckCheck className="size-3.5" /> : <Clock className="size-3" />}
-      {sent ? `Đã gửi ${clockTime(delivery.deliveredAt)}` : "Đang gửi…"}
+    <div
+      title={d.status === "sent" && !d.seenAt ? "Zalo chỉ báo khi khách nhận hoặc xem trên điện thoại. Khách có thể đã xem trên máy tính." : undefined}
+      className={cn("mt-1 mr-10 flex items-center justify-end gap-1 text-xs", d.seenAt ? "text-[#0068ff]" : "text-slate-600")}
+    >
+      <Icon className="size-3.5" />
+      {text}
     </div>
   );
 }
