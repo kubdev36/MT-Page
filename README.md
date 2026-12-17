@@ -74,6 +74,7 @@ Tin trả lời có chứa `#reject` sẽ bị nền tảng giả từ chối (4
 | `node scripts\get-store-maps.mjs` | Vẽ bản đồ nhỏ quanh từng cửa hàng trong `stores.json` vào `apps/web/public/stores` (nằm trong git), từ dữ liệu OpenStreetMap. Chỉ chạy lại khi cửa hàng thêm, dời hoặc đóng |
 | `scripts\start-all.ps1 [-NoBuild]` | Bật Docker, build, migrate, tải hình sticker, chạy API, worker và nền tảng giả ở nền. Log ghi ở `backend\logs\` |
 | `scripts\stop-all.ps1` | Tắt API, worker và nền tảng giả |
+| `scripts\demo.ps1 start` | Chạy với dữ liệu demo trong DB riêng (`mtmpage_demo`), thay chỗ API và worker đang chạy. Có thêm `say`, `rush`, `worker-off`/`worker-on`, `platform-off`/`platform-on`, `stop`; cách dùng ở đầu file |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
 | `tests\run-all.ps1` | Chạy toàn bộ T01–T31. Xem [tests/README.md](tests/README.md) |
 | `tests\load\bench-stages.ps1` | Đo độ trễ từng chặng và tải PG. Kết quả CSV ở `backend\runs\`. Các script đo khác xem [tests/README.md](tests/README.md) |

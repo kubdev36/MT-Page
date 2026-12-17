@@ -4,6 +4,7 @@ node_modules/
 spikes/*/logs/
 backend/logs/
 backend/media/
+backend/media-demo/
 
 .next/
 backend/runs/
