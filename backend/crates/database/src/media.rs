@@ -1,4 +1,4 @@
-//! Rows of images, files, stickers and videos (ADR-011, ADR-013, ADR-014, ADR-017). Inbound: `pending` -> `stored` | `failed`, downloaded by the worker.
+//! Rows of images, files, stickers, videos and voice messages (ADR-011, ADR-013, ADR-014, ADR-017, ADR-018). Inbound: `pending` -> `stored` | `failed`, downloaded by the worker.
 //! Agent uploads are inserted as `stored` and linked to a message when the reply is created.
 
 use std::time::Duration;

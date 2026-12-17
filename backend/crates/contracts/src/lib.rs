@@ -37,6 +37,8 @@ pub enum AttachmentKind {
     Link,
     /// From customers only.
     Video,
+    /// Voice message, from customers only.
+    Audio,
 }
 
 impl AttachmentKind {
@@ -49,6 +51,7 @@ impl AttachmentKind {
             Self::Location => "location",
             Self::Link => "link",
             Self::Video => "video",
+            Self::Audio => "audio",
         }
     }
 }
@@ -157,6 +160,7 @@ pub const IMAGE_PREVIEW: &str = "[Hình ảnh]";
 pub const STICKER_PREVIEW: &str = "[Sticker]";
 pub const LOCATION_PREVIEW: &str = "[Vị trí]";
 pub const VIDEO_PREVIEW: &str = "[Video]";
+pub const VOICE_PREVIEW: &str = "[Tin thoại]";
 
 /// Conversation list preview. Same rule as the SQL function `message_preview` and the web UI.
 pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
@@ -167,6 +171,7 @@ pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
             AttachmentKind::Sticker => STICKER_PREVIEW.to_string(),
             AttachmentKind::Location => LOCATION_PREVIEW.to_string(),
             AttachmentKind::Video => VIDEO_PREVIEW.to_string(),
+            AttachmentKind::Audio => VOICE_PREVIEW.to_string(),
             AttachmentKind::Link => {
                 let shown = a.link.as_ref().map(|l| l.description.as_ref().unwrap_or(&l.url));
                 format!("[Liên kết] {}", shown.map_or("", String::as_str))
@@ -473,6 +478,8 @@ mod tests {
         assert_eq!(message_preview("", &link(None)), "[Liên kết] https://a.vn/b");
         let video = [AttachmentDto { kind: AttachmentKind::Video, ..image[0].clone() }];
         assert_eq!(message_preview("", &video), VIDEO_PREVIEW);
+        let voice = [AttachmentDto { kind: AttachmentKind::Audio, ..image[0].clone() }];
+        assert_eq!(message_preview("", &voice), VOICE_PREVIEW);
         assert_eq!(message_preview("", &image), IMAGE_PREVIEW);
         assert_eq!(message_preview("xem giúp mình", &image), "xem giúp mình");
         assert_eq!(message_preview("hi", &[]), "hi");

@@ -1,9 +1,10 @@
 import { Download, Loader2, Play, VideoOff } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
-import { type AttachmentDto, fileStatus, mediaUrl } from "@/lib/api";
+import { type ReactNode, useState } from "react";
+import { type AttachmentDto, mediaUrl } from "@/lib/api";
 import { clockTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useRetriedImage } from "./MessageImages";
+import { pauseOthers, useMediaStatus } from "./playback";
 
 /** Poster first; the video itself is only loaded on a click. Never larger than this, whatever its shape. */
 const SIZE = "block max-h-80 max-w-72";
@@ -12,7 +13,7 @@ const NAME = "video.mp4";
 export function MessageVideo({ attachment, sentAt }: { attachment: AttachmentDto; sentAt: string }) {
   const [playing, setPlaying] = useState(false);
   const [unplayable, setUnplayable] = useState(false);
-  const status = useVideoStatus(attachment.id);
+  const status = useMediaStatus(attachment.id);
   const posterId = attachment.video?.posterId;
   const description = attachment.video?.description;
   const src = mediaUrl(attachment.id);
@@ -28,10 +29,7 @@ export function MessageVideo({ attachment, sentAt }: { attachment: AttachmentDto
             autoPlay
             playsInline
             onError={() => setUnplayable(true)}
-            onPlay={(e) => {
-              // One at a time.
-              for (const other of document.querySelectorAll("video")) if (other !== e.currentTarget) other.pause();
-            }}
+            onPlay={(e) => pauseOthers(e.currentTarget)}
             // A picture the browser cannot decode (HEVC on some computers) plays as sound only, without an error.
             onLoadedMetadata={(e) => e.currentTarget.videoWidth === 0 && setUnplayable(true)}
             className={cn(SIZE, "mx-auto min-h-40 bg-black")}
@@ -96,25 +94,4 @@ function Poster({ id }: { id: string }) {
   if (state === "failed" || state === "waiting") return <span className="block h-40 w-72" />;
   // eslint-disable-next-line @next/next/no-img-element -- already served by our API, nothing to optimise
   return <img {...image} alt="" className={cn(SIZE, "mx-auto", state !== "loaded" && "opacity-0")} />;
-}
-
-/** The message arrives before the worker has copied the video: asks until it has, or never will. */
-function useVideoStatus(id: string) {
-  const [status, setStatus] = useState<"waiting" | "ready" | "gone">("waiting");
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let current = true;
-    const ask = async (attempt: number) => {
-      const answer = await fileStatus(id);
-      if (!current) return;
-      if (answer === "ready" || answer === "gone") setStatus(answer);
-      else timer = setTimeout(() => ask(attempt + 1), Math.min(30_000, 1000 * 2 ** attempt));
-    };
-    ask(0);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [id]);
-  return status;
 }

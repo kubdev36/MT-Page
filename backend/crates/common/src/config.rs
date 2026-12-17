@@ -90,6 +90,8 @@ pub struct AppConfig {
     pub media_dir: String,
     /// `host` or `host:port` the worker may download inbound images from.
     pub media_allowed_hosts: Vec<String>,
+    /// Program that turns voice messages into MP3 (ADR-018).
+    pub ffmpeg: String,
 }
 
 /// Access token per channel, from `channel=token,channel=token`. Never printed.
@@ -200,6 +202,7 @@ impl AppConfig {
             zalo_rate_per_minute: num("ZALO_RATE_PER_MINUTE", get("ZALO_RATE_PER_MINUTE", "100"))?,
             media_dir: get("MEDIA_DIR", "media"),
             media_allowed_hosts: list(get("MEDIA_ALLOWED_HOSTS", "127.0.0.1:3002")),
+            ffmpeg: get("FFMPEG", "ffmpeg"),
         };
         cfg.validate()?;
         Ok(cfg)

@@ -1,4 +1,4 @@
-//! Downloads inbound images, stickers and files into the media store (ADR-011, ADR-013). The `media` rows are the queue: a claim is a
+//! Downloads what customers send into the media store (ADR-011, ADR-013, ADR-017, ADR-018). The `media` rows are the queue: a claim is a
 //! lease, so a killed worker loses nothing, and downloading twice is harmless.
 //! Only hosts in `MEDIA_ALLOWED_HOSTS` are contacted and redirects are not followed: the URL comes from
 //! a webhook body and must not be able to reach internal services.
@@ -7,10 +7,15 @@ use std::{sync::Arc, time::Duration};
 
 use common::AppConfig;
 use database::media::{self as rows, DownloadJob};
-use media::{MAX_IMAGE_BYTES, MAX_INBOUND_FILE_BYTES, MediaStore, MediaWriter, image_content_type, video_content_type};
+use media::{
+    AMR, MAX_IMAGE_BYTES, MAX_INBOUND_FILE_BYTES, MAX_VOICE_BYTES, MediaStore, MediaWriter, audio_content_type,
+    image_content_type, video_content_type,
+};
 use reqwest::{StatusCode, Url};
 use sqlx::PgPool;
 use tokio::sync::{Semaphore, watch};
+
+use crate::voice;
 
 const POLL: Duration = Duration::from_millis(300);
 /// While there may be more to claim than free slots.
@@ -18,7 +23,7 @@ const BUSY_POLL: Duration = Duration::from_millis(20);
 const ERROR_BACKOFF: Duration = Duration::from_secs(1);
 /// Downloads at the same time.
 const PARALLEL: usize = 16;
-/// Whole download. Well below `DOWNLOAD_LEASE_SECS`.
+/// Whole download. With `voice::TIMEOUT`, below `DOWNLOAD_LEASE_SECS`.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45);
 /// With the delays below, about 20 minutes of platform outage.
 const MAX_ATTEMPTS: i32 = 12;
@@ -32,6 +37,7 @@ pub struct Downloader {
     http: reqwest::Client,
     store: MediaStore,
     allowed_hosts: Vec<String>,
+    ffmpeg: String,
 }
 
 enum DownloadError {
@@ -46,11 +52,20 @@ impl Downloader {
             .timeout(DOWNLOAD_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        Ok(Self { pool, http, store: MediaStore::new(&cfg.media_dir), allowed_hosts: cfg.media_allowed_hosts.clone() })
+        Ok(Self {
+            pool,
+            http,
+            store: MediaStore::new(&cfg.media_dir),
+            allowed_hosts: cfg.media_allowed_hosts.clone(),
+            ffmpeg: cfg.ffmpeg.clone(),
+        })
     }
 
     pub async fn run(self, mut shutdown: watch::Receiver<bool>) {
         tracing::info!(stage = "media.start", allowed_hosts = ?self.allowed_hosts, "media downloader started");
+        if let Err(e) = voice::check(&self.ffmpeg).await {
+            tracing::warn!(stage = "media.no_ffmpeg", program = %self.ffmpeg, error = %e, "voice messages can only be downloaded, not played: install ffmpeg or set FFMPEG");
+        }
         let this = Arc::new(self);
         let slots = Arc::new(Semaphore::new(PARALLEL));
         let mut wait = POLL;
@@ -123,6 +138,11 @@ impl Downloader {
             return Err(if retryable { Transient(error) } else { Permanent(error) });
         }
         let disk = |e: std::io::Error| Transient(format!("cannot write the file: {e}"));
+        if job.kind == "audio" {
+            let (bytes, content_type) = self.playable(job, read_voice(&mut response).await?).await;
+            self.store.write(&job.id, &bytes).await.map_err(disk)?;
+            return Ok((content_type, bytes.len()));
+        }
         let mut writer = self.store.create(&job.id).await.map_err(disk)?;
         match copy(&mut response, &mut writer, &job.kind).await {
             Ok(done) => writer.commit().await.map(|()| done).map_err(disk),
@@ -132,6 +152,34 @@ impl Downloader {
             }
         }
     }
+
+    /// Browsers cannot play AMR, the format of Zalo's voice messages. If it cannot be converted, the original is kept.
+    async fn playable(&self, job: &DownloadJob, original: Vec<u8>) -> (Vec<u8>, &'static str) {
+        let content_type = audio_content_type(&original).unwrap_or(SAVE_ONLY);
+        if content_type != AMR {
+            return (original, content_type);
+        }
+        match voice::to_mp3(&self.ffmpeg, &original).await {
+            Ok(mp3) => (mp3, "audio/mpeg"),
+            Err(e) => {
+                tracing::warn!(stage = "media.not_converted", media_id = %job.id, error = %e, "the original is kept");
+                (original, AMR)
+            }
+        }
+    }
+}
+
+async fn read_voice(response: &mut reqwest::Response) -> Result<Vec<u8>, DownloadError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) =
+        response.chunk().await.map_err(|e| DownloadError::Transient(format!("read failed: {}", e.without_url())))?
+    {
+        if bytes.len() + chunk.len() > MAX_VOICE_BYTES {
+            return Err(DownloadError::Permanent(format!("larger than {MAX_VOICE_BYTES} bytes")));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 /// In pieces, so a large file does not fill the memory.

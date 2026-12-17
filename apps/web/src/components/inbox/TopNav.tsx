@@ -1,7 +1,6 @@
 import { Bell, ChevronDown, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { WsStatus } from "@/lib/realtime";
-import logo from "./logo.png";
 
 const MENU = [
   { label: "Hội thoại", active: true },
@@ -30,7 +29,7 @@ export function TopNav({
   return (
     <header className="flex h-[60px] z-10 shrink-0 items-center bg-white pr-3 text-slate-600 shadow-[0_1px_6px_rgba(15,23,42,0.18)]">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={logo.src} alt="Minh Tuấn Mobile" className="ml-3 h-[54px] w-auto shrink-0" />
+      <img src="/img/logo.png" alt="Minh Tuấn Mobile" className="ml-3 h-[54px] w-auto shrink-0" />
       <nav className="ml-6 flex h-full items-center gap-1">
         {MENU.map((m) => (
           <button

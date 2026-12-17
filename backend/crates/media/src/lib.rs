@@ -8,6 +8,8 @@ use tokio::{fs::File, io::AsyncWriteExt};
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 /// File or video sent by a customer. Copied in pieces, never held in memory.
 pub const MAX_INBOUND_FILE_BYTES: usize = 50 * 1024 * 1024;
+/// Voice message of a customer. Held in memory to convert it; AMR needs about 100 KB a minute.
+pub const MAX_VOICE_BYTES: usize = 5 * 1024 * 1024;
 /// File sent by an agent: Zalo's limit.
 pub const MAX_OUTBOUND_FILE_BYTES: usize = 5 * 1024 * 1024;
 
@@ -129,6 +131,28 @@ pub fn video_content_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+pub const AMR: &str = "audio/amr";
+
+/// Every type but [`AMR`] plays in browsers.
+pub fn audio_content_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"#!AMR\n") || bytes.starts_with(b"#!AMR-WB\n") {
+        Some(AMR)
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        Some("audio/mp4")
+    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WAVE" {
+        Some("audio/wav")
+    } else if bytes.starts_with(b"OggS") {
+        Some("audio/ogg")
+    } else if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] & 0xF6 == 0xF0 {
+        // ADTS: the layer bits are 0, which MP3 never has.
+        Some("audio/aac")
+    } else if bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] & 0xE6 == 0xE2) {
+        Some("audio/mpeg")
+    } else {
+        None
+    }
+}
+
 /// Type of a file an agent may send, `None` = refused. These four are all that Zalo takes. The content must fit
 /// the extension, so a program renamed to .pdf is not passed on to a customer.
 pub fn document_type(name: &str, bytes: &[u8]) -> Option<&'static str> {
@@ -166,6 +190,26 @@ mod tests {
         assert_eq!(video_content_type(&[0x1A, 0x45, 0xDF, 0xA3, 1]), Some("video/webm"));
         for other in [&b""[..], b"\0\0\0\x20ftyp", b"<html>ftypisom", b"RIFF\0\0\0\0AVI LIST"] {
             assert_eq!(video_content_type(other), None);
+        }
+    }
+
+    #[test]
+    fn detects_voice_by_content() {
+        for (bytes, expected) in [
+            (&b"#!AMR\n\x3c"[..], AMR),
+            (b"#!AMR-WB\n\x3c", AMR),
+            (b"\0\0\0\x20ftypM4A ....", "audio/mp4"),
+            (b"RIFF\0\0\0\0WAVEfmt ", "audio/wav"),
+            (b"OggS\0", "audio/ogg"),
+            (&[0xFF, 0xF1, 0x50], "audio/aac"),
+            (b"ID3\x04", "audio/mpeg"),
+            (&[0xFF, 0xFB, 0x90], "audio/mpeg"),
+            (&[0xFF, 0xF3, 0x48], "audio/mpeg"),
+        ] {
+            assert_eq!(audio_content_type(bytes), Some(expected), "{bytes:?}");
+        }
+        for other in [&b""[..], b"#!AMR", b"<script>", &[0xFF, 0xD8, 0xFF], b"RIFF\0\0\0\0WEBPVP8 "] {
+            assert_eq!(audio_content_type(other), None);
         }
     }
 

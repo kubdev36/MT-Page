@@ -1,6 +1,6 @@
 //! Mock messaging platform for agent replies (ADR-009), in memory. The same `Idempotency-Key` is
 //! delivered once; a repeat returns the same providerMessageId. Content with `#reject` -> 400.
-//! `GET /images/{name}`, `GET /files/{name}`, `GET /videos/{name}` and `GET /api/emoticon/oasticker` = what a customer sent; `POST /media` = upload by us, its id is then used
+//! `GET /images/{name}`, `GET /files/{name}`, `GET /videos/{name}`, `GET /voices/{name}` and `GET /api/emoticon/oasticker` = what a customer sent; `POST /media` = upload by us, its id is then used
 //! in `/send`; `GET /media/{id}` returns the uploaded bytes.
 //! `POST /admin/config` changes behaviour at runtime: `down` (everything 503), `failRate`, `lostResponseRate`.
 //! The Zalo-style API is in `zalo.rs`; `down`, the rates and the latency apply to it too.
@@ -163,6 +163,7 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
         .service(file)
         .service(sticker)
         .service(video)
+        .service(voice)
         .service(upload)
         .service(uploaded)
         .service(deliveries)
@@ -265,6 +266,22 @@ async fn video(state: Shared, name: web::Path<String>) -> HttpResponse {
     let bytes: &'static [u8] =
         if name.starts_with("text") { b"<script>not a video</script>" } else { include_bytes!("../assets/clip.mp4") };
     HttpResponse::Ok().content_type("video/mp4").body(bytes)
+}
+
+/// Any name is the same six seconds (AMR, as from Zalo), except `missing*` (404), `text*` (200 but no sound) and
+/// `broken*` (the start of an AMR file and nothing after it).
+#[get("/voices/{name}")]
+async fn voice(state: Shared, name: web::Path<String>) -> HttpResponse {
+    if let Some(failure) = injected_failure(&state).await {
+        return failure;
+    }
+    let bytes: &'static [u8] = match name.as_str() {
+        n if n.starts_with("missing") => return HttpResponse::NotFound().finish(),
+        n if n.starts_with("text") => b"<script>not a voice</script>",
+        n if n.starts_with("broken") => b"#!AMR\n",
+        _ => include_bytes!("../assets/voice.amr"),
+    };
+    HttpResponse::Ok().content_type("audio/amr").body(bytes)
 }
 
 /// Any name is a small PDF, except `missing*` (404) and `big*` (one byte over the 50 MB the worker takes).

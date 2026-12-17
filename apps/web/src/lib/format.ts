@@ -46,6 +46,12 @@ export function fullTime(iso: string | null) {
   return iso ? new Date(iso).toLocaleString("vi-VN") : "—";
 }
 
+/** "0:06", "12:40" */
+export function playTime(seconds: number) {
+  const s = Math.floor(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
 /** "820 B", "37.97 KB", "4.20 MB" */
 export function fileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;

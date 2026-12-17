@@ -7,6 +7,7 @@ mod dispatcher;
 mod ingest;
 mod media;
 mod sender;
+mod voice;
 mod wakeup;
 mod watchdog;
 mod zalo;
