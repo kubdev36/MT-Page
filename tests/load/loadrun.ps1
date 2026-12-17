@@ -7,7 +7,7 @@ function Reset-PgLoad {
     Invoke-Psql "CREATE EXTENSION IF NOT EXISTS pg_stat_statements" | Out-Null
     Invoke-Psql "SELECT pg_stat_statements_reset()" | Out-Null
     Start-Sleep 1
-    $p = ("$(Invoke-Psql "/* bench */ SELECT d.xact_commit, d.tup_inserted + d.tup_updated + d.tup_deleted, w.wal_bytes FROM pg_stat_database d, pg_stat_wal w WHERE d.datname = 'mtmpage'")").Trim().Split("|")
+    $p = ("$(Invoke-Psql "/* bench */ SELECT d.xact_commit, d.tup_inserted + d.tup_updated + d.tup_deleted, w.wal_bytes FROM pg_stat_database d, pg_stat_wal w WHERE d.datname = '$DbName'")").Trim().Split("|")
     [pscustomobject]@{ Commits = [long]$p[0]; Rows = [long]$p[1]; Wal = [decimal]$p[2] }
 }
 
@@ -23,7 +23,7 @@ FROM (SELECT CASE
         WHEN query ~* '^\s*(begin|commit|rollback|start|savepoint|release|set |show )' THEN 'txctl'
         ELSE 'other' END AS cat, s.*
       FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid
-      WHERE d.datname = 'mtmpage' AND s.query NOT LIKE '%/* bench */%') x
+      WHERE d.datname = '$DbName' AND s.query NOT LIKE '%/* bench */%') x
 GROUP BY cat
 "@
     $o = [ordered]@{}
@@ -32,7 +32,7 @@ GROUP BY cat
         $o["$($p[0]) stmts"] = [long]$p[1]
         $o["$($p[0]) ms"] = [long]$p[2]
     }
-    $p = ("$(Invoke-Psql "/* bench */ SELECT d.xact_commit, d.tup_inserted + d.tup_updated + d.tup_deleted, w.wal_bytes FROM pg_stat_database d, pg_stat_wal w WHERE d.datname = 'mtmpage'")").Trim().Split("|")
+    $p = ("$(Invoke-Psql "/* bench */ SELECT d.xact_commit, d.tup_inserted + d.tup_updated + d.tup_deleted, w.wal_bytes FROM pg_stat_database d, pg_stat_wal w WHERE d.datname = '$DbName'")").Trim().Split("|")
     $commits = [long]$p[0] - $Before.Commits
     $stmts = 0; foreach ($k in @($o.Keys)) { if ($k -like "* stmts") { $stmts += $o[$k] } }
     $o["total stmts"] = $stmts

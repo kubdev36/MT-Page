@@ -6,7 +6,7 @@ import http from "k6/http";
 import ws from "k6/ws";
 import exec from "k6/execution";
 import { check, sleep } from "k6";
-import { Counter } from "k6/metrics";
+import { Counter, Trend } from "k6/metrics";
 
 const API = __ENV.API || "http://127.0.0.1:3001";
 const RUN = __ENV.RUN || `k6-${Date.now()}`;
@@ -23,6 +23,10 @@ const JSON_HEADERS = { headers: { "Content-Type": "application/json" } };
 const RAMP_S = Math.min(60, Math.floor(durationMs(DURATION) / 5000));
 
 const wsEvents = new Counter("ws_events");
+// Webhook received -> first shown to an agent. Measured by a few clients: parsing every event in all of them would
+// make k6 itself the bottleneck.
+const shown = new Trend("ws_shown_ms");
+const MEASURING_CLIENTS = 5;
 const replies = new Counter("replies_sent");
 const transportRetries = new Counter("webhook_transport_retries");
 
@@ -51,6 +55,7 @@ export const options = {
     "http_req_duration{name:reply}": ["p(95)<500"],
     "http_req_failed{name:webhook}": ["rate<0.01"],
     checks: ["rate>0.99"],
+    ws_shown_ms: ["p(95)<500"],
   },
   summaryTrendStats: ["avg", "p(50)", "p(95)", "p(99)", "max"],
 };
@@ -120,7 +125,13 @@ export function wsClient(data) {
   const url = `${API.replace(/^http/, "ws")}/ws?${SCOPE}`;
   const remaining = durationMs(DURATION) - (Date.now() - data.base);
   const res = ws.connect(url, null, (socket) => {
-    socket.on("message", () => wsEvents.add(1));
+    const measures = exec.scenario.iterationInTest < MEASURING_CLIENTS;
+    socket.on("message", (text) => {
+      wsEvents.add(1);
+      if (!measures) return;
+      const event = JSON.parse(text);
+      if (event.type === "message.pending") shown.add(Date.now() - Date.parse(event.message.receivedAt));
+    });
     socket.setTimeout(() => socket.close(), Math.max(1000, remaining));
   });
   check(res, { "ws 101": (r) => r && r.status === 101 });

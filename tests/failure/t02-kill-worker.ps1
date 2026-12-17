@@ -17,9 +17,13 @@ $sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate {
     Set-Location $dir
     & "$bin\mtm-sim.exe" send --run $run --count $count --rate $rate --conversations 50 2>&1
 }
+function Get-InRam { [int]("$(Invoke-Psql "SELECT count(*) FROM apalis.jobs j WHERE j.idempotency_key LIKE '%:$run-%' AND j.status = 'Running' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.channel_id || ':' || m.external_message_id = j.idempotency_key)")".Trim()) }
 Start-Sleep $KillAfterSec
+# Right after a flush nothing is in RAM: wait for the next batch to fill up.
+$deadline = (Get-Date).AddSeconds(8)
+while ((Get-InRam) -eq 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
 Stop-Worker
-$inRam = [int]("$(Invoke-Psql "SELECT count(*) FROM apalis.jobs j WHERE j.idempotency_key LIKE '%:$run-%' AND j.status = 'Running' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.channel_id || ':' || m.external_message_id = j.idempotency_key)")".Trim())
+$inRam = Get-InRam
 Write-Host "worker killed; jobs of this run by status:"
 Invoke-Psql "SELECT status || '=' || count(*) FROM apalis.jobs WHERE idempotency_key LIKE '%:$run-%' GROUP BY status" | Out-Host
 Write-Host "in flight at kill (Running, message not committed): $inRam"

@@ -8,7 +8,7 @@ Invoke-Psql "CREATE EXTENSION IF NOT EXISTS pg_stat_statements" | Out-Null
 
 function Get-PgCounters {
     Start-Sleep 2   # PG flushes per-backend stats at most once per second
-    $p = ("$(Invoke-Psql "SELECT xact_commit, tup_inserted, tup_updated FROM pg_stat_database WHERE datname = 'mtmpage'")").Trim().Split("|")
+    $p = ("$(Invoke-Psql "SELECT xact_commit, tup_inserted, tup_updated FROM pg_stat_database WHERE datname = '$DbName'")").Trim().Split("|")
     [pscustomobject]@{ Commits = [long]$p[0]; Rows = [long]$p[1] + [long]$p[2] }
 }
 
@@ -28,7 +28,7 @@ $rows = foreach ($rep in 1..$Repeat) {
     $after = Get-PgCounters
 
     $drain = [double]("$(Invoke-Psql "SELECT extract(epoch FROM max(persisted_at) - '$t0'::timestamp AT TIME ZONE 'UTC') FROM messages WHERE external_message_id LIKE '$run-%'")").Trim()
-    $stmts = [long]("$(Invoke-Psql "SELECT coalesce(sum(calls),0) FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid WHERE d.datname = 'mtmpage' AND query ~* '(customers|conversations|messages|outbox_events)' AND query !~* '^\s*select'")").Trim()
+    $stmts = [long]("$(Invoke-Psql "SELECT coalesce(sum(calls),0) FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid WHERE d.datname = '$DbName' AND query ~* '(customers|conversations|messages|outbox_events)' AND query !~* '^\s*select'")").Trim()
     $batches = (Get-Content "$Logs\worker.drain.out.log" | Select-String '"stage":"batch.committed"').Count
     [pscustomobject]@{
         Run                = $rep
