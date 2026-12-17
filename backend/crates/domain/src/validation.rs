@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
-use contracts::{AttachmentKind, InboundAttachment, MockReceiptRequest, MockWebhookRequest, SendReplyRequest};
+use contracts::{AttachmentKind, InboundAttachment, LabelInput, MockReceiptRequest, MockWebhookRequest, SendReplyRequest};
 
 pub const MAX_ID_LEN: usize = 128;
 pub const MAX_CONTENT_CHARS: usize = 4000;
@@ -10,6 +10,8 @@ pub const MAX_FUTURE_SKEW_MINUTES: i64 = 5;
 pub const MAX_ATTACHMENTS: usize = 10;
 pub const MAX_URL_LEN: usize = 2048;
 pub const MAX_RECEIPT_IDS: usize = 200;
+pub const MAX_LABEL_NAME_CHARS: usize = 50;
+pub const MAX_LABEL_POSITION: i32 = 100_000;
 
 /// `Err` is a human-readable reason, returned as HTTP 400.
 pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Result<(), String> {
@@ -150,6 +152,39 @@ pub const MAX_REPLY_CHARS: usize = 2000;
 /// Client message ids: 8..=64 of `[A-Za-z0-9_-]` (a UUID fits).
 pub const CLIENT_ID_LEN: std::ops::RangeInclusive<usize> = 8..=64;
 
+/// Also for the name of a group.
+pub fn label_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    match name.chars().count() {
+        0 => Err("name must not be empty".to_string()),
+        n if n > MAX_LABEL_NAME_CHARS => Err(format!("name longer than {MAX_LABEL_NAME_CHARS} characters")),
+        _ => Ok(name),
+    }
+}
+
+/// In the form the database keeps: trimmed, upper case shortcut, lower case colours.
+pub fn clean_label(label: LabelInput) -> Result<LabelInput, String> {
+    let shortcut = label.shortcut.map(|s| s.trim().to_ascii_uppercase()).filter(|s| !s.is_empty());
+    if shortcut.as_deref().is_some_and(|s| !matches!(s.as_bytes(), [b'1'..=b'9' | b'A'..=b'Z'])) {
+        return Err("shortcut must be one character: 1-9 or A-Z".to_string());
+    }
+    if label.position.is_some_and(|p| !(0..=MAX_LABEL_POSITION).contains(&p)) {
+        return Err(format!("position must be 0 to {MAX_LABEL_POSITION}"));
+    }
+    let color = |c: &str| {
+        let hex = c.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        hex.map(|h| format!("#{}", h.to_ascii_lowercase())).ok_or("colours must look like #1a2b3c".to_string())
+    };
+    Ok(LabelInput {
+        name: label_name(&label.name)?.to_string(),
+        shortcut,
+        background: color(&label.background)?,
+        color: color(&label.color)?,
+        position: label.position,
+        enabled: label.enabled,
+    })
+}
+
 /// `Err` is a human-readable reason, returned as HTTP 400.
 pub fn validate_reply(reply: &SendReplyRequest) -> Result<(), String> {
     let SendReplyRequest { client_message_id, content, attachment_ids, sticker_id, quote_message_id } = reply;
@@ -190,6 +225,31 @@ pub fn validate_reply(reply: &SendReplyRequest) -> Result<(), String> {
 mod tests {
     use super::*;
     use contracts::Coordinates;
+
+    #[test]
+    fn labels_are_cleaned() {
+        let label = |name: &str, shortcut: &str, background: &str| {
+            clean_label(LabelInput {
+                name: name.into(),
+                shortcut: Some(shortcut.into()),
+                background: background.into(),
+                color: "#FFFFFF".into(),
+                position: None,
+                enabled: true,
+            })
+        };
+        let ok = label("  KHÁCH PHÁ ", "q", "#F43F5E").unwrap();
+        assert_eq!((ok.name.as_str(), ok.shortcut.as_deref(), ok.background.as_str()), ("KHÁCH PHÁ", Some("Q"), "#f43f5e"));
+        assert_eq!(label("a", " ", "#000000").unwrap().shortcut, None);
+        for shortcut in ["0", "12", "Đ", "-"] {
+            assert!(label("a", shortcut, "#000000").is_err(), "{shortcut}");
+        }
+        for background in ["", "red", "#fff", "#00000g", "000000", "#0000000"] {
+            assert!(label("a", "1", background).is_err(), "{background}");
+        }
+        assert!(label(" ", "1", "#000000").is_err());
+        assert!(label(&"x".repeat(MAX_LABEL_NAME_CHARS + 1), "1", "#000000").is_err());
+    }
 
     #[test]
     fn reply_validation() {

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE conversations c SET\n             unread_count = c.unread_count + CASE WHEN EXISTS (\n                 SELECT 1 FROM read_receipts r\n                 WHERE r.conversation_id = c.id AND r.reader_scope = $5\n                   AND (r.last_read_at, r.last_read_external_id) >= ($2, $3)\n             ) THEN 0 ELSE 1 END,\n             last_message_id = CASE WHEN c.last_message_at IS NULL\n                 OR ($2, $3) > (c.last_message_at, c.last_message_external_id) THEN $4 ELSE c.last_message_id END,\n             last_message_external_id = CASE WHEN c.last_message_at IS NULL\n                 OR ($2, $3) > (c.last_message_at, c.last_message_external_id) THEN $3 ELSE c.last_message_external_id END,\n             last_message_at = CASE WHEN c.last_message_at IS NULL\n                 OR ($2, $3) > (c.last_message_at, c.last_message_external_id) THEN $2 ELSE c.last_message_at END,\n             updated_at = now()\n         WHERE c.id = $1 RETURNING c.id, c.channel_id, c.external_conversation_id,\n                     (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS \"external_customer_id!\",\n                     c.last_message_at, c.last_message_external_id,\n                     (SELECT message_preview(content, attachments) FROM messages WHERE id = c.last_message_id) AS last_message_preview,\n                     c.unread_count, c.updated_at",
+  "query": "UPDATE conversations c SET\n             last_message_id = CASE WHEN c.last_message_at IS NULL\n                 OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)\n                 THEN m.id ELSE c.last_message_id END,\n             last_message_external_id = CASE WHEN c.last_message_at IS NULL\n                 OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)\n                 THEN m.external_message_id ELSE c.last_message_external_id END,\n             last_message_at = CASE WHEN c.last_message_at IS NULL\n                 OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)\n                 THEN m.sent_at ELSE c.last_message_at END,\n             updated_at = now()\n         FROM messages m\n         WHERE c.id = $1 AND m.id = $2 RETURNING c.id, c.channel_id, c.external_conversation_id,\n                     (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS \"external_customer_id!\",\n                     c.last_message_at, c.last_message_external_id,\n                     (SELECT message_preview(content, attachments) FROM messages WHERE id = c.last_message_id) AS last_message_preview,\n                     c.unread_count, c.updated_at, c.label_ids, c.labels_version",
   "describe": {
     "columns": [
       {
@@ -91,15 +91,34 @@
             "name": "updated_at"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "label_ids",
+        "type_info": "Int8Array",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "label_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "labels_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "labels_version"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Int8",
-        "Timestamptz",
-        "Text",
-        "Int8",
-        "Text"
+        "Int8"
       ]
     },
     "nullable": [
@@ -111,8 +130,10 @@
       true,
       null,
       false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "671f543e0811253ea31ecda8bc742e8c34aabede0b14f5e683964d9979df7c36"
+  "hash": "ede8af049480c116988f4741fb3d3ed98423de9245ff27e6884300921f9cf101"
 }

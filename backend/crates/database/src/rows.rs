@@ -13,6 +13,8 @@ pub struct ConversationRow {
     pub last_message_preview: Option<String>,
     pub unread_count: i32,
     pub updated_at: DateTime<Utc>,
+    pub label_ids: Vec<i64>,
+    pub labels_version: i32,
 }
 
 impl From<ConversationRow> for ConversationDto {
@@ -27,6 +29,8 @@ impl From<ConversationRow> for ConversationDto {
             last_message_preview: r.last_message_preview,
             unread_count: r.unread_count,
             updated_at: r.updated_at,
+            label_ids: r.label_ids,
+            labels_version: r.labels_version,
         }
     }
 }

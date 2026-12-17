@@ -15,6 +15,7 @@ import {
   type RealtimeEvent,
   WS_URL,
 } from "./api";
+import { noteLabels } from "./labels";
 
 export type WsStatus = "connecting" | "open" | "reconnecting";
 
@@ -23,6 +24,9 @@ export const qk = {
   messages: (id: number) => ["messages", id] as const,
   unreadCount: ["unread-count"] as const,
   undelivered: ["undelivered"] as const,
+  labelGroups: ["label-groups"] as const,
+  /** Pages of conversations with one of these labels, see api.conversations. */
+  byLabel: ["by-label"] as const,
 };
 
 /** Refetch the unread counter at most once per second: under load every event would otherwise trigger a request. */
@@ -41,6 +45,15 @@ function refreshUndelivered(qc: QueryClient) {
   undeliveredTimer ??= setTimeout(() => {
     undeliveredTimer = undefined;
     qc.invalidateQueries({ queryKey: qk.undelivered });
+  }, 1000);
+}
+
+/** Same for the lists by label. */
+let byLabelTimer: ReturnType<typeof setTimeout> | undefined;
+function refreshByLabel(qc: QueryClient) {
+  byLabelTimer ??= setTimeout(() => {
+    byLabelTimer = undefined;
+    qc.invalidateQueries({ queryKey: qk.byLabel });
   }, 1000);
 }
 
@@ -93,10 +106,14 @@ function putFirst(data: ConversationPages, conv: ConversationDto): ConversationP
 export function applyRead(qc: QueryClient, conv: ConversationDto) {
   const read = (c: ConversationDto) =>
     c.id === conv.id && conv.updatedAt >= c.updatedAt ? { ...c, unreadCount: conv.unreadCount, updatedAt: conv.updatedAt } : c;
-  qc.setQueryData<ConversationPages>(qk.conversations, (old) =>
-    old ? { ...old, pages: old.pages.map((p) => ({ ...p, items: p.items.map(read) })) } : old,
-  );
+  for (const queryKey of [qk.conversations, qk.byLabel]) {
+    qc.setQueriesData<ConversationPages>({ queryKey }, (old) =>
+      old ? { ...old, pages: old.pages.map((p) => ({ ...p, items: p.items.map(read) })) } : old,
+    );
+  }
 }
+
+let connectedBefore = false;
 
 /**
  * Realtime is a hint, REST is the truth: events are upserted by key (duplicates are harmless) and never move
@@ -130,7 +147,8 @@ export function useRealtime(onInbound: (message: MessageDto) => void) {
       setStatus(attempt.current === 0 ? "connecting" : "reconnecting");
       ws = new WebSocket(`${WS_URL}?channels=${encodeURIComponent(CHANNELS.join(","))}`);
       ws.onopen = () => {
-        if (attempt.current > 0) resync(qc); // we may have missed events while down
+        if (connectedBefore) resync(qc); // we may have missed events while down, or between two pages
+        connectedBefore = true;
         attempt.current = 0;
         setStatus("open");
       };
@@ -145,6 +163,12 @@ export function useRealtime(onInbound: (message: MessageDto) => void) {
         } else if (ev.type === "message.updated" && ev.message.conversationId != null) {
           upsertTimeline(qc, ev.message.conversationId, ev.message);
           if (touchesUndelivered(qc, ev.message)) refreshUndelivered(qc);
+        } else if (ev.type === "conversation.labels") {
+          noteLabels(ev.conversation);
+          refreshByLabel(qc);
+        } else if (ev.type === "labels.changed") {
+          qc.invalidateQueries({ queryKey: qk.labelGroups });
+          refreshByLabel(qc);
         } else if (ev.type === "resync") resync(qc);
       };
       ws.onclose = () => {
@@ -170,6 +194,8 @@ export function resync(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: qk.conversations });
   qc.invalidateQueries({ queryKey: qk.unreadCount });
   qc.invalidateQueries({ queryKey: qk.undelivered });
+  qc.invalidateQueries({ queryKey: qk.labelGroups });
+  qc.invalidateQueries({ queryKey: qk.byLabel });
   qc.invalidateQueries({ queryKey: ["messages"] });
 }
 
@@ -194,6 +220,7 @@ export function upsertTimeline(qc: QueryClient, conversationId: number, message:
 }
 
 function applyMessage(qc: QueryClient, message: MessageDto, conversation: ConversationDto) {
+  noteLabels(conversation);
   // Replace by channel + external id (server state is authoritative); this also drops the provisional entry.
   qc.setQueryData<ConversationPages>(qk.conversations, (old) => {
     if (!old) return old;
@@ -236,6 +263,8 @@ function applyPending(qc: QueryClient, message: MessageDto) {
       lastMessagePreview: messagePreview(message),
       unreadCount: 1,
       updatedAt: message.receivedAt,
+      labelIds: [],
+      labelsVersion: 0,
     };
     return putFirst(old, provisional);
   });

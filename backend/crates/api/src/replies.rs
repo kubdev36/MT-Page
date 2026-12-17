@@ -141,6 +141,6 @@ fn unusable_attachment() -> HttpResponse {
     bad_request("an attachment is unknown or was already sent".to_string())
 }
 
-fn bad_request(error: String) -> HttpResponse {
+pub(crate) fn bad_request(error: String) -> HttpResponse {
     HttpResponse::BadRequest().json(serde_json::json!({ "error": error }))
 }

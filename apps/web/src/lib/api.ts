@@ -74,7 +74,31 @@ export type ConversationDto = {
   lastMessagePreview: string | null;
   unreadCount: number;
   updatedAt: string;
+  /** May hold ids of deleted labels. Read it through lib/labels, which knows the latest change. */
+  labelIds: number[];
+  /** +1 on every change of labelIds; keep the highest seen. */
+  labelsVersion: number;
 };
+
+/** Labels for the channels attached to the group. A channel uses one group. */
+export type LabelGroup = { id: number; name: string; channels: string[]; labels: Label[] };
+
+export type Label = LabelInput & { id: number; position: number; createdAt: string };
+
+export type LabelInput = {
+  name: string;
+  /** Pressed with Alt: 1-9 or A-Z. */
+  shortcut: string | null;
+  /** #rrggbb */
+  background: string;
+  color: string;
+  /** Absent = after the others when created, not changed when edited. */
+  position?: number;
+  /** Off: cannot be added any more, but stays on the conversations that have it. */
+  enabled: boolean;
+};
+
+export type LabelEvent = { id: number; labelId: number; labelName: string; action: "added" | "removed"; actor: string; createdAt: string };
 
 /** `message` = the newest message that matches; without it only the customer matches. */
 export type SearchHit = {
@@ -91,6 +115,9 @@ export type RealtimeEvent =
   | { type: "message.pending"; eventId: string; channelId: string; message: MessageDto }
   // Agent reply status change: upsert, keeping the highest delivery.version.
   | { type: "message.updated"; eventId: string; channelId: string; message: MessageDto }
+  | { type: "conversation.labels"; eventId: string; channelId: string; conversation: ConversationDto }
+  // Labels or groups were edited: load them again.
+  | { type: "labels.changed"; eventId: string }
   | { type: "resync"; reason: string };
 
 export const CHANNELS = (process.env.NEXT_PUBLIC_CHANNELS ?? "oa-test-001,oa-test-002,oa-test-003").split(",");
@@ -101,6 +128,8 @@ export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** With 409 from the label settings: what is in use already. */
+    readonly conflict?: "name" | "shortcut" | "channel",
   ) {
     super(message);
   }
@@ -119,17 +148,24 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new HttpError(res.status, `${res.status} ${body.error ?? res.statusText}`);
+    throw new HttpError(res.status, `${res.status} ${body.error ?? res.statusText}`, body.conflict);
   }
   return res.json() as Promise<T>;
 }
 
+const withBody = (method: "POST" | "PUT", body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
 const scope = () => `channels=${encodeURIComponent(CHANNELS.join(","))}`;
 
 export const api = {
-  conversations: (before?: string | null) =>
+  /** `labels`: ids separated by commas (any of them) or "none". Those answers have stored conversations only. */
+  conversations: (before?: string | null, labels?: string) =>
     http<Page<ConversationDto>>(
-      `/conversations?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`,
+      `/conversations?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}${labels ? `&labels=${labels}` : ""}`,
     ),
   messages: (conversationId: number, before?: string | null) =>
     http<Page<MessageDto>>(
@@ -167,6 +203,19 @@ export const api = {
   confirmSent: (messageId: number) =>
     http<MessageDto>(`/messages/${messageId}/confirm-sent?${scope()}`, { method: "POST" }),
   dismissReply: (messageId: number) => http<MessageDto>(`/messages/${messageId}/dismiss?${scope()}`, { method: "POST" }),
+  labelGroups: () => http<{ items: LabelGroup[] }>("/label-groups"),
+  createLabelGroup: (name: string) => http<{ id: number }>("/label-groups", withBody("POST", { name })),
+  updateLabelGroup: (id: number, name: string, channels: string[]) => http(`/label-groups/${id}`, withBody("PUT", { name, channels })),
+  deleteLabelGroup: (id: number) => http(`/label-groups/${id}`, { method: "DELETE" }),
+  createLabel: (groupId: number, label: LabelInput) => http<{ id: number }>(`/label-groups/${groupId}/labels`, withBody("POST", label)),
+  updateLabel: (id: number, { name, shortcut, background, color, position, enabled }: LabelInput) =>
+    http(`/labels/${id}`, withBody("PUT", { name, shortcut, background, color, position, enabled })),
+  deleteLabels: (ids: number[]) => http<{ deleted: number }>("/labels/delete", withBody("POST", { ids })),
+  copyLabels: (ids: number[], toGroup: number) => http<{ copied: number }>(`/label-groups/${toGroup}/copy`, withBody("POST", { ids })),
+  /** Safe to repeat. */
+  setLabel: (conversationId: number, labelId: number, on: boolean) =>
+    http<ConversationDto>(`/conversations/${conversationId}/labels/${labelId}?${scope()}`, { method: on ? "PUT" : "DELETE" }),
+  labelEvents: (conversationId: number) => http<{ items: LabelEvent[] }>(`/conversations/${conversationId}/label-events?${scope()}`),
 };
 
 /** Same limits as the API (media crate, domain::MAX_ATTACHMENTS). */

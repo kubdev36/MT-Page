@@ -97,6 +97,32 @@ const CONVERSATIONS = [
   ] },
 ];
 
+// name, shortcut, background, text colour. The conversations in `on` have it.
+const LABELS = [
+  ["NH ANDROID", "1", "#bef264", "#14532d"],
+  ["KHÁCH PHÁ", "2", "#f43f5e", "#ffffff"],
+  ["HẾT HÀNG", "3", "#2dd4bf", "#ffffff"],
+  ["NH IPHONE NEW", "4", "#dc2626", "#ffffff", ["Nguyễn Thu Hà", "Vũ Hoàng Long"]],
+  ["NH MÁY CŨ", "5", "#d9f99d", "#14532d", ["Lê Thị Mai"]],
+  ["NH SAM SUNG", "6", "#fef08a", "#713f12"],
+  ["NH ÂM THANH", "7", "#f472b6", "#ffffff", ["Hoàng Gia Huy"]],
+  ["NON IPHONE NEW", "8", "#6ee7b7", "#134e4a"],
+  ["NH PHỤ KIỆN", "9", "#a7f3d0", "#064e3b", ["Ngô Phương Linh"]],
+  ["NH GIA DỤNG", "G", "#65a30d", "#ffffff"],
+  ["Macbook Neo", "M", "#14b8a6", "#ffffff"],
+  ["NH SỬA CHỮA", "S", "#f472b6", "#fef9c3", ["Trần Minh Khoa"]],
+  ["NH ICT", null, "#fda4af", "#4c0519"],
+  ["ĐÃ TẠO ĐƠN", "D", "#059669", "#ffffff", ["Bùi Thanh Tâm"]],
+  ["HOÀN CỌC", "H", "#fb7185", "#ffffff"],
+  ["18 SR LIKE NEW", null, "#34d399", "#ffffff"],
+  ["MÁY CŨ KHÔNG THU", null, "#78716c", "#ffffff"],
+  ["KHÁCH TC- ĐM", "T", "#fb923c", "#ffffff", ["Vũ Hoàng Long"]],
+  ["KHÁCH CHẤT LƯỢNG", "Q", "#fb923c", "#ffffff", ["Công ty ABC - Anh Tuấn"]],
+  ["KHÁCH TIỀM NĂNG", "K", "#f97316", "#ffffff", ["Nguyễn Thu Hà"]],
+  ["KHÁCH CHỐT ĐƠN", "C", "#fb923c", "#ffffff"],
+  ["KHÁCH ĐẶT HẸN", "E", "#fdba74", "#ffffff"],
+];
+
 let n = 0;
 // 503 = busy, safe to repeat: every message has its own id.
 const request = async (path, init) => {
@@ -171,6 +197,20 @@ async function play({ who, channel, steps }) {
 const psql = (sql) =>
   execFileSync("docker", ["exec", "-i", "mtmpage_poc_pg", "psql", "-U", "poc", "-d", DB, "-v", "ON_ERROR_STOP=1", "-tAq"], { input: sql, encoding: "utf8" }).trim();
 
+const put = (path, body) =>
+  request(path, { method: "PUT", ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
+
+async function labels(conversationOf) {
+  const group = "MINH TUẤN MOBILE";
+  const { id } = await post("/label-groups", { name: group });
+  await put(`/label-groups/${id}`, { name: group, channels: [1, 2, 3].map(channelId) });
+  for (const [name, shortcut, background, color, on = []] of LABELS) {
+    const label = await post(`/label-groups/${id}/labels`, { name, shortcut, background, color, enabled: true });
+    for (const who of on) await put(`/conversations/${conversationOf(who)}/labels/${label.id}`);
+  }
+  await post("/label-groups", { name: "Nhóm mới" });
+}
+
 async function seed() {
   // It rewrites times directly in the tables.
   if (!DB.includes("demo")) throw new Error(`refusing to seed "${DB}": not a demo database`);
@@ -191,6 +231,7 @@ async function seed() {
       FROM (SELECT DISTINCT ON (conversation_id) * FROM messages ORDER BY conversation_id, sent_at DESC, external_message_id DESC) l WHERE l.conversation_id = c.id;
     UPDATE conversations c SET unread_count = v.unread FROM (VALUES ${unread}) AS v(id, unread) WHERE c.id = v.id;
     COMMIT;`);
+  await labels((who) => all.find((c) => c.who === who).sent[0].conversationId);
   const failed = psql("SELECT count(*) FROM media WHERE status = 'failed'");
   console.log(`${all.length} conversations, ${all.flatMap((c) => c.sent).length} messages, files not copied: ${failed}`);
 }

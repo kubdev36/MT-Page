@@ -6,7 +6,7 @@ use sqlx::PgPool;
 
 use crate::{
     ingest::DEFAULT_READER,
-    rows::MessageRow,
+    rows::{ConversationRow, MessageRow},
 };
 
 /// Keyset cursor `(last_message_at, id)` of the last conversation of the previous page.
@@ -66,13 +66,64 @@ pub async fn list_conversations(
     )
     .fetch_all(pool)
     .await?;
+    Ok(conversation_page(rows, limit))
+}
 
+fn conversation_page(rows: Vec<ConversationRow>, limit: i64) -> ConversationPage {
     let next_cursor = if rows.len() as i64 == limit {
         rows.last().map(|r| ConversationCursor { at: r.last_message_at, id: r.id }.encode())
     } else {
         None
     };
-    Ok(ConversationPage { items: rows.into_iter().map(Into::into).collect(), next_cursor })
+    ConversationPage { items: rows.into_iter().map(Into::into).collect(), next_cursor }
+}
+
+/// [`list_conversations`] of those with at least one of these labels.
+pub async fn list_labelled(
+    pool: &PgPool,
+    channels: &[String],
+    label_ids: &[i64],
+    before: Option<&ConversationCursor>,
+    limit: i64,
+) -> Result<ConversationPage, sqlx::Error> {
+    let rows = select_conversations!(
+        " WHERE c.channel_id = ANY($1) AND c.label_ids && $5 AND c.label_ids <> '{}'
+            AND ($2::text IS NULL
+                 OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))
+          ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC
+          LIMIT $4",
+        channels,
+        before.map(ConversationCursor::sql_at),
+        before.map_or(0, |c| c.id),
+        limit,
+        label_ids,
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(conversation_page(rows, limit))
+}
+
+/// [`list_conversations`] of those without a label. Ids of deleted labels do not count.
+pub async fn list_unlabelled(
+    pool: &PgPool,
+    channels: &[String],
+    before: Option<&ConversationCursor>,
+    limit: i64,
+) -> Result<ConversationPage, sqlx::Error> {
+    let rows = select_conversations!(
+        " WHERE c.channel_id = ANY($1) AND NOT c.label_ids && ARRAY(SELECT id FROM labels)
+            AND ($2::text IS NULL
+                 OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))
+          ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC
+          LIMIT $4",
+        channels,
+        before.map(ConversationCursor::sql_at),
+        before.map_or(0, |c| c.id),
+        limit,
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(conversation_page(rows, limit))
 }
 
 /// Keyset cursor `(sent_at, id)` of the last item of the previous page.

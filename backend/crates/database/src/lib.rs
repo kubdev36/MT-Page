@@ -39,7 +39,8 @@ macro_rules! select_conversations {
                     cu.external_customer_id AS "external_customer_id!",
                     c.last_message_at AS "last_message_at?", c.last_message_external_id AS "last_message_external_id?",
                     message_preview(m.content, m.attachments) AS "last_message_preview?",
-                    c.unread_count AS "unread_count!", c.updated_at AS "updated_at!"
+                    c.unread_count AS "unread_count!", c.updated_at AS "updated_at!",
+                    c.label_ids AS "label_ids!", c.labels_version AS "labels_version!"
              FROM conversations c
              JOIN customers cu ON cu.id = c.customer_id
              LEFT JOIN messages m ON m.id = c.last_message_id"#
@@ -59,7 +60,7 @@ macro_rules! update_conversations {
                      (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS "external_customer_id!",
                      c.last_message_at, c.last_message_external_id,
                      (SELECT message_preview(content, attachments) FROM messages WHERE id = c.last_message_id) AS last_message_preview,
-                     c.unread_count, c.updated_at"#
+                     c.unread_count, c.updated_at, c.label_ids, c.labels_version"#
             $(, $arg)*
         )
     };
@@ -68,6 +69,7 @@ macro_rules! update_conversations {
 pub mod errors;
 pub mod ingest;
 pub mod ingest_batch;
+pub mod labels;
 pub mod media;
 pub mod outbound;
 pub mod outbox;

@@ -21,11 +21,9 @@ import {
   RotateCw,
   Search,
   Send,
-  Settings,
   SlidersHorizontal,
   Smile,
   Sparkles,
-  Tag,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -50,6 +48,7 @@ import { splitStores } from "@/lib/stores";
 import { draftOf, publishDrafts, saveDraft } from "@/lib/drafts";
 import { confirmSent, dismissReply, type PickedFile, retryReply, sendReply } from "@/lib/replies";
 import { Avatar } from "./Avatar";
+import { LabelBar } from "./LabelBar";
 import { FileBadge, MessageFiles } from "./MessageFiles";
 import { MessageImages, MessageSticker } from "./MessageImages";
 import { MessageLink } from "./MessageLink";
@@ -65,32 +64,6 @@ import { channelLabel, clockTime, dayLabel, fileSize, relativeTime, shortDateTim
 /** Same limit as the API (domain::MAX_REPLY_CHARS). */
 const MAX_REPLY_CHARS = 2000;
 const GROUP_GAP_MS = 5 * 60_000;
-
-/** Display only: tagging is not part of the POC, so every tag is shown as not applied. */
-const TAGS: [string, string][] = [
-  ["NH ANDROID", "bg-lime-300 text-green-900"],
-  ["KHÁCH PHÁ", "bg-rose-500 text-white"],
-  ["HẾT HÀNG", "bg-teal-400 text-white"],
-  ["NH IPHONE NEW", "bg-red-600 text-white"],
-  ["NH MÁY CŨ", "bg-lime-200 text-green-900"],
-  ["NH SAM SUNG", "bg-yellow-200 text-yellow-900"],
-  ["NH ÂM THANH", "bg-pink-400 text-white"],
-  ["NON IPHONE NEW", "bg-emerald-300 text-teal-900"],
-  ["NH PHỤ KIỆN", "bg-emerald-200 text-emerald-900"],
-  ["NH GIA DỤNG", "bg-lime-600 text-white"],
-  ["Macbook Neo", "bg-teal-500 text-white"],
-  ["NH SỬA CHỮA", "bg-pink-400 text-yellow-100"],
-  ["NH ICT", "bg-rose-300 text-rose-950"],
-  ["ĐÃ TẠO ĐƠN", "bg-emerald-600 text-white"],
-  ["HOÀN CỌC", "bg-rose-400 text-white"],
-  ["18 SR LIKE NEW", "bg-emerald-400 text-white"],
-  ["MÁY CŨ KHÔNG THU", "bg-stone-500 text-white"],
-  ["KHÁCH TC- ĐM", "bg-orange-400 text-white"],
-  ["KHÁCH CHẤT LƯỢNG", "bg-orange-400 text-white"],
-  ["KHÁCH TIỀM NĂNG", "bg-orange-500 text-white"],
-  ["KHÁCH CHỐT ĐƠN", "bg-orange-400 text-white"],
-  ["KHÁCH ĐẶT HẸN", "bg-orange-300 text-white"],
-];
 
 /**
  * Keyed by conversation: switching starts again at the end, with the draft left there.
@@ -272,22 +245,7 @@ export function ChatPanel({ conversation, goTo }: { conversation: ConversationDt
         )}
       </div>
 
-      <div className="shrink-0 bg-slate-100">
-        <div className="flex items-center justify-end gap-4 px-3 py-1.5 text-slate-700">
-          <span className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] leading-none text-slate-500">Alt + phím</span>
-          <Tag className="size-4" />
-          <Settings className="size-4" />
-        </div>
-        {/* Each row fills the whole width, except the last one: the empty item takes its free space. */}
-        <div className="flex cursor-not-allowed flex-wrap bg-white" title="Gắn thẻ: ngoài phạm vi POC">
-          {TAGS.map(([name, color]) => (
-            <span key={name} className={cn("grow px-1.5 py-0.5 text-center text-xs font-medium whitespace-nowrap opacity-45", color)}>
-              {name}
-            </span>
-          ))}
-          <span className="grow-[9999]" />
-        </div>
-      </div>
+      <LabelBar conversation={conversation} />
 
       <Composer conversation={conversation} quoting={quoting} onQuoteDone={stopQuoting} />
     </section>

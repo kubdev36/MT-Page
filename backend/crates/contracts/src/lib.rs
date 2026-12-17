@@ -463,6 +463,63 @@ pub struct ConversationDto {
     pub last_message_preview: Option<String>,
     pub unread_count: i32,
     pub updated_at: DateTime<Utc>,
+    /// May hold ids of deleted labels: ignore those.
+    #[serde(default)]
+    pub label_ids: Vec<i64>,
+    /// +1 on every change of `label_ids`. Clients keep the highest.
+    #[serde(default)]
+    pub labels_version: i32,
+}
+
+/// Labels for the channels attached to the group (ADR-023).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelGroupDto {
+    pub id: i64,
+    pub name: String,
+    pub channels: Vec<String>,
+    pub labels: Vec<LabelDto>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelDto {
+    pub id: i64,
+    pub name: String,
+    pub shortcut: Option<String>,
+    pub background: String,
+    pub color: String,
+    pub position: i32,
+    pub enabled: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LabelInput {
+    pub name: String,
+    /// The key pressed with Alt: 1-9 or A-Z.
+    #[serde(default)]
+    pub shortcut: Option<String>,
+    /// `#rrggbb`.
+    pub background: String,
+    pub color: String,
+    /// `None` = after the others when created, not changed when edited.
+    #[serde(default)]
+    pub position: Option<i32>,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelEventDto {
+    pub id: i64,
+    pub label_id: i64,
+    pub label_name: String,
+    /// `added` or `removed`.
+    pub action: String,
+    pub actor: String,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -506,6 +563,16 @@ pub enum RealtimeEvent {
         channel_id: String,
         message: MessageDto,
     },
+    /// The labels of a conversation changed. Clients keep the highest `labelsVersion`.
+    #[serde(rename = "conversation.labels", rename_all = "camelCase")]
+    ConversationLabels {
+        event_id: String,
+        channel_id: String,
+        conversation: ConversationDto,
+    },
+    /// The labels themselves, or the channels they are for, changed: load them again.
+    #[serde(rename = "labels.changed", rename_all = "camelCase")]
+    LabelsChanged { event_id: String },
     /// Events may have been missed: reload over REST.
     #[serde(rename = "resync", rename_all = "camelCase")]
     Resync { reason: String },
@@ -517,8 +584,9 @@ impl RealtimeEvent {
         match self {
             Self::MessagePersisted { channel_id, .. }
             | Self::MessagePending { channel_id, .. }
-            | Self::MessageUpdated { channel_id, .. } => Some(channel_id),
-            Self::Resync { .. } => None,
+            | Self::MessageUpdated { channel_id, .. }
+            | Self::ConversationLabels { channel_id, .. } => Some(channel_id),
+            Self::LabelsChanged { .. } | Self::Resync { .. } => None,
         }
     }
 }

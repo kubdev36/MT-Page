@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO label_group_channels (channel_id, group_id)\n         SELECT DISTINCT ch, $1::bigint FROM unnest($2::text[]) AS ch\n         WHERE NOT EXISTS (SELECT 1 FROM label_group_channels x WHERE x.channel_id = ch AND x.group_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d881b663056653f68b7803da1d36a561a6bb09724340b6a869e0173a5ab8cbf7"
+}

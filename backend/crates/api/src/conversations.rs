@@ -1,5 +1,5 @@
 use actix_web::{HttpResponse, get, post, web};
-use database::read::{ConversationCursor, MessageCursor, list_conversations, list_messages, mark_read};
+use database::read::{ConversationCursor, MessageCursor, list_conversations, list_labelled, list_messages, list_unlabelled, mark_read};
 use serde::{Deserialize, Serialize};
 
 use crate::{read_merge, state::AppState};
@@ -80,8 +80,17 @@ struct Page<T: Serialize> {
     next_cursor: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct ListQuery {
+    channels: Option<String>,
+    before: Option<String>,
+    limit: Option<i64>,
+    /// Label ids separated by commas (any of them), or `none`. Stored conversations only.
+    labels: Option<String>,
+}
+
 #[get("/conversations")]
-async fn conversations(state: web::Data<AppState>, q: web::Query<HistoryQuery>) -> HttpResponse {
+async fn conversations(state: web::Data<AppState>, q: web::Query<ListQuery>) -> HttpResponse {
     let scope = match state.scope(q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
@@ -94,6 +103,20 @@ async fn conversations(state: web::Data<AppState>, q: web::Query<HistoryQuery>) 
         },
     };
     let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
+    if let Some(labels) = q.labels.as_deref() {
+        let page = if labels == "none" {
+            common::timing::pg(list_unlabelled(&state.pg, &scope, before.as_ref(), limit)).await
+        } else {
+            let Ok(ids) = labels.split(',').map(str::parse).collect::<Result<Vec<i64>, _>>() else {
+                return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid labels" }));
+            };
+            common::timing::pg(list_labelled(&state.pg, &scope, &ids, before.as_ref(), limit)).await
+        };
+        return match page {
+            Ok(page) => HttpResponse::Ok().json(Page { items: page.items, next_cursor: page.next_cursor }),
+            Err(e) => db_error("conversations.by_label", e),
+        };
+    }
     let page = match common::timing::pg(list_conversations(&state.pg, &scope, before.as_ref(), limit)).await {
         Ok(page) => page,
         Err(e) => return db_error("conversations.list", e),

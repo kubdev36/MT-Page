@@ -37,6 +37,8 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 
 **Tìm kiếm:** tìm theo khách và trong toàn bộ nội dung tin, không cần gõ dấu; bấm vào kết quả thì tới đúng tin đó. Từ 3 ký tự trở lên mới tìm trong nội dung tin.
 
+**Nhãn hội thoại:** bấm nhãn dưới khung chat, hoặc Alt + phím tắt, để gắn; bấm lần nữa để gỡ. Nút hình thẻ ở thanh bên lọc theo một hay nhiều nhãn (có một trong các nhãn), hoặc hội thoại chưa gắn nhãn. Khung bên phải có lịch sử gắn, gỡ. Tạo nhãn ở **Cài đặt**: mỗi nhóm nhãn dùng cho các kênh được chọn, mỗi kênh dùng một nhóm. Tắt nhãn thì hội thoại cũ vẫn giữ nhãn; xóa nhãn thì hội thoại mất nhãn đó. Chưa có đăng nhập nên ai cũng sửa được cài đặt, và lịch sử chỉ ghi "Nhân viên".
+
 **Tin nháp và âm báo:** chữ, ảnh, file đang soạn được giữ khi chuyển hội thoại, nhưng mất khi tải lại trang. Tin mới ở hội thoại khác có âm báo, bật tắt bằng nút chuông; tên tab hiện số hội thoại chưa đọc.
 
 ## Yêu cầu
@@ -82,7 +84,7 @@ Tin trả lời có chứa `#reject` sẽ bị nền tảng giả từ chối (4
 | `scripts\stop-all.ps1` | Tắt API, worker và nền tảng giả |
 | `scripts\demo.ps1 start` | Chạy với dữ liệu demo trong DB riêng (`mtmpage_demo`), thay chỗ API và worker đang chạy. Có thêm `say`, `rush`, `worker-off`/`worker-on`, `platform-off`/`platform-on`, `stop`; cách dùng ở đầu file |
 | `scripts\reset-db.ps1 -Yes` | Xóa toàn bộ dữ liệu test, giữ nguyên schema |
-| `tests\run-all.ps1` | Chạy toàn bộ T01–T31. Xem [tests/README.md](tests/README.md) |
+| `tests\run-all.ps1` | Chạy toàn bộ T01–T32. Xem [tests/README.md](tests/README.md) |
 | `tests\load\bench-stages.ps1` | Đo độ trễ từng chặng và tải PG. Kết quả CSV ở `backend\runs\`. Các script đo khác xem [tests/README.md](tests/README.md) |
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
@@ -213,7 +215,7 @@ POC-MTPAGE/
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify, nền tảng giả, gửi trả lời
 ├── tests/
 │   ├── load/                   # T01, T07, các script đo hiệu năng
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn), T30 (đã nhận, đã xem), T31 (tin chưa hỗ trợ)
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn), T30 (đã nhận, đã xem), T31 (tin chưa hỗ trợ), T32 (nhãn)
 ├── scripts/                    # start-all, stop-all, reset-db, get-stickers (tải hình sticker của Zalo), get-store-maps (vẽ bản đồ cửa hàng)
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docker-compose.yml

@@ -17,22 +17,33 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+import type { LabelFilter } from "@/lib/labels";
 import { cn } from "@/lib/utils";
+import { LabelFilterPanel } from "./LabelFilterPanel";
 
 export type QuickFilter = "all" | "unread" | "undelivered";
+
+const LABEL_TITLE = "Lọc theo nhãn";
 
 export function SideBar({
   filter,
   onFilter,
   onRefresh,
   undelivered,
+  labelFilter,
+  onLabelFilter,
 }: {
   filter: QuickFilter;
   onFilter: (f: QuickFilter) => void;
   onRefresh: () => void;
   /** How many conversations have a reply that did not reach the customer. */
   undelivered: number;
+  labelFilter: LabelFilter;
+  onLabelFilter: (f: LabelFilter) => void;
 }) {
+  const [choosing, setChoosing] = useState(false);
   const items: { icon: LucideIcon; title: string; onClick?: () => void; active?: boolean; count?: number }[] = [
     { icon: RefreshCw, title: "Tải lại", onClick: onRefresh },
     { icon: Funnel, title: "Bộ lọc (ngoài POC)" },
@@ -51,12 +62,12 @@ export function SideBar({
     { icon: Phone, title: "Có SĐT (ngoài POC)" },
     { icon: Reply, title: "Chưa trả lời (ngoài POC)" },
     { icon: Calendar, title: "Lịch hẹn (ngoài POC)" },
-    { icon: Tag, title: "Thẻ (ngoài POC)" },
+    { icon: Tag, title: LABEL_TITLE, onClick: () => setChoosing((open) => !open), active: choosing || labelFilter !== null },
     { icon: ShoppingCart, title: "Có đơn (ngoài POC)" },
     { icon: ListChecks, title: "Công việc (ngoài POC)" },
   ];
   return (
-    <aside className="flex w-12 shrink-0 flex-col items-center gap-0.5 bg-[#3d4a5c] py-2 text-slate-300">
+    <aside className="relative z-20 flex w-12 shrink-0 flex-col items-center gap-0.5 bg-[#3d4a5c] py-2 text-slate-300">
       {items.map(({ icon: Icon, title, onClick, active, count = 0 }) => (
         <button
           key={title}
@@ -77,12 +88,14 @@ export function SideBar({
           )}
         </button>
       ))}
+      {choosing && <LabelFilterPanel filter={labelFilter} onFilter={onLabelFilter} onClose={() => setChoosing(false)} />}
       <div className="flex-1" />
-      {[Settings, Download].map((Icon, i) => (
-        <button key={i} disabled title="Ngoài POC" className="flex size-10 items-center justify-center opacity-50">
-          <Icon className="size-5" />
-        </button>
-      ))}
+      <Link href="/settings/labels" title="Cài đặt" className="flex size-10 items-center justify-center rounded-md hover:bg-white/10 hover:text-white">
+        <Settings className="size-5" />
+      </Link>
+      <button disabled title="Ngoài POC" className="flex size-10 items-center justify-center opacity-50">
+        <Download className="size-5" />
+      </button>
     </aside>
   );
 }

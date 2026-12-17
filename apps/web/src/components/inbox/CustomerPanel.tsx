@@ -1,7 +1,8 @@
 import { BellOff, Clock, Phone, Pin, Plus, Search } from "lucide-react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
-import type { ConversationDto } from "@/lib/api";
+import { api, type ConversationDto } from "@/lib/api";
 import { useMessages } from "@/lib/queries";
 import { fullTime } from "@/lib/format";
 
@@ -92,7 +93,44 @@ function CustomerTab({ c }: { c: ConversationDto }) {
         <Row label="Tin gần nhất" value={fullTime(c.lastMessageAt)} />
         <Row label="Chưa đọc" value={String(c.unreadCount)} />
       </div>
+      <LabelHistory c={c} />
     </>
+  );
+}
+
+const SHORT_HISTORY = 5;
+
+function LabelHistory({ c }: { c: ConversationDto }) {
+  const [all, setAll] = useState(false);
+  const { data, error } = useQuery({
+    queryKey: ["label-events", c.id, c.labelsVersion],
+    queryFn: () => api.labelEvents(c.id),
+    enabled: c.id > 0 && c.labelsVersion > 0,
+    placeholderData: keepPreviousData,
+  });
+  const items = data?.items ?? [];
+  return (
+    <div className="border-t border-slate-200 px-3 py-2">
+      <div className="mb-2 text-sm font-medium">Lịch sử nhãn</div>
+      {error && <p className="text-xs text-red-600">Chưa tải được lịch sử nhãn</p>}
+      {!error && items.length === 0 && <p className="text-xs text-slate-400 italic">Chưa có thay đổi</p>}
+      <ul className="space-y-1.5 text-xs">
+        {(all ? items : items.slice(0, SHORT_HISTORY)).map((e) => (
+          <li key={e.id} className="flex justify-between gap-3">
+            <span className="min-w-0">
+              {e.actor === "agent" ? "Nhân viên" : e.actor} {e.action === "added" ? "gắn" : "gỡ"}{" "}
+              <span className={cn("font-semibold", e.action === "removed" && "text-slate-500 line-through")}>{e.labelName}</span>
+            </span>
+            <span className="shrink-0 text-slate-500">{fullTime(e.createdAt)}</span>
+          </li>
+        ))}
+      </ul>
+      {!all && items.length > SHORT_HISTORY && (
+        <button onClick={() => setAll(true)} className="mt-1.5 text-xs font-medium text-[#3b6fcf] hover:underline">
+          Xem thêm {items.length - SHORT_HISTORY} thay đổi
+        </button>
+      )}
+    </div>
   );
 }
 

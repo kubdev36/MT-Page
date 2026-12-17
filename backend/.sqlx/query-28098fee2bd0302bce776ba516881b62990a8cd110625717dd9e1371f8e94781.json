@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO labels (group_id, name, shortcut, background, color, position, enabled)\n         SELECT $2, l.name,\n                CASE WHEN NOT EXISTS (SELECT 1 FROM labels t WHERE t.group_id = $2 AND t.shortcut = l.shortcut) THEN l.shortcut END,\n                l.background, l.color,\n                COALESCE((SELECT max(position) FROM labels WHERE group_id = $2), 0) + row_number() OVER (ORDER BY l.position, l.id),\n                l.enabled\n         FROM labels l\n         WHERE l.id = ANY($1) AND NOT EXISTS (SELECT 1 FROM labels t WHERE t.group_id = $2 AND lower(t.name) = lower(l.name))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "28098fee2bd0302bce776ba516881b62990a8cd110625717dd9e1371f8e94781"
+}

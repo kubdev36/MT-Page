@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO conversation_label_events (conversation_id, label_id, label_name, action, actor)\n         SELECT $1, id, name, $3, $4 FROM labels WHERE id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "671c1fab882aad6dcca92ec447eb087422d6be3de394a5f1955a6c8d36d0213b"
+}

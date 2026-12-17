@@ -4,6 +4,6 @@
 pub mod validation;
 
 pub use validation::{
-    MAX_CONTENT_CHARS, MAX_FUTURE_SKEW_MINUTES, MAX_ID_LEN, MAX_RECEIPT_IDS, MAX_REPLY_CHARS, clean_extras, clean_file_name, validate_inbound,
-    validate_receipt, validate_reply,
+    MAX_CONTENT_CHARS, MAX_FUTURE_SKEW_MINUTES, MAX_ID_LEN, MAX_RECEIPT_IDS, MAX_REPLY_CHARS, clean_extras, clean_file_name, clean_label,
+    label_name, validate_inbound, validate_receipt, validate_reply,
 };

@@ -10,6 +10,7 @@ import { type QuickFilter, SideBar } from "@/components/inbox/SideBar";
 import { TopNav } from "@/components/inbox/TopNav";
 import { alertNewMessage } from "@/lib/alerts";
 import { api, CHANNELS, type ConversationDto, convKey, type MessageDto, needsAttention, sortConversations } from "@/lib/api";
+import { type LabelFilter, matchesLabels, useLabels, withLabels } from "@/lib/labels";
 import { applyRead, flattenConversations, qk, resync, useRealtime } from "@/lib/realtime";
 import { useUnsaved } from "@/lib/replies";
 
@@ -33,12 +34,24 @@ export default function InboxPage() {
   });
   const [channel, setChannel] = useState("all");
   const [filter, setFilter] = useState<QuickFilter>("all");
+  const labels = useLabels();
+  const [chosenLabels, setLabelFilter] = useState<LabelFilter>(null);
+  const labelFilter = labels.existing(chosenLabels);
 
   const conversations = useInfiniteQuery({
     queryKey: qk.conversations,
     queryFn: ({ pageParam }) => api.conversations(pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
+  });
+  // The list is paged, so the server finds the conversations by label. What is loaded already is checked here.
+  const labelParam = Array.isArray(labelFilter) ? labelFilter.join(",") : (labelFilter ?? "");
+  const byLabel = useInfiniteQuery({
+    queryKey: [...qk.byLabel, labelParam],
+    queryFn: ({ pageParam }) => api.conversations(pageParam, labelParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+    enabled: labelParam !== "",
   });
   // The list is paged, so the header counter comes from the server, not from the loaded pages.
   const unreadCount = useQuery({ queryKey: qk.unreadCount, queryFn: api.unreadCount });
@@ -53,30 +66,37 @@ export default function InboxPage() {
     },
   });
 
-  const all = useMemo(() => flattenConversations(conversations.data), [conversations.data]);
+  const { states, ids: labelIds } = labels;
+  const all = useMemo(() => flattenConversations(conversations.data).map((c) => withLabels(states, c)), [conversations.data, states]);
   // Replies the platform did not take, and those our server did not.
   const undelivered = useQuery({ queryKey: qk.undelivered, queryFn: api.undelivered });
   const unsaved = useUnsaved();
   const attention = useMemo(() => {
     const local = [...unsaved.values()].filter((u) => needsAttention(u.message.delivery)).map((u) => u.conversation);
-    return new Map([...(undelivered.data?.items ?? []), ...local].map((c) => [convKey(c), c]));
-  }, [undelivered.data, unsaved]);
+    return new Map([...(undelivered.data?.items ?? []), ...local].map((c) => [convKey(c), withLabels(states, c)]));
+  }, [undelivered.data, unsaved, states]);
   const attentionKeys = useMemo(() => new Set(attention.keys()), [attention]);
 
   // The open conversation stays in a filtered list although reading it or resending ends the reason for it.
   const accepts = useCallback(
     (c: ConversationDto) =>
       (channel === "all" || c.channelId === channel) &&
+      matchesLabels(c, labelFilter, labelIds) &&
       (filter === "all" || convKey(c) === selectedKey || (filter === "unread" ? c.unreadCount > 0 : attentionKeys.has(convKey(c)))),
-    [channel, filter, selectedKey, attentionKeys],
+    // `labelFilter` is made anew every time: its text stands for it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [channel, filter, selectedKey, attentionKeys, labelParam, labelIds],
   );
   const items = useMemo(() => {
     const loaded = new Map(all.map((c) => [convKey(c), c]));
     // Those may be far down the paged list.
-    const older = filter === "undelivered" ? [...attention.values()].filter((c) => !loaded.has(convKey(c))) : [];
-    return sortConversations([...all, ...older]).filter(accepts);
-  }, [all, filter, attention, accepts]);
-  const selected = all.find((c) => convKey(c) === selectedKey) ?? selection;
+    const more = filter === "undelivered" ? [...attention.values()] : [];
+    if (labelParam) more.push(...flattenConversations(byLabel.data).map((c) => withLabels(states, c)));
+    for (const c of more) if (!loaded.has(convKey(c))) loaded.set(convKey(c), c);
+    return sortConversations([...loaded.values()]).filter(accepts);
+  }, [all, filter, attention, accepts, labelParam, byLabel.data, states]);
+  const list = labelParam ? byLabel : conversations;
+  const selected = all.find((c) => convKey(c) === selectedKey) ?? (selection && withLabels(states, selection));
   // Opening a conversation reads it, and so does a message that arrives while it is open and the tab is in view.
   // Provisional (negative id): not in PG yet, nothing to mark as read. `updatedAt`: a pending message counts as
   // unread before it is stored, so its stored copy must be marked again although the count stays the same.
@@ -93,6 +113,7 @@ export default function InboxPage() {
   return (
     <div className="flex h-screen flex-col text-zinc-900">
       <TopNav
+        page="/"
         unread={unreadConversations}
         channels={CHANNELS}
         channel={channel}
@@ -106,17 +127,21 @@ export default function InboxPage() {
           onFilter={setFilter}
           onRefresh={() => resync(qc)}
           undelivered={attention.size}
+          labelFilter={labelFilter}
+          onLabelFilter={setLabelFilter}
         />
         <ConversationList
           items={items}
           loaded={all}
           accepts={accepts}
           undelivered={attentionKeys}
-          isLoading={conversations.isLoading}
-          error={conversations.error as Error | null}
-          hasMore={conversations.hasNextPage && filter !== "undelivered"}
-          loadingMore={conversations.isFetchingNextPage}
-          onLoadMore={conversations.fetchNextPage}
+          labelFilter={labelFilter}
+          onLabelFilter={setLabelFilter}
+          isLoading={list.isLoading}
+          error={list.error as Error | null}
+          hasMore={list.hasNextPage && filter !== "undelivered"}
+          loadingMore={list.isFetchingNextPage}
+          onLoadMore={list.fetchNextPage}
           selected={selectedKey}
           onSelect={(c, messageKey) => {
             setSelection(c);

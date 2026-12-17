@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.channel_id = ANY($1)\n            AND ($2::text IS NULL\n                 OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))\n          ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC\n          LIMIT $4",
+  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\",\n                    c.label_ids AS \"label_ids!\", c.labels_version AS \"labels_version!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.channel_id = ANY($1)\n            AND c.id IN (SELECT conversation_id FROM messages\n                         WHERE delivery_status IN ('failed', 'unknown') AND NOT delivery_dismissed)\n          ORDER BY c.last_message_at DESC NULLS LAST, c.id DESC\n          LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -96,13 +96,33 @@
             "name": "updated_at"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "label_ids!",
+        "type_info": "Int8Array",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "label_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "labels_version!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "labels_version"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "TextArray",
-        "Text",
-        "Int8",
         "Int8"
       ]
     },
@@ -115,8 +135,10 @@
       true,
       null,
       false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "9afac8f0da39974fd0c8f26e96bef61a320a8aed8106b29e389ff149a7f08cf4"
+  "hash": "3b52e07ca798b36345141fb0b519416ab956b081f527d36368ac158abb82befc"
 }

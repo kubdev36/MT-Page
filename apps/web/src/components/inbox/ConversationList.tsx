@@ -5,6 +5,8 @@ import { cn } from "@/lib/utils";
 import { api, type ConversationDto, convKey, type SearchHit } from "@/lib/api";
 import { useDrafts } from "@/lib/drafts";
 import { excerpt, fold } from "@/lib/search";
+import { type LabelFilter, useLabels, withLabels } from "@/lib/labels";
+import { LabelChip } from "../LabelChip";
 import { Avatar } from "./Avatar";
 import { relativeTime } from "@/lib/format";
 
@@ -16,6 +18,8 @@ export function ConversationList({
   loaded,
   accepts,
   undelivered,
+  labelFilter,
+  onLabelFilter,
   isLoading,
   error,
   selected,
@@ -31,6 +35,8 @@ export function ConversationList({
   accepts: (c: ConversationDto) => boolean;
   /** convKeys of the conversations with a reply that did not reach the customer. */
   undelivered: ReadonlySet<string>;
+  labelFilter: LabelFilter;
+  onLabelFilter: (f: LabelFilter) => void;
   isLoading: boolean;
   error: Error | null;
   selected: string | null;
@@ -41,6 +47,7 @@ export function ConversationList({
 }) {
   const [q, setQ] = useState("");
   const drafts = useDrafts();
+  const labels = useLabels();
   const text = q.trim();
   const searched = useDebounced(text, 250);
   const search = useQuery({
@@ -76,9 +83,9 @@ export function ConversationList({
     const found = new Set(hits.map((h) => convKey(h.conversation)));
     return [
       ...items.filter((c) => !found.has(convKey(c)) && (has(c.externalCustomerId) || has(c.lastMessagePreview))).map((conversation) => ({ conversation })),
-      ...hits.map((h) => ({ ...h, conversation: current.get(convKey(h.conversation)) ?? h.conversation })).filter((h) => accepts(h.conversation)),
+      ...hits.map((h) => ({ ...h, conversation: withLabels(labels.states, current.get(convKey(h.conversation)) ?? h.conversation) })).filter((h) => accepts(h.conversation)),
     ];
-  }, [items, loaded, accepts, text, searched, search.data]);
+  }, [items, loaded, accepts, text, searched, search.data, labels.states]);
   const searching = text !== "" && (searched !== text || search.isFetching);
 
   return (
@@ -106,6 +113,21 @@ export function ConversationList({
           <ChevronDown className="size-3" />
         </button>
       </div>
+
+      {labelFilter !== null && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200 bg-blue-50 px-3 py-2 text-xs text-slate-600">
+          <span className="mr-1">Đang lọc:</span>
+          {labelFilter === "none" ? (
+            <span className="font-semibold">Chưa gắn nhãn</span>
+          ) : (
+            labels.named(labelFilter).map((l) => <LabelChip key={l.id} label={l} />)
+          )}
+          <button onClick={() => onLabelFilter(null)} className="ml-auto flex items-center gap-0.5 font-medium text-[#3b6fcf] hover:underline">
+            <X className="size-3.5" />
+            Bỏ lọc
+          </button>
+        </div>
+      )}
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         {isLoading && <Hint text="Đang tải hội thoại…" />}
@@ -140,14 +162,16 @@ export function ConversationList({
                   </span>
                   <span className="shrink-0 pt-0.5 text-xs text-slate-500">{relativeTime(message?.sentAt ?? c.lastMessageAt, now)}</span>
                 </div>
-                <div className="mt-1 flex flex-wrap gap-1">
-                  <Chip className="bg-[#2f5db5]">{c.channelId.toUpperCase()}</Chip>
+                <div className="mt-1 flex flex-wrap gap-1 empty:hidden">
                   {undelivered.has(key) && (
                     <Chip className="flex items-center gap-1 bg-red-600">
                       <CircleAlert className="size-3" />
                       Tin chưa tới khách
                     </Chip>
                   )}
+                  {labels.named(c.labelIds).map((l) => (
+                    <LabelChip key={l.id} label={l} />
+                  ))}
                 </div>
                 <div className="mt-1.5 flex items-center justify-between gap-2">
                   <span className={cn("truncate text-sm", unread ? "font-semibold text-zinc-900" : "text-zinc-600")}>

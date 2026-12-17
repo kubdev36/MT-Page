@@ -105,6 +105,8 @@ pub async fn merge_conversations(
                 last_message_preview: Some(message_preview(&newest.content, &newest.attachments)),
                 unread_count: pending_count,
                 updated_at: newest.received_at,
+                label_ids: Vec::new(),
+                labels_version: 0,
             }),
         }
     }

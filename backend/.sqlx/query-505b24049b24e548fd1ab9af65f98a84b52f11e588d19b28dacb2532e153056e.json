@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM label_group_channels WHERE group_id = $1 AND channel_id <> ALL($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "505b24049b24e548fd1ab9af65f98a84b52f11e588d19b28dacb2532e153056e"
+}

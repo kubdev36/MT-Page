@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id JOIN UNNEST($2::text[], $3::text[]) AS k(ch, ext)\n            ON c.channel_id = k.ch AND c.external_conversation_id = k.ext\n          WHERE c.channel_id = ANY($1)",
+  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\",\n                    c.label_ids AS \"label_ids!\", c.labels_version AS \"labels_version!\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.channel_id = ANY($1) AND NOT c.label_ids && ARRAY(SELECT id FROM labels)\n            AND ($2::text IS NULL\n                 OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))\n          ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC\n          LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -96,13 +96,36 @@
             "name": "updated_at"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "label_ids!",
+        "type_info": "Int8Array",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "label_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "labels_version!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "labels_version"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "TextArray",
-        "TextArray",
-        "TextArray"
+        "Text",
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -114,8 +137,10 @@
       true,
       null,
       false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "3ff35236a8432ab287f6dbda11223c12fb03cd8e95f0c64ffd43c34c6f3f24f9"
+  "hash": "457038fd1264cb5b80d833431c3d6a096105a95d7be7134fe258e68d0bf0f2a0"
 }

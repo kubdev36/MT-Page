@@ -1,18 +1,20 @@
 import { Bell, BellOff, ChevronDown, User } from "lucide-react";
+import Link from "next/link";
 import { setSound, useSound } from "@/lib/alerts";
 import { cn } from "@/lib/utils";
 import type { WsStatus } from "@/lib/realtime";
 
 const MENU = [
-  { label: "Hội thoại", active: true },
+  { label: "Hội thoại", href: "/" },
   { label: "Tính năng", dropdown: true },
   { label: "Đơn hàng", dropdown: true },
   { label: "Khách hàng" },
-  { label: "Cài đặt" },
+  { label: "Cài đặt", href: "/settings/labels" },
   { label: "Báo cáo", dropdown: true },
 ];
 
 export function TopNav({
+  page,
   unread,
   channels,
   channel,
@@ -20,10 +22,12 @@ export function TopNav({
   status,
   lastEventAt,
 }: {
+  page: "/" | "/settings/labels";
   unread: number;
-  channels: string[];
-  channel: string;
-  onChannel: (c: string) => void;
+  channels?: string[];
+  channel?: string;
+  /** Without it there is no choice of channel. */
+  onChannel?: (c: string) => void;
   status: WsStatus;
   lastEventAt: number | null;
 }) {
@@ -33,25 +37,29 @@ export function TopNav({
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/img/logo.png" alt="Minh Tuấn Mobile" className="ml-3 h-[54px] w-auto shrink-0" />
       <nav className="ml-6 flex h-full items-center gap-1">
-        {MENU.map((m) => (
-          <button
-            key={m.label}
-            disabled={!m.active}
-            title={m.active ? undefined : "Ngoài phạm vi POC"}
-            className={cn(
-              "flex h-full items-center gap-1 border-y-2 border-transparent px-3 text-sm font-medium whitespace-nowrap",
-              m.active && "border-b-red-600 font-semibold text-red-600",
-            )}
-          >
-            {m.label}
-            {m.dropdown && <ChevronDown className="size-3.5" />}
-            {m.active && unread > 0 && (
-              <span className="ml-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white tabular-nums">
-                {unread > 99 ? "99+" : unread}
-              </span>
-            )}
-          </button>
-        ))}
+        {MENU.map((m) => {
+          const active = m.href === page;
+          const className = cn(
+            "flex h-full items-center gap-1 border-y-2 border-transparent px-3 text-sm font-medium whitespace-nowrap",
+            active && "border-b-red-600 font-semibold text-red-600",
+            m.href && !active && "hover:text-red-600",
+          );
+          return m.href ? (
+            <Link key={m.label} href={m.href} className={className}>
+              {m.label}
+              {m.href === "/" && unread > 0 && (
+                <span className="ml-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white tabular-nums">
+                  {unread > 99 ? "99+" : unread}
+                </span>
+              )}
+            </Link>
+          ) : (
+            <button key={m.label} disabled title="Ngoài phạm vi POC" className={className}>
+              {m.label}
+              {m.dropdown && <ChevronDown className="size-3.5" />}
+            </button>
+          );
+        })}
       </nav>
       <div className="flex-1" />
 
@@ -71,23 +79,25 @@ export function TopNav({
         {{ open: "Realtime", connecting: "Đang kết nối…", reconnecting: "Mất kết nối…" }[status]}
       </div>
 
-      <div className="mr-3 flex items-center gap-2 text-sm font-semibold">
-        <span className="flex size-8 items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-600">
-          OA
-        </span>
-        <select
-          value={channel}
-          onChange={(e) => onChannel(e.target.value)}
-          className="cursor-pointer bg-transparent text-sm font-semibold outline-none"
-        >
-          <option value="all">Tất cả kênh</option>
-          {channels.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-      </div>
+      {onChannel && (
+        <div className="mr-3 flex items-center gap-2 text-sm font-semibold">
+          <span className="flex size-8 items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-600">
+            OA
+          </span>
+          <select
+            value={channel}
+            onChange={(e) => onChannel(e.target.value)}
+            className="cursor-pointer bg-transparent text-sm font-semibold outline-none"
+          >
+            <option value="all">Tất cả kênh</option>
+            {channels?.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <button disabled className="flex items-center gap-0.5 px-2 opacity-90">
         <User className="size-5" />
         <ChevronDown className="size-3.5" />
