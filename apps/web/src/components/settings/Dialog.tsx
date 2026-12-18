@@ -25,7 +25,7 @@ export function Dialog({ title, wide, onClose, children }: { title: string; wide
         wide ? "w-[900px]" : "w-[520px]",
       )}
     >
-      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-100 px-5 py-3">
+      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-slate-100 px-5 py-3">
         <h2 className="text-lg font-semibold">{title}</h2>
         <button type="button" onClick={onClose} title="Đóng" className="text-zinc-700 hover:text-black">
           <X className="size-5" />

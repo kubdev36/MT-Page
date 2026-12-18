@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM quick_message_group_channels WHERE group_id = $1 AND channel_id <> ALL($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3459cbd85f63dd072274ccc4a65a70eb1712ef6701aed7117178ed402e5ea7ee"
+}

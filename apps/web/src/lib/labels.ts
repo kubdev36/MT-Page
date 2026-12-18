@@ -30,22 +30,34 @@ const subscribe = (l: () => void) => {
 
 export function withLabels(known: States, c: ConversationDto): ConversationDto {
   const latest = known.get(c.id);
-  return latest && latest.labelsVersion > c.labelsVersion ? { ...c, ...latest } : c;
+  return latest && latest.labelsVersion > c.labelsVersion
+    ? { ...c, ...latest }
+    : c;
 }
 
 /** Conversations with any of these labels, or without one. `null` = all. */
 export type LabelFilter = number[] | "none" | null;
 
-export function matchesLabels(c: ConversationDto, filter: LabelFilter, existing: ReadonlyMap<number, Label>) {
+export function matchesLabels(
+  c: ConversationDto,
+  filter: LabelFilter,
+  existing: ReadonlyMap<number, Label>,
+) {
   if (filter === null) return true;
-  return filter === "none" ? !c.labelIds.some((id) => existing.has(id)) : c.labelIds.some((id) => filter.includes(id));
+  return filter === "none"
+    ? !c.labelIds.some((id) => existing.has(id))
+    : c.labelIds.some((id) => filter.includes(id));
 }
 
 const NO_GROUPS: LabelGroup[] = [];
 
 /** Every label, with those switched off, and `states` for withLabels. */
 export function useLabels() {
-  const { data, error, isPending } = useQuery({ queryKey: qk.labelGroups, queryFn: api.labelGroups, staleTime: Infinity });
+  const { data, error, isPending } = useQuery({
+    queryKey: qk.labelGroups,
+    queryFn: api.labelGroups,
+    staleTime: Infinity,
+  });
   const groups = data?.items ?? NO_GROUPS;
   const latest = useSyncExternalStore(
     subscribe,
@@ -53,7 +65,10 @@ export function useLabels() {
     () => NONE,
   );
   // In display order. Ids of deleted labels are not in here.
-  const ids: ReadonlyMap<number, Label> = useMemo(() => new Map(groups.flatMap((g) => g.labels).map((l) => [l.id, l])), [groups]);
+  const ids: ReadonlyMap<number, Label> = useMemo(
+    () => new Map(groups.flatMap((g) => g.labels).map((l) => [l.id, l])),
+    [groups],
+  );
   return useMemo(
     () => ({
       groups,
@@ -62,7 +77,10 @@ export function useLabels() {
       states: latest,
       ids,
       /** In the order of the settings, without deleted ones. */
-      named: (wanted: number[]): Label[] => (wanted.length === 0 ? [] : [...ids.values()].filter((l) => wanted.includes(l.id))),
+      named: (wanted: number[]): Label[] =>
+        wanted.length === 0
+          ? []
+          : [...ids.values()].filter((l) => wanted.includes(l.id)),
       /** The filter without deleted labels. Until the labels are loaded nothing can be said. */
       existing: (filter: LabelFilter): LabelFilter => {
         if (!Array.isArray(filter) || isPending) return filter;
@@ -73,3 +91,7 @@ export function useLabels() {
     [groups, error, isPending, latest, ids],
   );
 }
+
+/** One key goes with Alt; a longer code is typed in the box Ctrl + Alt opens, then Enter. */
+export const shortcutText = (shortcut: string) =>
+  shortcut.length === 1 ? `Alt + ${shortcut}` : `Ctrl + Alt, ${shortcut}`;

@@ -3,7 +3,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { api, type ConversationDto, convKey, HttpError } from "./api";
-import type { PickedFile } from "./files";
+import { type PickedFile, release, uploaded } from "./files";
 import { qk } from "./realtime";
 
 /** What has not been saved yet, kept between conversations, not across a reload. Replaced as a whole on every change. */
@@ -53,7 +53,7 @@ export async function saveNote(qc: QueryClient, c: ConversationDto) {
   clientIds.set(key, clientNoteId);
   try {
     const ids: string[] = [];
-    for (const f of draft.picked) ids.push((f.id ??= (await api.upload(c.id, f.file, f.type)).id));
+    for (const f of draft.picked) ids.push(await uploaded(c.id, f));
     await api.createNote(c.id, { clientNoteId, content: draft.text.trim(), color: draft.color, attachmentIds: ids });
   } catch (e) {
     const reason = e instanceof HttpError && !e.retryable ? `: ${e.message}` : ". Kiểm tra mạng rồi lưu lại.";
@@ -61,7 +61,7 @@ export async function saveNote(qc: QueryClient, c: ConversationDto) {
     return;
   }
   await qc.invalidateQueries({ queryKey: qk.notes(c.id) });
-  for (const f of draft.picked) URL.revokeObjectURL(f.url);
+  for (const f of draft.picked) release(f);
   clientIds.delete(key);
   drafts.delete(key);
   listeners.forEach((l) => l());

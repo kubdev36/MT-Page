@@ -57,7 +57,7 @@ pub async fn create(
         let linked = sqlx::query!(
             "UPDATE media SET note_id = $1
              WHERE id = ANY($2) AND channel_id = $3 AND status = 'stored' AND source_url IS NULL
-               AND message_id IS NULL AND note_id IS NULL",
+               AND message_id IS NULL AND note_id IS NULL AND NOT quick",
             note.id,
             &input.attachment_ids,
             channel_id,

@@ -7,6 +7,7 @@ mod health;
 mod labels;
 mod media;
 mod notes;
+mod quick_messages;
 mod state;
 mod webhook;
 mod ws;
@@ -127,6 +128,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
             .configure(replies::routes)
             .configure(labels::routes)
             .configure(notes::routes)
+            .configure(quick_messages::routes)
             .configure(media::routes)
             .configure(ws::routes)
     })

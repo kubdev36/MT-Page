@@ -1,27 +1,27 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT status, content_type, name FROM media WHERE id = $1 AND channel_id = ANY($2)",
+  "query": "SELECT content_type AS \"content_type!\", size_bytes AS \"size!\", name FROM media\n           WHERE id = $1 AND quick AND status = 'stored'",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "status",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "media",
-            "name": "status"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
-        "name": "content_type",
+        "name": "content_type!",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "media",
             "name": "content_type"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media",
+            "name": "size_bytes"
           }
         }
       },
@@ -39,15 +39,14 @@
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "TextArray"
+        "Text"
       ]
     },
     "nullable": [
-      false,
+      true,
       true,
       true
     ]
   },
-  "hash": "708e26961d6bfb26ac62ed4a4c6759856df35b15804ecdf73c966346b6847950"
+  "hash": "a23569491da47e0be19af1cc234f456324d04679046cb2c140dc9396d7068738"
 }

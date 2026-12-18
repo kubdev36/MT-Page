@@ -522,6 +522,82 @@ pub struct LabelEventDto {
     pub created_at: DateTime<Utc>,
 }
 
+/// Quick messages for the channels attached to the group (ADR-026).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickMessageGroupDto {
+    pub id: i64,
+    pub name: String,
+    pub channels: Vec<String>,
+    pub messages: Vec<QuickMessageDto>,
+    /// Vpage "/STT": those without a shortcut are found as "/" and their number in the list of enabled ones.
+    pub auto_numbers: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickMessageDto {
+    pub id: i64,
+    /// Typed after "/", without it.
+    pub shortcut: Option<String>,
+    pub title: String,
+    pub background: String,
+    pub color: String,
+    pub category: Option<String>,
+    pub position: i32,
+    pub content: String,
+    pub attachments: Vec<AttachmentDto>,
+    /// Sent after it, in order.
+    pub children: Vec<QuickChildDto>,
+    pub enabled: bool,
+    /// "Ưu tiên gửi": the text alone first, then the pictures and files. Otherwise pictures first, the text with them.
+    pub text_first: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickChildDto {
+    pub content: String,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentDto>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuickMessageInput {
+    #[serde(default)]
+    pub shortcut: Option<String>,
+    pub title: String,
+    /// `#rrggbb`, of the title.
+    pub background: String,
+    pub color: String,
+    #[serde(default)]
+    pub category: Option<String>,
+    /// `None` = after the others when created, not changed when edited.
+    #[serde(default)]
+    pub position: Option<i32>,
+    #[serde(default)]
+    pub content: String,
+    /// From `POST /quick-messages/media`.
+    #[serde(default)]
+    pub attachment_ids: Vec<String>,
+    #[serde(default)]
+    pub children: Vec<QuickChildInput>,
+    pub enabled: bool,
+    #[serde(default)]
+    pub text_first: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuickChildInput {
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub attachment_ids: Vec<String>,
+}
+
 /// `POST /conversations/{id}/notes`. An internal note (ADR-025).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -604,6 +680,9 @@ pub enum RealtimeEvent {
         channel_id: String,
         conversation_id: i64,
     },
+    /// Quick messages or their groups changed: load them again.
+    #[serde(rename = "quick_messages.changed", rename_all = "camelCase")]
+    QuickMessagesChanged { event_id: String },
     /// The labels themselves, or the channels they are for, changed: load them again.
     #[serde(rename = "labels.changed", rename_all = "camelCase")]
     LabelsChanged { event_id: String },
@@ -621,7 +700,7 @@ impl RealtimeEvent {
             | Self::MessageUpdated { channel_id, .. }
             | Self::ConversationLabels { channel_id, .. }
             | Self::ConversationNotes { channel_id, .. } => Some(channel_id),
-            Self::LabelsChanged { .. } | Self::Resync { .. } => None,
+            Self::LabelsChanged { .. } | Self::QuickMessagesChanged { .. } | Self::Resync { .. } => None,
         }
     }
 }

@@ -22,7 +22,8 @@ export function TopNav({
   status,
   lastEventAt,
 }: {
-  page: "/" | "/settings/labels";
+  /** Any settings page: "/settings". */
+  page: "/" | "/settings";
   unread: number;
   channels?: string[];
   channel?: string;
@@ -38,7 +39,7 @@ export function TopNav({
       <img src="/img/logo.png" alt="Minh Tuấn Mobile" className="ml-3 h-[54px] w-auto shrink-0" />
       <nav className="ml-6 flex h-full items-center gap-1">
         {MENU.map((m) => {
-          const active = m.href === page;
+          const active = m.href === page || (page === "/settings" && m.label === "Cài đặt");
           const className = cn(
             "flex h-full items-center gap-1 border-y-2 border-transparent px-3 text-sm font-medium whitespace-nowrap",
             active && "border-b-red-600 font-semibold text-red-600",

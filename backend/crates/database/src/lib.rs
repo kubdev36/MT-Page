@@ -74,6 +74,7 @@ pub mod media;
 pub mod notes;
 pub mod outbound;
 pub mod outbox;
+pub mod quick_messages;
 pub mod read;
 pub mod receipts;
 mod rows;

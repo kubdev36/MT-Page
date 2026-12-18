@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE quick_message_groups SET name = $2, auto_numbers = COALESCE($3, auto_numbers) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "55d11dd5f1f2f24741756037e396419ba2c7c1a8095b3b06022837d2fdf0178f"
+}

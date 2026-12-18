@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
-use contracts::{AttachmentKind, InboundAttachment, LabelInput, MockReceiptRequest, MockWebhookRequest, NoteInput, SendReplyRequest};
+use contracts::{AttachmentKind, InboundAttachment, LabelInput, MockReceiptRequest, MockWebhookRequest, NoteInput, QuickMessageInput, SendReplyRequest};
 
 pub const MAX_ID_LEN: usize = 128;
 pub const MAX_CONTENT_CHARS: usize = 4000;
@@ -12,6 +12,10 @@ pub const MAX_URL_LEN: usize = 2048;
 pub const MAX_RECEIPT_IDS: usize = 200;
 pub const MAX_LABEL_NAME_CHARS: usize = 50;
 pub const MAX_LABEL_POSITION: i32 = 100_000;
+/// The longest label shortcut, typed after Ctrl + Alt (Vpage: "ntva").
+pub const MAX_LABEL_CODE: usize = 10;
+pub const MAX_QUICK_TITLE_CHARS: usize = 100;
+pub const MAX_QUICK_CHILDREN: usize = 10;
 
 /// `Err` is a human-readable reason, returned as HTTP 400.
 pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Result<(), String> {
@@ -165,8 +169,13 @@ pub fn label_name(name: &str) -> Result<&str, String> {
 /// In the form the database keeps: trimmed, upper case shortcut, lower case colours.
 pub fn clean_label(label: LabelInput) -> Result<LabelInput, String> {
     let shortcut = label.shortcut.map(|s| s.trim().to_ascii_uppercase()).filter(|s| !s.is_empty());
-    if shortcut.as_deref().is_some_and(|s| !matches!(s.as_bytes(), [b'1'..=b'9' | b'A'..=b'Z'])) {
-        return Err("shortcut must be one character: 1-9 or A-Z".to_string());
+    // One key for Alt + key, or a code typed after Ctrl + Alt.
+    let valid = |s: &str| match s.as_bytes() {
+        [b'1'..=b'9' | b'A'..=b'Z'] => true,
+        code => (2..=MAX_LABEL_CODE).contains(&code.len()) && code.iter().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()),
+    };
+    if shortcut.as_deref().is_some_and(|s| !valid(s)) {
+        return Err(format!("shortcut must be one key (1-9 or A-Z) or a code of 2 to {MAX_LABEL_CODE} letters and digits"));
     }
     if label.position.is_some_and(|p| !(0..=MAX_LABEL_POSITION).contains(&p)) {
         return Err(format!("position must be 0 to {MAX_LABEL_POSITION}"));
@@ -218,6 +227,42 @@ fn validate_body(content: &str, attachment_ids: &[String]) -> Result<(), String>
     Ok(())
 }
 
+/// In the form the database keeps: trimmed, the shortcut in lower case without its "/", lower case colours, no empty category.
+pub fn clean_quick_message(m: QuickMessageInput) -> Result<QuickMessageInput, String> {
+    let shortcut = m.shortcut.map(|s| s.trim().trim_start_matches('/').to_ascii_lowercase()).filter(|s| !s.is_empty());
+    if shortcut.as_deref().is_some_and(|s| s.len() > 20 || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')) {
+        return Err("shortcut must be 1-20 characters of a-z, 0-9, '_' or '-'".to_string());
+    }
+    let title = m.title.trim().to_string();
+    if title.is_empty() || title.chars().count() > MAX_QUICK_TITLE_CHARS {
+        return Err(format!("title must have 1 to {MAX_QUICK_TITLE_CHARS} characters"));
+    }
+    let category = m.category.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+    if category.as_deref().is_some_and(|c| c.chars().count() > MAX_LABEL_NAME_CHARS) {
+        return Err(format!("category longer than {MAX_LABEL_NAME_CHARS} characters"));
+    }
+    if m.position.is_some_and(|p| !(0..=MAX_LABEL_POSITION).contains(&p)) {
+        return Err(format!("position must be 0 to {MAX_LABEL_POSITION}"));
+    }
+    validate_body(&m.content, &m.attachment_ids)?;
+    if m.children.len() > MAX_QUICK_CHILDREN {
+        return Err(format!("more than {MAX_QUICK_CHILDREN} child messages"));
+    }
+    m.children.iter().try_for_each(|c| validate_body(&c.content, &c.attachment_ids))?;
+    let ids = m.attachment_ids.iter().chain(m.children.iter().flat_map(|c| &c.attachment_ids));
+    if ids.clone().collect::<HashSet<_>>().len() != ids.count() {
+        return Err("an attachment is used twice".to_string());
+    }
+    Ok(QuickMessageInput {
+        shortcut,
+        title,
+        background: clean_color(&m.background)?,
+        color: clean_color(&m.color)?,
+        category,
+        ..m
+    })
+}
+
 /// `Err` is a human-readable reason, returned as HTTP 400.
 pub fn validate_reply(reply: &SendReplyRequest) -> Result<(), String> {
     let SendReplyRequest { client_message_id, content, attachment_ids, sticker_id, quote_message_id } = reply;
@@ -258,7 +303,9 @@ mod tests {
         let ok = label("  KHÁCH PHÁ ", "q", "#F43F5E").unwrap();
         assert_eq!((ok.name.as_str(), ok.shortcut.as_deref(), ok.background.as_str()), ("KHÁCH PHÁ", Some("Q"), "#f43f5e"));
         assert_eq!(label("a", " ", "#000000").unwrap().shortcut, None);
-        for shortcut in ["0", "12", "Đ", "-"] {
+        assert_eq!(label("a", " ntva ", "#000000").unwrap().shortcut.as_deref(), Some("NTVA"));
+        assert_eq!(label("a", "12", "#000000").unwrap().shortcut.as_deref(), Some("12"));
+        for shortcut in ["0", "Đ", "-", "n t", "nguyen-anh", &"x".repeat(MAX_LABEL_CODE + 1)] {
             assert!(label("a", shortcut, "#000000").is_err(), "{shortcut}");
         }
         for background in ["", "red", "#fff", "#00000g", "000000", "#0000000"] {
@@ -266,6 +313,37 @@ mod tests {
         }
         assert!(label(" ", "1", "#000000").is_err());
         assert!(label(&"x".repeat(MAX_LABEL_NAME_CHARS + 1), "1", "#000000").is_err());
+    }
+
+    #[test]
+    fn quick_messages_are_cleaned() {
+        let quick = |shortcut: &str, title: &str, content: &str| {
+            clean_quick_message(QuickMessageInput {
+                shortcut: Some(shortcut.into()),
+                title: title.into(),
+                background: "#FF0000".into(),
+                color: "#ffffff".into(),
+                category: Some(" ".into()),
+                position: None,
+                content: content.into(),
+                attachment_ids: Vec::new(),
+                children: Vec::new(),
+                enabled: true,
+                text_first: false,
+            })
+        };
+        let ok = quick(" /Gia-12 ", " Giá ", "Dạ").unwrap();
+        assert_eq!((ok.shortcut.as_deref(), ok.title.as_str(), ok.background.as_str(), ok.category), (Some("gia-12"), "Giá", "#ff0000", None));
+        assert_eq!(quick("/", "a", "b").unwrap().shortcut, None);
+        for bad in ["/giá", "a b", &"x".repeat(21)] {
+            assert!(quick(bad, "a", "b").is_err(), "{bad}");
+        }
+        assert!(quick("1", " ", "b").is_err());
+        assert!(quick("1", "a", " ").is_err());
+        let mut twice = quick("1", "a", "b").unwrap();
+        twice.attachment_ids = vec!["x".into()];
+        twice.children = vec![contracts::QuickChildInput { content: String::new(), attachment_ids: vec!["x".into()] }];
+        assert!(clean_quick_message(twice).is_err());
     }
 
     #[test]

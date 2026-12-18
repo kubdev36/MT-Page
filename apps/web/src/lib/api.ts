@@ -98,6 +98,45 @@ export type LabelInput = {
   enabled: boolean;
 };
 
+/** Quick messages for the channels attached to the group (ADR-026). In display order. */
+export type QuickGroup = {
+  id: number;
+  name: string;
+  channels: string[];
+  messages: QuickMessage[];
+  /** Vpage "/STT": those without a shortcut are found as "/" and their number among the enabled ones. */
+  autoNumbers: boolean;
+};
+
+export type QuickMessage = {
+  id: number;
+  /** Typed after "/", without it. */
+  shortcut: string | null;
+  title: string;
+  /** #rrggbb, of the title. */
+  background: string;
+  color: string;
+  category: string | null;
+  position: number;
+  content: string;
+  attachments: AttachmentDto[];
+  /** Sent after it, in order. */
+  children: QuickChild[];
+  enabled: boolean;
+  /** "Ưu tiên gửi": the text alone first, then the pictures and files. Otherwise pictures first, the text with them. */
+  textFirst: boolean;
+  createdAt: string;
+};
+
+export type QuickChild = { content: string; attachments: AttachmentDto[] };
+
+export type QuickMessageInput = Omit<QuickMessage, "id" | "createdAt" | "position" | "attachments" | "children"> & {
+  /** Absent = after the others when created, not changed when edited. */
+  position?: number;
+  attachmentIds: string[];
+  children: { content: string; attachmentIds: string[] }[];
+};
+
 /** Internal, never sent to the customer. `color`: background, #rrggbb. */
 export type NoteDto = { id: number; content: string; color: string | null; attachments: AttachmentDto[]; actor: string; createdAt: string };
 
@@ -124,6 +163,7 @@ export type RealtimeEvent =
   | { type: "conversation.notes"; eventId: string; channelId: string; conversationId: number }
   // Labels or groups were edited: load them again.
   | { type: "labels.changed"; eventId: string }
+  | { type: "quick_messages.changed"; eventId: string }
   | { type: "resync"; reason: string };
 
 export const CHANNELS = (process.env.NEXT_PUBLIC_CHANNELS ?? "oa-test-001,oa-test-002,oa-test-003").split(",");
@@ -214,6 +254,29 @@ export const api = {
   confirmSent: (messageId: number) =>
     http<MessageDto>(`/messages/${messageId}/confirm-sent?${scope()}`, { method: "POST" }),
   dismissReply: (messageId: number) => http<MessageDto>(`/messages/${messageId}/dismiss?${scope()}`, { method: "POST" }),
+  quickGroups: () => http<{ items: QuickGroup[] }>("/quick-message-groups"),
+  createQuickGroup: (name: string) => http<{ id: number }>("/quick-message-groups", withBody("POST", { name })),
+  /** `autoNumbers` absent = not changed. */
+  updateQuickGroup: (id: number, name: string, channels: string[], autoNumbers?: boolean) =>
+    http(`/quick-message-groups/${id}`, withBody("PUT", { name, channels, autoNumbers })),
+  deleteQuickGroup: (id: number) => http(`/quick-message-groups/${id}`, { method: "DELETE" }),
+  createQuick: (groupId: number, m: QuickMessageInput) => http<{ id: number }>(`/quick-message-groups/${groupId}/messages`, withBody("POST", m)),
+  /** All or none. */
+  importQuick: (groupId: number, items: QuickMessageInput[]) =>
+    http<{ ids: number[] }>(`/quick-message-groups/${groupId}/import`, withBody("POST", { items })),
+  updateQuick: (id: number, m: QuickMessageInput) => http(`/quick-messages/${id}`, withBody("PUT", m)),
+  deleteQuick: (ids: number[]) => http<{ deleted: number }>("/quick-messages/delete", withBody("POST", { ids })),
+  copyQuick: (ids: number[], toGroup: number) => http<{ copied: number }>(`/quick-message-groups/${toGroup}/copy`, withBody("POST", { ids })),
+  /** A picture or file for quick messages. */
+  uploadQuick: (file: File, type: "image" | "file") =>
+    http<{ id: string }>(`/quick-messages/media?type=${type}&name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    }),
+  /** A copy of a quick message's picture or file, for one reply or note. */
+  copyMedia: (conversationId: number, from: string) =>
+    http<{ id: string }>(`/conversations/${conversationId}/media/copy?${scope()}&from=${encodeURIComponent(from)}`, { method: "POST" }),
   /** Newest first. */
   notes: (conversationId: number) => http<{ items: NoteDto[] }>(`/conversations/${conversationId}/notes?${scope()}`),
   createNote: (conversationId: number, note: NoteInput) =>

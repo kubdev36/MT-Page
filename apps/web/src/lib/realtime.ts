@@ -29,6 +29,7 @@ export const qk = {
   unreadCount: ["unread-count"] as const,
   undelivered: ["undelivered"] as const,
   labelGroups: ["label-groups"] as const,
+  quickGroups: ["quick-groups"] as const,
   /** Pages of conversations with one of these labels, see api.conversations. */
   byLabel: ["by-label"] as const,
 };
@@ -172,6 +173,8 @@ export function useRealtime(onInbound: (message: MessageDto) => void) {
           refreshByLabel(qc);
         } else if (ev.type === "conversation.notes") {
           qc.invalidateQueries({ queryKey: qk.notes(ev.conversationId) });
+        } else if (ev.type === "quick_messages.changed") {
+          qc.invalidateQueries({ queryKey: qk.quickGroups });
         } else if (ev.type === "labels.changed") {
           qc.invalidateQueries({ queryKey: qk.labelGroups });
           refreshByLabel(qc);
@@ -201,6 +204,7 @@ export function resync(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: qk.unreadCount });
   qc.invalidateQueries({ queryKey: qk.undelivered });
   qc.invalidateQueries({ queryKey: qk.labelGroups });
+  qc.invalidateQueries({ queryKey: qk.quickGroups });
   qc.invalidateQueries({ queryKey: qk.byLabel });
   qc.invalidateQueries({ queryKey: ["messages"] });
   qc.invalidateQueries({ queryKey: ["shared"] });

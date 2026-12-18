@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE quick_messages SET shortcut = $2, title = $3, background = $4, color = $5, category = $6,\n             position = COALESCE($7, position), content = $8, attachments = $9, children = $10, enabled = $11, text_first = $12\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Text",
+        "Jsonb",
+        "Jsonb",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d5002e734d99ef3c6e4cdbaceaf61778e868a8b237efd18ed7f89c012d51ccc4"
+}

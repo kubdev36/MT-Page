@@ -3,7 +3,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { api, type ConversationDto, HttpError, type MessageDto, type QuoteDto } from "./api";
-import type { PickedFile } from "./files";
+import { type PickedFile, release, uploaded } from "./files";
 import { upsertTimeline } from "./realtime";
 
 const CLIENT_RETRIES = 4;
@@ -76,12 +76,12 @@ async function storeReply(qc: QueryClient, conversation: ConversationDto, local:
   for (let attempt = 0; ; attempt++) {
     try {
       const ids: string[] = [];
-      for (const f of files) ids.push((f.id ??= (await api.upload(conversation.id, f.file, f.type)).id));
+      for (const f of files) ids.push(await uploaded(conversation.id, f));
       const stored = await api.sendReply(conversation.id, clientMessageId, local.content, ids, stickerId, local.quote?.message?.id);
       upsertTimeline(qc, conversation.id, stored);
       setUnsaved(local.messageKey, null);
       unsentFiles.delete(clientMessageId);
-      for (const f of files) URL.revokeObjectURL(f.url);
+      for (const f of files) release(f);
       return;
     } catch (e) {
       const retryable = e instanceof HttpError && e.retryable;
@@ -123,7 +123,7 @@ export async function confirmSent(qc: QueryClient, conversation: ConversationDto
 export async function dismissReply(qc: QueryClient, conversation: ConversationDto, m: MessageDto) {
   if (m.id == null) {
     const clientMessageId = m.externalMessageId.replace(/^out-/, "");
-    for (const f of unsentFiles.get(clientMessageId) ?? []) URL.revokeObjectURL(f.url);
+    for (const f of unsentFiles.get(clientMessageId) ?? []) release(f);
     unsentFiles.delete(clientMessageId);
     setUnsaved(m.messageKey, null);
     return;
@@ -157,7 +157,7 @@ function localReply(c: ConversationDto, clientMessageId: string, content: string
           id: f.url,
           type: f.type,
           localUrl: f.url,
-          ...(f.type === "file" && { name: f.file.name, size: f.file.size }),
+          ...(f.type === "file" && { name: f.name, size: f.size ?? undefined }),
         })),
     quote,
     sentAt: now,

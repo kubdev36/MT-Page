@@ -184,7 +184,11 @@ export function ConversationList({
                     ) : draft ? (
                       <>
                         <span className="font-medium text-red-600">Chưa gửi: </span>
-                        {draft.text.trim() || (draft.picked.length > 0 ? `${draft.picked.length} tệp đính kèm` : "trả lời trích dẫn")}
+                        {draft.text.trim() || (draft.picked.length > 0
+                            ? `${draft.picked.length} tệp đính kèm`
+                            : draft.following.length > 0
+                              ? draft.following[0].content
+                              : "trả lời trích dẫn")}
                       </>
                     ) : (
                       (message?.content ?? c.lastMessagePreview ?? "—")

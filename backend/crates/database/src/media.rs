@@ -125,7 +125,11 @@ pub async fn set_provider_attachment(pool: &PgPool, id: &str, attachment_id: Opt
     Ok(())
 }
 
+/// The channel of an upload for quick messages: they are used in every channel.
+pub const QUICK_CHANNEL: &str = "";
+
 /// An agent upload whose bytes are already on disk. `file_name`: set for a file, `None` for an image.
+/// `channel_id` [`QUICK_CHANNEL`] = for quick messages.
 pub async fn insert_upload(
     pool: &PgPool,
     id: &str,
@@ -135,8 +139,8 @@ pub async fn insert_upload(
     file_name: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "INSERT INTO media (id, channel_id, status, content_type, size_bytes, stored_at, kind, name)
-         VALUES ($1, $2, 'stored', $3, $4, now(), CASE WHEN $5::text IS NULL THEN 'image' ELSE 'file' END, $5)",
+        "INSERT INTO media (id, channel_id, status, content_type, size_bytes, stored_at, kind, name, quick)
+         VALUES ($1, $2, 'stored', $3, $4, now(), CASE WHEN $5::text IS NULL THEN 'image' ELSE 'file' END, $5, $2 = '')",
         id,
         channel_id,
         content_type,
@@ -174,6 +178,36 @@ pub async fn uploads(pool: &PgPool, ids: &[String]) -> Result<Option<Vec<Attachm
     Ok(ids.iter().map(describe).collect())
 }
 
+/// Like [`uploads`], for a quick message: only uploads made for quick messages.
+pub async fn quick_uploads(pool: &PgPool, ids: &[String]) -> Result<Option<Vec<AttachmentDto>>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let quick: Vec<String> = sqlx::query_scalar!("SELECT id FROM media WHERE id = ANY($1) AND quick", ids).fetch_all(pool).await?;
+    if quick.len() != ids.len() {
+        return Ok(None);
+    }
+    uploads(pool, ids).await
+}
+
+/// A picture or file of a quick message, to be copied for a reply.
+pub struct QuickSource {
+    pub content_type: String,
+    pub size: i64,
+    pub name: Option<String>,
+}
+
+pub async fn quick_source(pool: &PgPool, id: &str) -> Result<Option<QuickSource>, sqlx::Error> {
+    sqlx::query_as!(
+        QuickSource,
+        r#"SELECT content_type AS "content_type!", size_bytes AS "size!", name FROM media
+           WHERE id = $1 AND quick AND status = 'stored'"#,
+        id,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
 /// `false` = some attachment is unknown, of another channel, already sent, or in a note; the caller must roll back.
 pub(crate) async fn link_uploads(
     tx: &mut Transaction<'_, Postgres>,
@@ -189,7 +223,7 @@ pub(crate) async fn link_uploads(
     }
     let linked = sqlx::query!(
         "UPDATE media SET message_id = $1
-         WHERE id = ANY($2) AND channel_id = $3 AND status = 'stored' AND message_id IS NULL AND note_id IS NULL",
+         WHERE id = ANY($2) AND channel_id = $3 AND status = 'stored' AND message_id IS NULL AND note_id IS NULL AND NOT quick",
         message_id,
         &ids as &[&str],
         channel_id,
@@ -207,10 +241,10 @@ pub enum MediaState {
     Stored { content_type: String, file_name: Option<String> },
 }
 
-/// `None` = unknown or out of the caller's scope.
+/// `None` = unknown or out of the caller's scope. Those of quick messages are in every scope.
 pub async fn find(pool: &PgPool, channels: &[String], id: &str) -> Result<Option<MediaState>, sqlx::Error> {
     let row = sqlx::query!(
-        "SELECT status, content_type, name FROM media WHERE id = $1 AND channel_id = ANY($2)",
+        "SELECT status, content_type, name FROM media WHERE id = $1 AND (channel_id = ANY($2) OR quick)",
         id,
         channels,
     )

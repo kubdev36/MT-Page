@@ -1,0 +1,57 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.id, g.name, g.auto_numbers,\n                  ARRAY(SELECT channel_id FROM quick_message_group_channels c WHERE c.group_id = g.id ORDER BY 1) AS \"channels!\"\n           FROM quick_message_groups g ORDER BY g.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "quick_message_groups",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "quick_message_groups",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "auto_numbers",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "quick_message_groups",
+            "name": "auto_numbers"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "channels!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "b05dec59c330021bd670d064dd5fb25b6368f768ed8eeb53a7dfc510583b0547"
+}
