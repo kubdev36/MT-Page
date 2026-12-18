@@ -137,8 +137,8 @@ pub(crate) fn not_stored_yet() -> HttpResponse {
     }))
 }
 
-fn unusable_attachment() -> HttpResponse {
-    bad_request("an attachment is unknown or was already sent".to_string())
+pub(crate) fn unusable_attachment() -> HttpResponse {
+    bad_request("an attachment is unknown or already used".to_string())
 }
 
 pub(crate) fn bad_request(error: String) -> HttpResponse {

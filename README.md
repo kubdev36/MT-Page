@@ -37,7 +37,11 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 
 **Tìm kiếm:** tìm theo khách và trong toàn bộ nội dung tin, không cần gõ dấu; bấm vào kết quả thì tới đúng tin đó. Từ 3 ký tự trở lên mới tìm trong nội dung tin.
 
-**Nhãn hội thoại:** bấm nhãn dưới khung chat, hoặc Alt + phím tắt, để gắn; bấm lần nữa để gỡ. Nút hình thẻ ở thanh bên lọc theo một hay nhiều nhãn (có một trong các nhãn), hoặc hội thoại chưa gắn nhãn. Khung bên phải có lịch sử gắn, gỡ. Tạo nhãn ở **Cài đặt**: mỗi nhóm nhãn dùng cho các kênh được chọn, mỗi kênh dùng một nhóm. Tắt nhãn thì hội thoại cũ vẫn giữ nhãn; xóa nhãn thì hội thoại mất nhãn đó. Chưa có đăng nhập nên ai cũng sửa được cài đặt, và lịch sử chỉ ghi "Nhân viên".
+**Nhãn hội thoại:** bấm nhãn dưới khung chat, hoặc Alt + phím tắt, để gắn; bấm lần nữa để gỡ. Nút hình thẻ ở thanh bên lọc theo một hay nhiều nhãn (có một trong các nhãn), hoặc hội thoại chưa gắn nhãn. Tạo nhãn ở **Cài đặt**: mỗi nhóm nhãn dùng cho các kênh được chọn, mỗi kênh dùng một nhóm. Tắt nhãn thì hội thoại cũ vẫn giữ nhãn; xóa nhãn thì hội thoại mất nhãn đó. Chưa có đăng nhập nên ai cũng sửa được cài đặt, và lịch sử gắn, gỡ (`GET /conversations/{id}/label-events`, chưa hiện trên giao diện) chỉ ghi "Nhân viên".
+
+**Ảnh / video / file / link:** mục này ở cột phải gom mọi ảnh, video, file và liên kết (kể cả liên kết gõ trong tin) của cả hội thoại, mới nhất trước. Bấm "Xem tất cả" để xem hết. Các phần khác của cột phải (số điện thoại, ghim, lịch hẹn, đơn hàng, chia hội thoại) mới chỉ có giao diện.
+
+**Ghi chú nội bộ:** ô ghi chú ở cột phải; Enter để lưu, Shift+Enter để xuống dòng. Chọn được màu nền, đính kèm ảnh và file PDF, DOC, DOCX, CSV. Khách không bao giờ nhận được ghi chú hay file trong ghi chú. Lưu lỗi thì nội dung vẫn còn trong ô.
 
 **Tin nháp và âm báo:** chữ, ảnh, file đang soạn được giữ khi chuyển hội thoại, nhưng mất khi tải lại trang. Tin mới ở hội thoại khác có âm báo, bật tắt bằng nút chuông; tên tab hiện số hội thoại chưa đọc.
 
@@ -215,7 +219,7 @@ POC-MTPAGE/
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify, nền tảng giả, gửi trả lời
 ├── tests/
 │   ├── load/                   # T01, T07, các script đo hiệu năng
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn), T30 (đã nhận, đã xem), T31 (tin chưa hỗ trợ), T32 (nhãn)
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn), T30 (đã nhận, đã xem), T31 (tin chưa hỗ trợ), T32 (nhãn), T33 (ghi chú)
 ├── scripts/                    # start-all, stop-all, reset-db, get-stickers (tải hình sticker của Zalo), get-store-maps (vẽ bản đồ cửa hàng)
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docker-compose.yml

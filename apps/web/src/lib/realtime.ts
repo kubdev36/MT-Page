@@ -16,12 +16,16 @@ import {
   WS_URL,
 } from "./api";
 import { noteLabels } from "./labels";
+import { sharedItems } from "./shared";
 
 export type WsStatus = "connecting" | "open" | "reconnecting";
 
 export const qk = {
   conversations: ["conversations"] as const,
   messages: (id: number) => ["messages", id] as const,
+  /** Pages of api.shared. */
+  shared: (id: number) => ["shared", id] as const,
+  notes: (id: number) => ["notes", id] as const,
   unreadCount: ["unread-count"] as const,
   undelivered: ["undelivered"] as const,
   labelGroups: ["label-groups"] as const,
@@ -166,6 +170,8 @@ export function useRealtime(onInbound: (message: MessageDto) => void) {
         } else if (ev.type === "conversation.labels") {
           noteLabels(ev.conversation);
           refreshByLabel(qc);
+        } else if (ev.type === "conversation.notes") {
+          qc.invalidateQueries({ queryKey: qk.notes(ev.conversationId) });
         } else if (ev.type === "labels.changed") {
           qc.invalidateQueries({ queryKey: qk.labelGroups });
           refreshByLabel(qc);
@@ -197,10 +203,18 @@ export function resync(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: qk.labelGroups });
   qc.invalidateQueries({ queryKey: qk.byLabel });
   qc.invalidateQueries({ queryKey: ["messages"] });
+  qc.invalidateQueries({ queryKey: ["shared"] });
+  qc.invalidateQueries({ queryKey: ["notes"] });
 }
 
 /** Upsert into a loaded timeline, never moving a message backwards (see isNewer). */
 export function upsertTimeline(qc: QueryClient, conversationId: number, message: MessageDto) {
+  const loaded = qc.getQueryData<InfiniteData<Page<MessageDto>>>(qk.messages(conversationId));
+  const before = loaded?.pages.flatMap((p) => p.items).find((m) => m.messageKey === message.messageKey);
+  // Once per message: api.shared knows it from the moment it is stored.
+  if (message.state !== "pending" && (!before || before.state === "pending") && sharedItems(message).length > 0) {
+    qc.invalidateQueries({ queryKey: qk.shared(conversationId) });
+  }
   qc.setQueryData<InfiniteData<Page<MessageDto>>>(qk.messages(conversationId), (old) => {
     if (!old) return old;
     const current = old.pages.flatMap((p) => p.items).find((m) => m.messageKey === message.messageKey);

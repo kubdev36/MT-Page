@@ -36,30 +36,30 @@ import {
   type DeliveryDto,
   FILE_EXTENSIONS,
   IMAGE_TYPES,
-  MAX_ATTACHMENTS,
-  MAX_FILE_BYTES,
-  MAX_IMAGE_BYTES,
   type MessageDto,
   type QuotedMessage,
   stickerUrl,
 } from "@/lib/api";
 import { useMessages } from "@/lib/queries";
 import { splitStores } from "@/lib/stores";
+import { addPicked, type PickedFile } from "@/lib/files";
 import { draftOf, publishDrafts, saveDraft } from "@/lib/drafts";
-import { confirmSent, dismissReply, type PickedFile, retryReply, sendReply } from "@/lib/replies";
+import { confirmSent, dismissReply, retryReply, sendReply } from "@/lib/replies";
 import { Avatar } from "./Avatar";
 import { LabelBar } from "./LabelBar";
-import { FileBadge, MessageFiles } from "./MessageFiles";
+import { LinkedText } from "./LinkedText";
+import { MessageFiles } from "./MessageFiles";
 import { MessageImages, MessageSticker } from "./MessageImages";
 import { MessageLink } from "./MessageLink";
 import { MessageLocation, MessageStore } from "./MessageLocation";
 import { canQuote, findQuoted, MessageQuote, QuotedText, quoteOf } from "./MessageQuote";
 import { MessageVideo } from "./MessageVideo";
+import { PickedFiles } from "./PickedFiles";
 import { MessageUnsupported } from "./MessageUnsupported";
 import { MessageVoice } from "./MessageVoice";
 import { StickerPicker } from "./StickerPicker";
 import { StorePicker } from "./StorePicker";
-import { channelLabel, clockTime, dayLabel, fileSize, relativeTime, shortDateTime } from "@/lib/format";
+import { channelLabel, clockTime, dayLabel, relativeTime, shortDateTime } from "@/lib/format";
 
 /** Same limit as the API (domain::MAX_REPLY_CHARS). */
 const MAX_REPLY_CHARS = 2000;
@@ -407,20 +407,6 @@ function DismissButton({ message: m, onClick }: { message: MessageDto; onClick: 
   );
 }
 
-/** http(s) only: the text comes from customers. */
-function LinkedText({ text }: { text: string }) {
-  // A closing mark right after an address belongs to the sentence. Odd parts are the addresses.
-  return text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]}'])/i).map((part, i) =>
-    i % 2 === 0 ? (
-      part
-    ) : (
-      <a key={i} href={part} target="_blank" rel="noreferrer" className="text-[#0068ff] hover:underline">
-        {part}
-      </a>
-    ),
-  );
-}
-
 /** Beside the bubble, on hover. Its place is always reserved, so nothing moves. */
 function MessageMeta({ message: m, onQuote }: { message: MessageDto; onQuote: () => void }) {
   const inbound = m.direction === "inbound";
@@ -475,13 +461,6 @@ function DeliveryLine({ delivery: d }: { delivery: DeliveryDto }) {
   );
 }
 
-/** `null` = cannot be sent. The API also checks the content. */
-function attachmentType(file: File): PickedFile["type"] | null {
-  if (IMAGE_TYPES.includes(file.type)) return file.size <= MAX_IMAGE_BYTES ? "image" : null;
-  const known = FILE_EXTENSIONS.some((e) => file.name.toLowerCase().endsWith(e));
-  return known && file.size > 0 && file.size <= MAX_FILE_BYTES ? "file" : null;
-}
-
 /** Enter sends, Shift+Enter adds a line; Enter is ignored while an IME is composing Vietnamese. */
 function Composer({
   conversation,
@@ -523,23 +502,9 @@ function Composer({
   }, [quoting]);
 
   const addFiles = (files: File[]) => {
-    const typed = files.map((file) => ({ file, type: attachmentType(file) }));
-    const usable = typed.filter((f): f is { file: File; type: PickedFile["type"] } => f.type !== null);
-    const added = usable.slice(0, MAX_ATTACHMENTS - picked.length);
-    setNotice(
-      usable.length < files.length
-        ? "Chỉ gửi được ảnh JPEG, PNG, GIF, WebP (tối đa 10 MB) và file PDF, DOC, DOCX, CSV (tối đa 5 MB)."
-        : added.length < usable.length
-          ? `Mỗi tin gửi được tối đa ${MAX_ATTACHMENTS} ảnh và file.`
-          : null,
-    );
-    const all = [...picked, ...added.map((f) => ({ ...f, url: URL.createObjectURL(f.file) }))];
-    // Images first, as the bubble shows them: the text then goes with the first one.
-    setPicked([...all.filter((f) => f.type === "image"), ...all.filter((f) => f.type === "file")]);
-  };
-  const remove = (item: PickedFile) => {
-    URL.revokeObjectURL(item.url);
-    setPicked(picked.filter((i) => i !== item));
+    const added = addPicked(picked, files);
+    setPicked(added.picked);
+    setNotice(added.notice);
   };
   const send = () => {
     if (empty || provisional) return;
@@ -589,30 +554,8 @@ function Composer({
         </div>
       )}
       {picked.length > 0 && (
-        <div className="flex flex-wrap gap-2 px-3 pt-3">
-          {picked.map((item) => (
-            <div key={item.url} className="relative">
-              {item.type === "image" ? (
-                // eslint-disable-next-line @next/next/no-img-element -- local file
-                <img src={item.url} alt={item.file.name} className="size-16 rounded border border-slate-200 object-cover" />
-              ) : (
-                <div title={item.file.name} className="flex h-16 w-56 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-2">
-                  <FileBadge name={item.file.name} />
-                  <div className="min-w-0 text-xs">
-                    <div className="truncate font-medium">{item.file.name}</div>
-                    <div className="text-slate-500">{fileSize(item.file.size)}</div>
-                  </div>
-                </div>
-              )}
-              <button
-                onClick={() => remove(item)}
-                title={item.type === "image" ? "Bỏ ảnh" : "Bỏ file"}
-                className="absolute -top-1.5 -right-1.5 rounded-full bg-slate-700 p-0.5 text-white hover:bg-slate-900"
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-          ))}
+        <div className="px-3 pt-3">
+          <PickedFiles picked={picked} onChange={setPicked} />
         </div>
       )}
       {notice && <p className="px-3 pt-2 text-xs text-red-600">{notice}</p>}

@@ -14,7 +14,7 @@ use database::{
     ingest_batch::persist_batch,
     media::{self, MediaState},
     outbound::{CreateReply, NewReply, create_reply},
-    read::{list_conversations, list_messages},
+    read::{MessageCursor, list_conversations, list_messages, list_shared},
 };
 use sqlx::PgPool;
 
@@ -275,4 +275,44 @@ async fn a_reply_uses_each_upload_once_and_only_from_its_channel() {
     assert!(matches!(reply("cm-000003", foreign).await, CreateReply::InvalidAttachment));
     let stored = list_messages(&pool, &scope, conversation, None, 10).await.unwrap().unwrap().items.len();
     assert_eq!(stored, 2, "a refused reply must leave no message");
+}
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn shared_lists_images_videos_files_and_links_in_pages() {
+    let pool = pool().await;
+    let channel = unique("shared");
+    let scope = [channel.clone()];
+    let of_kind = |n: u32, kind: AttachmentKind| {
+        let mut e = image_message(&channel, n, 1);
+        e.attachments[0].kind = kind;
+        e.attachments[0].name = Some("a.pdf".into());
+        e
+    };
+    let text = |n: u32, content: &str| MessageEnvelope { content: content.into(), ..image_message(&channel, n, 0) };
+    let messages = [
+        of_kind(1, AttachmentKind::Image),
+        of_kind(2, AttachmentKind::Sticker),
+        of_kind(3, AttachmentKind::Video),
+        text(4, "xem HTTPS://example.com/a nhé"),
+        text(5, "không có gì"),
+        of_kind(6, AttachmentKind::File),
+        of_kind(7, AttachmentKind::Audio),
+        of_kind(8, AttachmentKind::Link),
+    ];
+    persist_batch(&pool, &messages).await.unwrap();
+    let conversation = list_conversations(&pool, &scope, None, 10).await.unwrap().items.remove(0).id;
+
+    let mut found = Vec::new();
+    let mut before = None;
+    loop {
+        let page = list_shared(&pool, &scope, conversation, before, 2).await.unwrap().unwrap();
+        found.extend(page.items.into_iter().map(|m| m.external_message_id));
+        match page.next_cursor {
+            Some(c) => before = MessageCursor::decode(&c),
+            None => break,
+        }
+    }
+    assert_eq!(found, ["m8", "m6", "m4", "m3", "m1"]);
+    assert!(list_shared(&pool, &[unique("away")], conversation, None, 2).await.unwrap().is_none());
 }

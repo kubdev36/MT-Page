@@ -174,7 +174,7 @@ pub async fn uploads(pool: &PgPool, ids: &[String]) -> Result<Option<Vec<Attachm
     Ok(ids.iter().map(describe).collect())
 }
 
-/// `false` = some attachment is unknown, of another channel, or already sent; the caller must roll back.
+/// `false` = some attachment is unknown, of another channel, already sent, or in a note; the caller must roll back.
 pub(crate) async fn link_uploads(
     tx: &mut Transaction<'_, Postgres>,
     channel_id: &str,
@@ -189,7 +189,7 @@ pub(crate) async fn link_uploads(
     }
     let linked = sqlx::query!(
         "UPDATE media SET message_id = $1
-         WHERE id = ANY($2) AND channel_id = $3 AND status = 'stored' AND message_id IS NULL",
+         WHERE id = ANY($2) AND channel_id = $3 AND status = 'stored' AND message_id IS NULL AND note_id IS NULL",
         message_id,
         &ids as &[&str],
         channel_id,

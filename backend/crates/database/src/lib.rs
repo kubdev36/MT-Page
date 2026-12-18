@@ -71,6 +71,7 @@ pub mod ingest;
 pub mod ingest_batch;
 pub mod labels;
 pub mod media;
+pub mod notes;
 pub mod outbound;
 pub mod outbox;
 pub mod read;

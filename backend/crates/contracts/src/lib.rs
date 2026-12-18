@@ -522,6 +522,33 @@ pub struct LabelEventDto {
     pub created_at: DateTime<Utc>,
 }
 
+/// `POST /conversations/{id}/notes`. An internal note (ADR-025).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NoteInput {
+    /// Made once per note; a retry uses the same.
+    pub client_note_id: String,
+    #[serde(default)]
+    pub content: String,
+    /// Background, `#rrggbb`.
+    #[serde(default)]
+    pub color: Option<String>,
+    /// From `POST /conversations/{id}/media`.
+    #[serde(default)]
+    pub attachment_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteDto {
+    pub id: i64,
+    pub content: String,
+    pub color: Option<String>,
+    pub attachments: Vec<AttachmentDto>,
+    pub actor: String,
+    pub created_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchHit {
@@ -570,6 +597,13 @@ pub enum RealtimeEvent {
         channel_id: String,
         conversation: ConversationDto,
     },
+    /// A note was added or deleted: load the notes of this conversation again.
+    #[serde(rename = "conversation.notes", rename_all = "camelCase")]
+    ConversationNotes {
+        event_id: String,
+        channel_id: String,
+        conversation_id: i64,
+    },
     /// The labels themselves, or the channels they are for, changed: load them again.
     #[serde(rename = "labels.changed", rename_all = "camelCase")]
     LabelsChanged { event_id: String },
@@ -585,7 +619,8 @@ impl RealtimeEvent {
             Self::MessagePersisted { channel_id, .. }
             | Self::MessagePending { channel_id, .. }
             | Self::MessageUpdated { channel_id, .. }
-            | Self::ConversationLabels { channel_id, .. } => Some(channel_id),
+            | Self::ConversationLabels { channel_id, .. }
+            | Self::ConversationNotes { channel_id, .. } => Some(channel_id),
             Self::LabelsChanged { .. } | Self::Resync { .. } => None,
         }
     }

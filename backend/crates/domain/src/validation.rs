@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
-use contracts::{AttachmentKind, InboundAttachment, LabelInput, MockReceiptRequest, MockWebhookRequest, SendReplyRequest};
+use contracts::{AttachmentKind, InboundAttachment, LabelInput, MockReceiptRequest, MockWebhookRequest, NoteInput, SendReplyRequest};
 
 pub const MAX_ID_LEN: usize = 128;
 pub const MAX_CONTENT_CHARS: usize = 4000;
@@ -171,41 +171,38 @@ pub fn clean_label(label: LabelInput) -> Result<LabelInput, String> {
     if label.position.is_some_and(|p| !(0..=MAX_LABEL_POSITION).contains(&p)) {
         return Err(format!("position must be 0 to {MAX_LABEL_POSITION}"));
     }
-    let color = |c: &str| {
-        let hex = c.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
-        hex.map(|h| format!("#{}", h.to_ascii_lowercase())).ok_or("colours must look like #1a2b3c".to_string())
-    };
     Ok(LabelInput {
         name: label_name(&label.name)?.to_string(),
         shortcut,
-        background: color(&label.background)?,
-        color: color(&label.color)?,
+        background: clean_color(&label.background)?,
+        color: clean_color(&label.color)?,
         position: label.position,
         enabled: label.enabled,
     })
 }
 
-/// `Err` is a human-readable reason, returned as HTTP 400.
-pub fn validate_reply(reply: &SendReplyRequest) -> Result<(), String> {
-    let SendReplyRequest { client_message_id, content, attachment_ids, sticker_id, quote_message_id } = reply;
-    if !CLIENT_ID_LEN.contains(&client_message_id.len())
-        || !client_message_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        return Err("clientMessageId must be 8-64 characters of A-Z, a-z, 0-9, '-' or '_'".to_string());
+fn clean_color(c: &str) -> Result<String, String> {
+    let hex = c.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    hex.map(|h| format!("#{}", h.to_ascii_lowercase())).ok_or("colours must look like #1a2b3c".to_string())
+}
+
+/// With the colour in the form the database keeps.
+pub fn clean_note(note: NoteInput) -> Result<NoteInput, String> {
+    validate_client_id("clientNoteId", &note.client_note_id)?;
+    validate_body(&note.content, &note.attachment_ids)?;
+    let color = note.color.as_deref().map(clean_color).transpose()?;
+    Ok(NoteInput { color, ..note })
+}
+
+fn validate_client_id(name: &str, id: &str) -> Result<(), String> {
+    if !CLIENT_ID_LEN.contains(&id.len()) || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(format!("{name} must be 8-64 characters of A-Z, a-z, 0-9, '-' or '_'"));
     }
-    if quote_message_id.is_some() && (sticker_id.is_some() || !attachment_ids.is_empty()) {
-        return Err("a quote goes with a text only".to_string());
-    }
-    if let Some(id) = sticker_id {
-        // Form only: Zalo refuses an id it does not know.
-        if id.len() != 20 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-            return Err("stickerId must be 20 hexadecimal digits".to_string());
-        }
-        if !content.is_empty() || !attachment_ids.is_empty() {
-            return Err("a sticker is sent alone, without content or attachments".to_string());
-        }
-        return Ok(());
-    }
+    Ok(())
+}
+
+/// Of a reply or a note.
+fn validate_body(content: &str, attachment_ids: &[String]) -> Result<(), String> {
     if content.trim().is_empty() && attachment_ids.is_empty() {
         return Err("content must not be empty without an attachment".to_string());
     }
@@ -219,6 +216,26 @@ pub fn validate_reply(reply: &SendReplyRequest) -> Result<(), String> {
         return Err(format!("content longer than {MAX_REPLY_CHARS} characters"));
     }
     Ok(())
+}
+
+/// `Err` is a human-readable reason, returned as HTTP 400.
+pub fn validate_reply(reply: &SendReplyRequest) -> Result<(), String> {
+    let SendReplyRequest { client_message_id, content, attachment_ids, sticker_id, quote_message_id } = reply;
+    validate_client_id("clientMessageId", client_message_id)?;
+    if quote_message_id.is_some() && (sticker_id.is_some() || !attachment_ids.is_empty()) {
+        return Err("a quote goes with a text only".to_string());
+    }
+    if let Some(id) = sticker_id {
+        // Form only: Zalo refuses an id it does not know.
+        if id.len() != 20 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err("stickerId must be 20 hexadecimal digits".to_string());
+        }
+        if !content.is_empty() || !attachment_ids.is_empty() {
+            return Err("a sticker is sent alone, without content or attachments".to_string());
+        }
+        return Ok(());
+    }
+    validate_body(content, attachment_ids)
 }
 
 #[cfg(test)]
@@ -249,6 +266,23 @@ mod tests {
         }
         assert!(label(" ", "1", "#000000").is_err());
         assert!(label(&"x".repeat(MAX_LABEL_NAME_CHARS + 1), "1", "#000000").is_err());
+    }
+
+    #[test]
+    fn notes_are_cleaned() {
+        let note = |id: &str, content: &str, color: Option<&str>| {
+            clean_note(NoteInput {
+                client_note_id: id.into(),
+                content: content.into(),
+                color: color.map(Into::into),
+                attachment_ids: Vec::new(),
+            })
+        };
+        assert_eq!(note("abcdefgh", "x", Some("#FEF3C7")).unwrap().color.as_deref(), Some("#fef3c7"));
+        assert_eq!(note("abcdefgh", "x", None).unwrap().color, None);
+        assert!(note("abcdefgh", "x", Some("red")).is_err());
+        assert!(note("short", "x", None).is_err());
+        assert!(note("abcdefgh", " \n", None).is_err());
     }
 
     #[test]

@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT n.id, n.content, n.color, n.attachments AS \"attachments: Json<Vec<AttachmentDto>>\", n.actor, n.created_at\n           FROM conversation_notes n JOIN conversations c ON c.id = n.conversation_id\n           WHERE n.conversation_id = $1 AND c.channel_id = ANY($2) AND n.deleted_at IS NULL\n           ORDER BY n.id DESC LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "conversation_notes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "content",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_notes",
+            "name": "content"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "color",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_notes",
+            "name": "color"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "attachments: Json<Vec<AttachmentDto>>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "conversation_notes",
+            "name": "attachments"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "actor",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_notes",
+            "name": "actor"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "conversation_notes",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7565338de0d3848c811bdd6812aaa440907205c59394bc1b2ea7f74fb47f2de5"
+}

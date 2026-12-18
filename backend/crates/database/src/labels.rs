@@ -271,7 +271,7 @@ async fn labels_changed(mut tx: Transaction<'_, Postgres>) -> Result<(), sqlx::E
     tx.commit().await
 }
 
-async fn insert_event(
+pub(crate) async fn insert_event(
     tx: &mut Transaction<'_, Postgres>,
     key: &str,
     event_type: &str,

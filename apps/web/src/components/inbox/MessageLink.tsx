@@ -31,7 +31,7 @@ export function MessageLink({ attachment, link, sentAt }: { attachment: Attachme
 }
 
 /** Where a click really goes: "https://shopee.vn@evil.com" gives "evil.com". */
-function host(url: string) {
+export function host(url: string) {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
   } catch {

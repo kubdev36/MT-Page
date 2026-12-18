@@ -28,6 +28,7 @@ $tests = @(
     "failure\t30-receipts.ps1",
     "failure\t31-unsupported.ps1",
     "failure\t32-labels.ps1",
+    "failure\t33-notes.ps1",
     "failure\t12-read-merge-pending.ps1",
     "failure\t13-redis-subscriber-drop.ps1",
     "failure\t14-redis-down.ps1"

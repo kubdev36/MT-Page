@@ -1,5 +1,5 @@
 use actix_web::{HttpResponse, get, post, web};
-use database::read::{ConversationCursor, MessageCursor, list_conversations, list_labelled, list_messages, list_unlabelled, mark_read};
+use database::read::{ConversationCursor, MessageCursor, list_conversations, list_labelled, list_messages, list_shared, list_unlabelled, mark_read};
 use serde::{Deserialize, Serialize};
 
 use crate::{read_merge, state::AppState};
@@ -10,7 +10,7 @@ const MAX_UNDELIVERED: i64 = 100;
 const MAX_SEARCH_CHARS: usize = 100;
 
 pub fn routes(cfg: &mut web::ServiceConfig) {
-    cfg.service(conversations).service(unread_count).service(undelivered).service(search).service(messages).service(read);
+    cfg.service(conversations).service(unread_count).service(undelivered).service(search).service(messages).service(shared).service(read);
 }
 
 /// Inbox header counter. The list is paged, so the client cannot count it from what it has loaded.
@@ -175,6 +175,28 @@ async fn messages(
         Some(_) => page.items,
     };
     HttpResponse::Ok().json(Page { items, next_cursor: page.next_cursor })
+}
+
+/// Stored messages with images, videos, files or links, newest first. A pending one is announced again once stored.
+#[get("/conversations/{id}/shared")]
+async fn shared(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<HistoryQuery>) -> HttpResponse {
+    let scope = match state.scope(q.channels.as_deref()) {
+        Ok(s) => s,
+        Err(e) => return forbidden(e),
+    };
+    let before = match q.before.as_deref() {
+        None | Some("") => None,
+        Some(raw) => match MessageCursor::decode(raw) {
+            Some(c) => Some(c),
+            None => return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid cursor" })),
+        },
+    };
+    let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
+    match common::timing::pg(list_shared(&state.pg, &scope, path.into_inner(), before, limit)).await {
+        Ok(Some(page)) => HttpResponse::Ok().json(Page { items: page.items, next_cursor: page.next_cursor }),
+        Ok(None) => not_found(),
+        Err(e) => db_error("messages.shared", e),
+    }
 }
 
 #[post("/conversations/{id}/read")]

@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { MessageDto } from "./api";
-import type { PickedFile } from "./replies";
+import type { PickedFile } from "./files";
 
 /** What the agent has not sent yet, by convKey. In memory: kept between conversations, not across a reload. */
 export type Draft = { text: string; picked: PickedFile[]; quoting: MessageDto | null };

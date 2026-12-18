@@ -3,15 +3,13 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { api, type ConversationDto, HttpError, type MessageDto, type QuoteDto } from "./api";
+import type { PickedFile } from "./files";
 import { upsertTimeline } from "./realtime";
 
 const CLIENT_RETRIES = 4;
 
-/** `url` = object URL of the file, for the preview. */
-export type PickedFile = { file: File; type: "image" | "file"; url: string };
-
-/** Attachments of replies the server has not stored yet, by clientMessageId, with the upload id once uploaded. */
-const unsentFiles = new Map<string, (PickedFile & { id?: string })[]>();
+/** Attachments of replies the server has not stored yet, by clientMessageId. */
+const unsentFiles = new Map<string, PickedFile[]>();
 
 /**
  * Replies the server does not have yet, by messageKey: being posted, or failed. Not in the query cache, where a refetch

@@ -161,17 +161,9 @@ pub async fn list_messages(
     before: Option<MessageCursor>,
     limit: i64,
 ) -> Result<Option<MessagePage>, sqlx::Error> {
-    let in_scope = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM conversations WHERE id = $1 AND channel_id = ANY($2)) AS "in_scope!""#,
-        conversation_id,
-        channels,
-    )
-    .fetch_one(pool)
-    .await?;
-    if !in_scope {
+    if !in_scope(pool, channels, conversation_id).await? {
         return Ok(None);
     }
-
     let rows: Vec<MessageRow> = query_messages!(
         "SELECT ",
         " FROM messages m
@@ -186,13 +178,57 @@ pub async fn list_messages(
     )
     .fetch_all(pool)
     .await?;
+    Ok(Some(message_page(rows, limit)))
+}
 
+/// [`list_messages`] of those with an image, video, file or link, also a link typed in the text.
+/// Reads the conversation's messages through their index until the page is full, so it is bounded by the conversation.
+pub async fn list_shared(
+    pool: &PgPool,
+    channels: &[String],
+    conversation_id: i64,
+    before: Option<MessageCursor>,
+    limit: i64,
+) -> Result<Option<MessagePage>, sqlx::Error> {
+    if !in_scope(pool, channels, conversation_id).await? {
+        return Ok(None);
+    }
+    let rows: Vec<MessageRow> = query_messages!(
+        "SELECT ",
+        r#" FROM messages m
+         WHERE m.conversation_id = $1
+           AND ($2::timestamptz IS NULL OR (m.sent_at, m.id) < ($2, $3))
+           AND (m.attachments @? '$[*] ? (@.type == "image" || @.type == "video" || @.type == "file" || @.type == "link")'
+                OR m.content ~* 'https?://')
+         ORDER BY m.sent_at DESC, m.id DESC
+         LIMIT $4"#,
+        conversation_id,
+        before.map(|c| c.sent_at),
+        before.map(|c| c.id).unwrap_or(0),
+        limit,
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(Some(message_page(rows, limit)))
+}
+
+async fn in_scope(pool: &PgPool, channels: &[String], conversation_id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM conversations WHERE id = $1 AND channel_id = ANY($2)) AS "in_scope!""#,
+        conversation_id,
+        channels,
+    )
+    .fetch_one(pool)
+    .await
+}
+
+fn message_page(rows: Vec<MessageRow>, limit: i64) -> MessagePage {
     let next_cursor = if rows.len() as i64 == limit {
         rows.last().map(|r| MessageCursor { sent_at: r.sent_at, id: r.id }.encode())
     } else {
         None
     };
-    Ok(Some(MessagePage { items: rows.into_iter().map(Into::into).collect(), next_cursor }))
+    MessagePage { items: rows.into_iter().map(Into::into).collect(), next_cursor }
 }
 
 /// Conversations with unread messages in scope (uses `idx_conversations_unread`).

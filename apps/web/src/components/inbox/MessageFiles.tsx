@@ -15,7 +15,8 @@ export function MessageFiles({ files, inbound, sentAt }: { files: AttachmentDto[
   return files.map((f, i) => <FileCard key={i} file={f} inbound={inbound} time={i === files.length - 1 ? clockTime(sentAt) : null} />);
 }
 
-function FileCard({ file, inbound, time }: { file: AttachmentDto; inbound: boolean; time: string | null }) {
+/** `open` saves the file, or sets `problem`. */
+export function useFile(file: AttachmentDto) {
   const [checking, setChecking] = useState(false);
   const [problem, setProblem] = useState<keyof typeof PROBLEMS | null>(null);
   const name = file.name ?? "file";
@@ -30,6 +31,11 @@ function FileCard({ file, inbound, time }: { file: AttachmentDto; inbound: boole
     setProblem(status === "ready" ? null : status);
     if (status === "ready") save(mediaUrl(file.id), name);
   };
+  return { name, checking, problem: problem && PROBLEMS[problem], open };
+}
+
+function FileCard({ file, inbound, time }: { file: AttachmentDto; inbound: boolean; time: string | null }) {
+  const { name, checking, problem, open } = useFile(file);
 
   return (
     <div
@@ -54,7 +60,7 @@ function FileCard({ file, inbound, time }: { file: AttachmentDto; inbound: boole
           {checking ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
         </span>
       </button>
-      {problem && <p className="mt-2 text-xs text-red-600">{PROBLEMS[problem]}</p>}
+      {problem && <p className="mt-2 text-xs text-red-600">{problem}</p>}
       {time && <div className="mt-2 text-xs leading-4 text-slate-500">{time}</div>}
     </div>
   );

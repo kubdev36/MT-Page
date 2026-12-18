@@ -98,7 +98,11 @@ export type LabelInput = {
   enabled: boolean;
 };
 
-export type LabelEvent = { id: number; labelId: number; labelName: string; action: "added" | "removed"; actor: string; createdAt: string };
+/** Internal, never sent to the customer. `color`: background, #rrggbb. */
+export type NoteDto = { id: number; content: string; color: string | null; attachments: AttachmentDto[]; actor: string; createdAt: string };
+
+/** `clientNoteId`: made once per note, the same on a retry. */
+export type NoteInput = { clientNoteId: string; content: string; color: string | null; attachmentIds: string[] };
 
 /** `message` = the newest message that matches; without it only the customer matches. */
 export type SearchHit = {
@@ -116,6 +120,8 @@ export type RealtimeEvent =
   // Agent reply status change: upsert, keeping the highest delivery.version.
   | { type: "message.updated"; eventId: string; channelId: string; message: MessageDto }
   | { type: "conversation.labels"; eventId: string; channelId: string; conversation: ConversationDto }
+  // A note was added or deleted.
+  | { type: "conversation.notes"; eventId: string; channelId: string; conversationId: number }
   // Labels or groups were edited: load them again.
   | { type: "labels.changed"; eventId: string }
   | { type: "resync"; reason: string };
@@ -171,6 +177,11 @@ export const api = {
     http<Page<MessageDto>>(
       `/conversations/${conversationId}/messages?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`,
     ),
+  /** Stored messages with images, videos, files or links, newest first. */
+  shared: (conversationId: number, before?: string | null) =>
+    http<Page<MessageDto>>(
+      `/conversations/${conversationId}/shared?${scope()}&limit=30${before ? `&before=${encodeURIComponent(before)}` : ""}`,
+    ),
   unreadCount: () => http<{ count: number }>(`/conversations/unread-count?${scope()}`),
   /** Conversations with a reply that did not reach the customer, also those the list has not loaded. */
   undelivered: () => http<{ items: ConversationDto[] }>(`/conversations/undelivered?${scope()}`),
@@ -203,6 +214,11 @@ export const api = {
   confirmSent: (messageId: number) =>
     http<MessageDto>(`/messages/${messageId}/confirm-sent?${scope()}`, { method: "POST" }),
   dismissReply: (messageId: number) => http<MessageDto>(`/messages/${messageId}/dismiss?${scope()}`, { method: "POST" }),
+  /** Newest first. */
+  notes: (conversationId: number) => http<{ items: NoteDto[] }>(`/conversations/${conversationId}/notes?${scope()}`),
+  createNote: (conversationId: number, note: NoteInput) =>
+    http<NoteDto>(`/conversations/${conversationId}/notes?${scope()}`, withBody("POST", note)),
+  deleteNote: (conversationId: number, id: number) => http(`/conversations/${conversationId}/notes/${id}?${scope()}`, { method: "DELETE" }),
   labelGroups: () => http<{ items: LabelGroup[] }>("/label-groups"),
   createLabelGroup: (name: string) => http<{ id: number }>("/label-groups", withBody("POST", { name })),
   updateLabelGroup: (id: number, name: string, channels: string[]) => http(`/label-groups/${id}`, withBody("PUT", { name, channels })),
@@ -215,7 +231,6 @@ export const api = {
   /** Safe to repeat. */
   setLabel: (conversationId: number, labelId: number, on: boolean) =>
     http<ConversationDto>(`/conversations/${conversationId}/labels/${labelId}?${scope()}`, { method: on ? "PUT" : "DELETE" }),
-  labelEvents: (conversationId: number) => http<{ items: LabelEvent[] }>(`/conversations/${conversationId}/label-events?${scope()}`),
 };
 
 /** Same limits as the API (media crate, domain::MAX_ATTACHMENTS). */
