@@ -1,6 +1,7 @@
 # End-to-end tests (tests/run-all.ps1) against the real stack: docker compose (PostgreSQL, Redis, MinIO), the release
 # build of the API, the worker and the mock platform, as on a developer machine. The same scripts run on Windows.
 # Push and pull request: the core set (about 8 min of tests). Every night and by hand: every test.
+# Before them, the browser tests of the main flows (apps/web/e2e, Playwright) against the same stack.
 name: E2E
 
 on:
@@ -38,6 +39,15 @@ jobs:
           key: release
       - name: ffmpeg (voice messages, T28)
         run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Web dependencies and Chromium
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter mtm-web exec playwright install --with-deps chromium
       - name: Build (release)
         working-directory: backend
         run: cargo build --release --workspace --locked
@@ -46,7 +56,11 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/start-all.ps1 -NoBuild -NoStickers
+          # Browser tests first: run-all restarts the API and the worker, and stops PostgreSQL and Redis on the way.
+          pnpm --filter mtm-web e2e
+          $browser = $LASTEXITCODE
           ./tests/run-all.ps1 -Only $env:SUITE
+          if ($browser) { Write-Host "browser tests failed (see the playwright-report artifact)"; exit 1 }
           exit $LASTEXITCODE
       - name: Logs
         if: failure()
@@ -56,5 +70,7 @@ jobs:
           path: |
             backend/logs/
             backend/runs/
+            apps/web/playwright-report/
+            apps/web/test-results/
           retention-days: 7
           if-no-files-found: ignore

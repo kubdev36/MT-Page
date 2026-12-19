@@ -15,3 +15,7 @@ docs/
 
 # Zalo's pictures: node scripts/get-stickers.mjs
 apps/web/public/stickers/
+
+# Playwright (apps/web/e2e)
+test-results/
+playwright-report/

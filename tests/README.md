@@ -72,3 +72,21 @@ Vì vậy script phải chạy được cả trên Windows PowerShell 5.1 lẫn 
 | Đường dẫn truyền cho chương trình ngoài (curl, node, ffmpeg) | `Join-Path`, không ghép bằng `\` |
 
 Trong `Start-Job`, script block không thấy biến của script: truyền `$SimExe` qua `-ArgumentList` như các bài hiện có.
+
+## Test trình duyệt (Playwright)
+
+Các luồng chính chạy trên trình duyệt thật, với stack thật: `apps/web/e2e/*.spec.ts`. Cần stack đang chạy (`scripts\start-all.ps1`); web app được tự bật nếu cổng 3000 chưa có.
+
+```powershell
+pnpm --filter mtm-web exec playwright install chromium   # một lần
+pnpm --filter mtm-web e2e                                 # chạy ẩn
+pnpm --filter mtm-web e2e --headed                        # xem trình duyệt chạy
+```
+
+| File | Luồng |
+|---|---|
+| `auth.spec.ts` | Sai mật khẩu bị từ chối; chưa đăng nhập thì về trang đăng nhập rồi quay lại đúng trang; đăng xuất |
+| `chat.spec.ts` | Tin khách hiện ngay (realtime); trả lời đi qua nền tảng giả thành Đã gửi → Đã xem; Shift+Enter; tin bị từ chối hiện "Gửi lỗi" và bỏ qua được; trích dẫn; tin nháp giữ khi đổi hội thoại |
+| `assignment.spec.ts` | Trưởng nhóm chia hội thoại ở tab "Chia hội thoại"; nhân viên chỉ thấy hội thoại được chia; nhân viên không vào được cài đặt chia. Cài đặt cũ được trả lại khi xong |
+
+Test tự tạo tài khoản `e2e-director`, `e2e-agent` và khách có mã ngẫu nhiên, nên chạy được trên DB đang dùng. Trên CI, workflow E2E chạy bộ này trước `run-all.ps1`.
