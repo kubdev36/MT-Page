@@ -1,7 +1,6 @@
 //! Quotes (ADR-019). Needs `docker compose up -d --wait`, then `cargo test -p database -- --include-ignored`.
 
 use chrono::{Duration, Utc};
-use common::AppConfig;
 use contracts::{ENVELOPE_SCHEMA_VERSION, MessageDto, MessageEnvelope};
 use database::{
     ingest::persist_one,
@@ -13,9 +12,7 @@ use database::{
 #[tokio::test]
 #[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
 async fn a_quote_is_found_in_both_directions_and_whatever_the_order() {
-    let cfg = AppConfig::load().expect("config");
-    let pool = database::connect(&cfg).await.expect("connect");
-    database::run_migrations(&pool).await.expect("migrate");
+    let pool = database::testing::pool().await.expect("test database");
     let channel = format!("it-quote-{}", Utc::now().timestamp_nanos_opt().unwrap_or_default());
     let scope = [channel.clone()];
     let env = |conversation: &str, id: &str, seconds: i64, quoted: Option<&str>| MessageEnvelope {

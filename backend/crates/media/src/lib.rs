@@ -544,7 +544,7 @@ mod tests {
         let settings = S3Settings {
             endpoint: Some(env("S3_TEST_ENDPOINT", "http://127.0.0.1:59000")),
             region: "us-east-1".into(),
-            bucket: env("S3_TEST_BUCKET", "mtm-media"),
+            bucket: env("S3_TEST_BUCKET", "mtm-test"),
             access_key_id: env("S3_TEST_ACCESS_KEY_ID", "mtm-local"),
             secret_access_key: env("S3_TEST_SECRET_ACCESS_KEY", "mtm-local-secret"),
             // Out of the way of the files the app keeps in the same bucket.

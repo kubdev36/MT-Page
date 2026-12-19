@@ -2,7 +2,6 @@
 //! Each test uses its own groups and channels, so other data does not matter.
 
 use chrono::Utc;
-use common::AppConfig;
 use contracts::{AttachmentDto, ENVELOPE_SCHEMA_VERSION, MessageEnvelope, QuickChildDto};
 use database::{
     ingest_batch::persist_batch,
@@ -14,9 +13,7 @@ use database::{
 use sqlx::PgPool;
 
 async fn pool() -> PgPool {
-    let cfg = AppConfig::load().expect("config");
-    let pool = database::connect(&cfg).await.expect("connect");
-    database::run_migrations(&pool).await.expect("migrate");
+    let pool = database::testing::pool().await.expect("test database");
     pool
 }
 

@@ -69,12 +69,16 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        for i in $$(seq 1 30); do
-          aws --endpoint-url http://s3:9000 s3api head-bucket --bucket mtm-media 2>/dev/null && exit 0
-          aws --endpoint-url http://s3:9000 s3api create-bucket --bucket mtm-media 2>/dev/null && exit 0
-          sleep 1
+        # mtm-media for the app, mtm-test for the tests of crates/media.
+        for b in mtm-media mtm-test; do
+          ok=
+          for i in $$(seq 1 30); do
+            aws --endpoint-url http://s3:9000 s3api head-bucket --bucket $$b 2>/dev/null && ok=1 && break
+            aws --endpoint-url http://s3:9000 s3api create-bucket --bucket $$b 2>/dev/null && ok=1 && break
+            sleep 1
+          done
+          [ -n "$$ok" ] || { echo "cannot make bucket $$b" >&2; exit 1; }
         done
-        echo "cannot make bucket mtm-media" >&2; exit 1
     restart: "no"
 
 volumes:

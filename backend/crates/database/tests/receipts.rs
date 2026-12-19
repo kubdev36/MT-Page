@@ -1,7 +1,6 @@
 //! Receipts (ADR-020). Needs `docker compose up -d --wait`, then `cargo test -p database -- --include-ignored`.
 
 use chrono::{DateTime, Duration, SubsecRound, Utc};
-use common::AppConfig;
 use contracts::{DeliveryDto, ENVELOPE_SCHEMA_VERSION, MessageEnvelope, ReceiptKind::*};
 use database::{
     ingest::persist_one,
@@ -13,9 +12,7 @@ use database::{
 #[tokio::test]
 #[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
 async fn receipts_come_in_any_order_count_once_and_need_every_part() {
-    let cfg = AppConfig::load().expect("config");
-    let pool = database::connect(&cfg).await.expect("connect");
-    database::run_migrations(&pool).await.expect("migrate");
+    let pool = database::testing::pool().await.expect("test database");
     let channel = format!("it-receipt-{}", Utc::now().timestamp_nanos_opt().unwrap_or_default());
     let scope = [channel.clone()];
     let env = MessageEnvelope {

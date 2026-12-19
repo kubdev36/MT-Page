@@ -1,14 +1,11 @@
 //! Staff and sessions (ADR-027). Needs `docker compose up -d --wait`, then `cargo test -p database -- --include-ignored`.
 
 use chrono::Utc;
-use common::AppConfig;
 use database::staff::{self, AddStaff, GroupRef, Role};
 use sqlx::PgPool;
 
 async fn pool() -> PgPool {
-    let cfg = AppConfig::load().expect("config");
-    let pool = database::connect(&cfg).await.expect("connect");
-    database::run_migrations(&pool).await.expect("migrate");
+    let pool = database::testing::pool().await.expect("test database");
     pool
 }
 

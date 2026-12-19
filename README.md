@@ -153,6 +153,15 @@ cd backend
 cargo test --workspace                       # unit test, không cần Docker
 cargo test --workspace -- --include-ignored  # thêm integration test, cần docker compose up
 cd ..
+```
+
+Integration test không đụng dữ liệu của app:
+- Test database chạy trên database riêng `mtmpage_test`. Database này tự tạo và tự migrate; đổi bằng `TEST_DATABASE_URL`, nhưng tên phải kết thúc bằng `_test`.
+- Test S3 ghi vào bucket `mtm-test` của MinIO local; đổi bằng `S3_TEST_*`.
+
+Test của web:
+
+```powershell
 pnpm --filter mtm-web test                   # test của web app (node --test), vd. trang đăng nhập chỉ quay về trang của mình
 ```
 

@@ -4,7 +4,6 @@
 use std::time::Duration;
 
 use chrono::Utc;
-use common::AppConfig;
 use contracts::{
     AttachmentDto, AttachmentKind, Coordinates, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, IMAGE_PREVIEW,
     LOCATION_PREVIEW, Link, MessageEnvelope, STICKER_PREVIEW, UNSUPPORTED_PREVIEW, VIDEO_PREVIEW, VOICE_PREVIEW, Video,
@@ -22,9 +21,7 @@ use sqlx::PgPool;
 static CLAIMS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn pool() -> PgPool {
-    let cfg = AppConfig::load().expect("config");
-    let pool = database::connect(&cfg).await.expect("connect");
-    database::run_migrations(&pool).await.expect("migrate");
+    let pool = database::testing::pool().await.expect("test database");
     pool
 }
 

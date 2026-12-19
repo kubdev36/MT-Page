@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Duration, Utc};
-use common::AppConfig;
 use contracts::{ENVELOPE_SCHEMA_VERSION, MessageEnvelope};
 use database::{
     outbound::{CreateReply, NewReply, create_reply},
@@ -14,9 +13,7 @@ use database::{
 use sqlx::PgPool;
 
 async fn pool() -> PgPool {
-    let cfg = AppConfig::load().expect("config");
-    let pool = database::connect(&cfg).await.expect("connect");
-    database::run_migrations(&pool).await.expect("migrate");
+    let pool = database::testing::pool().await.expect("test database");
     pool
 }
 

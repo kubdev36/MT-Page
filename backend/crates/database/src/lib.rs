@@ -87,6 +87,7 @@ pub mod receipts;
 mod rows;
 pub mod search;
 pub mod staff;
+pub mod testing;
 
 use std::time::Duration;
 

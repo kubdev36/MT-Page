@@ -1,12 +1,10 @@
 //! Needs `docker compose up -d --wait`, then `cargo test -p database -- --include-ignored`.
 
-use common::AppConfig;
 
 #[tokio::test]
 #[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
 async fn migrations_create_business_tables_and_are_idempotent() {
-    let cfg = AppConfig::load().expect("config");
-    let pool = database::connect(&cfg).await.expect("connect");
+    let pool = database::testing::pool().await.expect("test database");
 
     database::run_migrations(&pool).await.expect("first run");
     database::run_migrations(&pool).await.expect("second run must be a no-op");

@@ -1,0 +1,69 @@
+# Build and test on every push and pull request. The integration tests run against their own
+# PostgreSQL and MinIO here, as on a developer machine (database mtmpage_test, bucket mtm-test).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: poc
+          POSTGRES_PASSWORD: poc
+          POSTGRES_DB: mtmpage
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U poc" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      SQLX_OFFLINE: "true"
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+      - name: MinIO (same image and keys as docker compose)
+        run: |
+          docker run -d --name minio --user 0 -p 59000:9000 -e MINIO_ROOT_USER=mtm-local -e MINIO_ROOT_PASSWORD=mtm-local-secret \
+            cgr.dev/chainguard/minio:latest server /data
+          for i in $(seq 1 30); do
+            AWS_ACCESS_KEY_ID=mtm-local AWS_SECRET_ACCESS_KEY=mtm-local-secret AWS_DEFAULT_REGION=us-east-1 \
+              aws --endpoint-url http://127.0.0.1:59000 s3api create-bucket --bucket mtm-test && exit 0
+            sleep 1
+          done
+          docker logs minio; exit 1
+      - name: Build
+        run: cargo build --workspace --all-targets --locked
+      - name: Test (unit and integration)
+        run: cargo test --workspace --locked -- --include-ignored
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Type check
+        run: pnpm --filter mtm-web typecheck
+      - name: Test
+        run: pnpm --filter mtm-web test
