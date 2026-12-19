@@ -41,5 +41,42 @@ services:
       timeout: 3s
       retries: 30
 
+  # MinIO for images and files (ADR-029), used with MEDIA_STORE=s3. MinIO itself no longer publishes images on
+  # Docker Hub; Chainguard builds them from MinIO's source and updates them often. Production uses its own MinIO
+  # or another S3-compatible bucket (AWS S3, R2, a Vietnamese cloud) with its own keys.
+  s3:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: mtmpage_poc_s3
+    command: ["server", "/data", "--console-address", ":9001"]
+    user: "0" # the volume is created owned by root
+    environment:
+      MINIO_ROOT_USER: mtm-local
+      MINIO_ROOT_PASSWORD: mtm-local-secret
+    ports:
+      - "127.0.0.1:59000:9000" # S3 API
+      - "127.0.0.1:59001:9001" # web console
+    volumes:
+      - minio_data:/data
+
+  # Makes the bucket once; the bucket stays private (files go out through the API, which checks the login).
+  s3-bucket:
+    image: amazon/aws-cli:latest
+    depends_on: [s3]
+    environment:
+      AWS_ACCESS_KEY_ID: mtm-local
+      AWS_SECRET_ACCESS_KEY: mtm-local-secret
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 30); do
+          aws --endpoint-url http://s3:9000 s3api head-bucket --bucket mtm-media 2>/dev/null && exit 0
+          aws --endpoint-url http://s3:9000 s3api create-bucket --bucket mtm-media 2>/dev/null && exit 0
+          sleep 1
+        done
+        echo "cannot make bucket mtm-media" >&2; exit 1
+    restart: "no"
+
 volumes:
   pg_data:
+  minio_data:

@@ -8,7 +8,7 @@
 //!   404 unknown conversation or picture, 409 still provisional.
 //! `GET /media/{id}` (or HEAD): 200 the bytes, 206 or 416 for one `Range` (players need it to seek), 404 unknown or not downloaded yet (retry), 410 could not be downloaded.
 
-use std::{io::SeekFrom, str::FromStr};
+use std::str::FromStr;
 
 use actix_web::{
     HttpRequest, HttpResponse,
@@ -20,7 +20,6 @@ use contracts::AttachmentKind;
 use database::media::{MediaState, QUICK_CHANNEL};
 use media::{MAX_IMAGE_BYTES, MAX_OUTBOUND_FILE_BYTES};
 use serde::Deserialize;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::{
     conversations::{db_error, forbidden, not_found},
@@ -28,7 +27,6 @@ use crate::{
     state::AppState,
 };
 
-const CHUNK_BYTES: usize = 64 * 1024;
 
 pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.service(
@@ -183,18 +181,15 @@ async fn download(
     let id = path.into_inner();
     match common::timing::pg(database::media::find(&state.pg, &scope, &id)).await {
         Ok(Some(MediaState::Stored { content_type, file_name })) => match state.media.open(&id).await {
-            Ok((mut file, size)) => {
+            Ok(file) => {
+                let size = file.size;
                 let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
-                let (mut response, length) = match wanted(range, size) {
-                    Wanted::All => (HttpResponse::Ok(), size),
+                let (mut response, first, length) = match wanted(range, size) {
+                    Wanted::All => (HttpResponse::Ok(), 0, size),
                     Wanted::Part(first, last) => {
-                        if let Err(e) = file.seek(SeekFrom::Start(first)).await {
-                            tracing::error!(stage = "media.read_failed", media_id = %id, error = %e);
-                            return unavailable(HttpResponse::InternalServerError(), "the file is not readable");
-                        }
                         let mut response = HttpResponse::PartialContent();
                         response.insert_header((header::CONTENT_RANGE, format!("bytes {first}-{last}/{size}")));
-                        (response, last - first + 1)
+                        (response, first, last - first + 1)
                     }
                     Wanted::Nothing => {
                         return HttpResponse::RangeNotSatisfiable()
@@ -212,7 +207,13 @@ async fn download(
                     // A customer's file can be anything, HTML with scripts too: saved, never opened on our origin.
                     Some(name) => response.content_type("application/octet-stream").insert_header(save_as(name)),
                 };
-                response.body(SizedStream::new(length, chunks(file.take(length))))
+                match file.stream(first, length).await {
+                    Ok(stream) => response.body(SizedStream::new(length, stream)),
+                    Err(e) => {
+                        tracing::error!(stage = "media.read_failed", media_id = %id, error = %e);
+                        unavailable(HttpResponse::InternalServerError(), "the file is not readable")
+                    }
+                }
             }
             Err(e) => {
                 tracing::error!(stage = "media.read_failed", media_id = %id, error = %e, "stored media has no readable file");
@@ -252,14 +253,6 @@ fn save_as(name: String) -> ContentDisposition {
             value: name.into_bytes(),
         })],
     }
-}
-
-fn chunks(file: tokio::io::Take<tokio::fs::File>) -> impl futures::Stream<Item = std::io::Result<web::Bytes>> {
-    futures::stream::try_unfold(file, |mut file| async move {
-        let mut chunk = web::BytesMut::with_capacity(CHUNK_BYTES);
-        let read = file.read_buf(&mut chunk).await?;
-        Ok((read > 0).then(|| (chunk.freeze(), file)))
-    })
 }
 
 fn unavailable(mut response: actix_web::HttpResponseBuilder, error: &str) -> HttpResponse {

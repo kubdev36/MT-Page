@@ -50,7 +50,7 @@ impl Sender {
             pool,
             http,
             zalo: ZaloApi::new(cfg)?,
-            media: MediaStore::new(&cfg.media_dir),
+            media: MediaStore::configured(cfg)?,
             timeout: cfg.platform_timeout,
             upload_url: format!("{}/media", cfg.platform_url.trim_end_matches('/')),
             send_url: format!("{}/send", cfg.platform_url.trim_end_matches('/')),

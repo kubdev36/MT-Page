@@ -56,7 +56,7 @@ Docker Desktop, Rust stable (≥ 1.85, edition 2024), PowerShell hoặc bash. M�
 ## Chạy nhanh
 
 ```powershell
-# 1. Docker (PG 55432, Redis 56379) + build release + migrate + chạy API, worker và nền tảng giả (3002) ở nền
+# 1. Docker (PG 55432, Redis 56379, MinIO 59000) + build release + migrate + chạy API, worker và nền tảng giả (3002) ở nền
 .\scripts\start-all.ps1
 
 # 2. Tạo tài khoản để đăng nhập (chạy trong backend/; mật khẩu 8-128 ký tự, gõ khi được hỏi)
@@ -213,7 +213,13 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `ZALO_ACCESS_TOKENS` | (trống) | `kênh=token,kênh=token`. Kênh có token thì gửi qua API Zalo OA, kênh khác vẫn gửi qua `PLATFORM_URL`. Không ghi ra log |
 | `ZALO_API_URL` | `http://127.0.0.1:3002` | Mặc định là API kiểu Zalo của nền tảng giả |
 | `ZALO_RATE_PER_MINUTE` | `100` | Số lượt gọi Zalo mỗi phút của một OA, tính riêng trong từng worker |
+| `MEDIA_STORE` | `local` | Nơi lưu ảnh và file (ADR-029): `local` (thư mục `MEDIA_DIR`) hoặc `s3` (bucket riêng tư, xem các biến `S3_*`). Kiểm tra bằng `mtm-api media check`; chép file đang có trên ổ lên bucket bằng `mtm-api media upload-local` (chạy lại được) |
 | `MEDIA_DIR` | `media` | Thư mục chứa ảnh, sticker và file (tính từ thư mục chạy, tức `backend/media`). API và worker phải dùng **cùng một** thư mục |
+| `S3_ENDPOINT` | (trống) | Trống = AWS. Máy local: `http://127.0.0.1:59000` (MinIO của docker compose). Dùng được R2 và các dịch vụ trong nước có API S3 |
+| `S3_REGION` | `us-east-1` | |
+| `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | (bắt buộc với `s3`) | Máy local: `mtm-media`, `mtm-local`, `mtm-local-secret`. Khóa bí mật không bao giờ được in ra log |
+| `S3_PREFIX` | (trống) | Thêm trước tên mọi file, ví dụ `media/`, khi dùng chung bucket |
+| `S3_VIRTUAL_HOSTED` | tự chọn | `false` (path style) khi có `S3_ENDPOINT`, `true` với AWS |
 | `MEDIA_ALLOWED_HOSTS` | `127.0.0.1:3002` | Các `host` hoặc `host:cổng` mà worker được phép tải ảnh, sticker và file về. URL nằm trong webhook nên không được gọi tùy ý vào mạng nội bộ |
 | `FFMPEG` | `ffmpeg` | Chương trình đổi tin thoại sang MP3: tên (tìm trong `PATH`) hoặc đường dẫn đầy đủ. Không chạy được thì worker ghi cảnh báo `media.no_ffmpeg` khi khởi động |
 | `FAULT_SLEEP_AFTER_SEND_MS` | (trống) | **Chỉ để test T19**: worker ngủ sau khi nền tảng nhận tin, trước khi ghi "đã gửi" |

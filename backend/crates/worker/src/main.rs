@@ -64,6 +64,12 @@ async fn main() -> Result<()> {
     let redis_for_sender = redis.clone();
     tokio::spawn(dispatcher::run(pool.clone(), redis, outbox_notify, shutdown_rx.clone()));
     tokio::spawn(cleanup::run(pool.clone(), cfg.clone(), shutdown_rx.clone()));
+    // Not fatal: downloads fail and are retried until it is fixed; the log says what is wrong.
+    let store = ::media::MediaStore::configured(&cfg)?;
+    match store.check().await {
+        Ok(()) => tracing::info!(stage = "startup", media = %store.describe(), "media store reachable"),
+        Err(e) => tracing::error!(stage = "media.unreachable", media = %store.describe(), error = %e, "images and files cannot be stored"),
+    }
     tokio::spawn(media::Downloader::new(pool.clone(), &cfg)?.run(shutdown_rx.clone()));
 
     // Agent replies (ADR-009): woken over Redis, polls as a fallback when a hint is lost.

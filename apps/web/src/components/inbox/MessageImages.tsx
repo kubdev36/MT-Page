@@ -63,11 +63,20 @@ export function useRetriedImage(attachment: AttachmentDto) {
     setAttempt((n) => n + 1);
     setState("loading");
   };
+  // A new URL per attempt: browsers may remember a failed image.
+  const src = attachment.localUrl ?? mediaUrl(attachment.id, attempt);
   const image = {
-    // A new URL per attempt: browsers may remember a failed image.
-    src: attachment.localUrl ?? mediaUrl(attachment.id, attempt),
+    src,
     onLoad: () => setState("loaded"),
-    onError: () => setState((attempt + 1) % MAX_TRIES === 0 ? "failed" : "waiting"),
+    onError: () => {
+      const next = (attempt + 1) % MAX_TRIES === 0 ? "failed" : "waiting";
+      // <img> does not say why. 410 = the worker gave up on it (404 link, not an image, host not allowed): no use
+      // waiting. 404 = not copied yet: try again later.
+      if (attachment.localUrl) return setState(next);
+      fetch(src, { method: "HEAD", cache: "no-store" })
+        .then((r) => setState(r.status === 410 ? "failed" : next))
+        .catch(() => setState(next));
+    },
   };
   return { state, retry, image };
 }

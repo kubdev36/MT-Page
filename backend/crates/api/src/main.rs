@@ -1,5 +1,6 @@
 //! `mtm-api` serves HTTP + WebSocket; `mtm-api migrate` applies migrations and exits;
 //! `mtm-api staff ...` manages the accounts that sign in (ADR-027).
+//! `mtm-api media ...` checks where images and files are kept, and copies them to S3 (ADR-029).
 
 mod assignment;
 mod auth;
@@ -7,6 +8,7 @@ mod conversations;
 mod health;
 mod labels;
 mod media;
+mod media_cli;
 mod notes;
 mod quick_messages;
 mod read_merge;
@@ -35,7 +37,8 @@ async fn main() -> Result<()> {
         None | Some("serve") => serve(cfg).await,
         Some("migrate") => migrate(&cfg).await,
         Some("staff") => staff_cli::run(&cfg, &std::env::args().skip(2).collect::<Vec<_>>()).await,
-        Some(other) => bail!("unknown command '{other}'. Use: serve | migrate | staff"),
+        Some("media") => media_cli::run(&cfg, &std::env::args().skip(2).collect::<Vec<_>>()).await,
+        Some(other) => bail!("unknown command '{other}'. Use: serve | migrate | staff | media"),
     }
 }
 
@@ -93,7 +96,12 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     let outbound_waker =
         realtime::QueueWaker::spawn_on(redis.clone(), contracts::OUTBOUND_WAKE_CHANNEL);
     tokio::spawn(sync_notify_trigger(pg.clone(), cfg.queue_wakeup));
-    let media = ::media::MediaStore::new(&cfg.media_dir);
+    let media = ::media::MediaStore::configured(&cfg)?;
+    // Not fatal, like the database: the API still starts, and the error says what to fix.
+    match media.check().await {
+        Ok(()) => tracing::info!(stage = "startup", media = %media.describe(), "media store reachable"),
+        Err(e) => tracing::error!(stage = "media.unreachable", media = %media.describe(), error = %e, "images and files cannot be stored or shown"),
+    }
     let state = web::Data::new(AppState {
         pg,
         redis,

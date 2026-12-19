@@ -93,8 +93,11 @@ pub struct AppConfig {
     /// Requests per OA and minute: 100 ("Tăng trưởng" plan) or 2000 ("Toàn diện").
     pub zalo_rate_per_minute: usize,
 
-    /// Images (ADR-011). The API and the worker must use the same directory.
+    /// Images (ADR-011) on disk: the API and the worker must use the same directory. Not used with [`S3Settings`].
     pub media_dir: String,
+    /// `MEDIA_STORE=s3`: images and files in an S3-compatible bucket (ADR-029) instead of `media_dir`.
+    #[serde(skip)]
+    pub s3: Option<S3Settings>,
     /// `host` or `host:port` the worker may download inbound images from.
     pub media_allowed_hosts: Vec<String>,
     /// Program that turns voice messages into MP3 (ADR-018).
@@ -131,6 +134,74 @@ impl fmt::Debug for ChannelTokens {
         f.debug_tuple("ChannelTokens")
             .field(&self.channels())
             .finish()
+    }
+}
+
+/// An S3-compatible bucket: AWS S3, MinIO, Cloudflare R2, or a Vietnamese cloud with an S3 API.
+#[derive(Clone)]
+pub struct S3Settings {
+    /// Empty = AWS. Else like `https://s3.example.vn` or `http://127.0.0.1:59000` (MinIO).
+    pub endpoint: Option<String>,
+    pub region: String,
+    pub bucket: String,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+    /// Put before every object name, like `media/`. Empty = none.
+    pub prefix: String,
+    /// `bucket.host/key` (AWS) or `host/bucket/key` (MinIO and most others). Default: path style with an endpoint.
+    pub virtual_hosted: bool,
+}
+
+impl S3Settings {
+    fn from_lookup(get: &impl Fn(&str, &str) -> String) -> Result<Option<Self>> {
+        match get("MEDIA_STORE", "local").as_str() {
+            "local" => return Ok(None),
+            "s3" => {}
+            other => bail!("MEDIA_STORE='{other}': must be local or s3"),
+        }
+        let required = |key: &str| {
+            let value = get(key, "");
+            if value.trim().is_empty() {
+                bail!("MEDIA_STORE=s3 needs {key}");
+            }
+            Ok(value.trim().to_string())
+        };
+        let endpoint = Some(get("S3_ENDPOINT", "").trim().trim_end_matches('/').to_string()).filter(|e| !e.is_empty());
+        if let Some(e) = &endpoint
+            && !(e.starts_with("https://") || e.starts_with("http://"))
+        {
+            bail!("S3_ENDPOINT='{e}' must start with https:// or http://");
+        }
+        let prefix = get("S3_PREFIX", "").trim().trim_matches('/').to_string();
+        let virtual_hosted = match get("S3_VIRTUAL_HOSTED", "").trim() {
+            // Empty like unset, as in .env.example.
+            "" => endpoint.is_none(),
+            "true" | "1" => true,
+            "false" | "0" => false,
+            other => bail!("S3_VIRTUAL_HOSTED='{other}': must be true or false"),
+        };
+        Ok(Some(Self {
+            region: get("S3_REGION", "us-east-1").trim().to_string(),
+            bucket: required("S3_BUCKET")?,
+            access_key_id: required("S3_ACCESS_KEY_ID")?,
+            secret_access_key: required("S3_SECRET_ACCESS_KEY")?,
+            prefix: if prefix.is_empty() { prefix } else { format!("{prefix}/") },
+            endpoint,
+            virtual_hosted,
+        }))
+    }
+}
+
+/// The secret is never printed.
+impl fmt::Debug for S3Settings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("S3Settings")
+            .field("endpoint", &self.endpoint)
+            .field("region", &self.region)
+            .field("bucket", &self.bucket)
+            .field("prefix", &self.prefix)
+            .field("virtual_hosted", &self.virtual_hosted)
+            .finish_non_exhaustive()
     }
 }
 
@@ -252,6 +323,7 @@ impl AppConfig {
             zalo_tokens: ChannelTokens::parse(&get("ZALO_ACCESS_TOKENS", ""))?,
             zalo_rate_per_minute: num("ZALO_RATE_PER_MINUTE", get("ZALO_RATE_PER_MINUTE", "100"))?,
             media_dir: get("MEDIA_DIR", "media"),
+            s3: S3Settings::from_lookup(&get)?,
             media_allowed_hosts: list(get("MEDIA_ALLOWED_HOSTS", "127.0.0.1:3002")),
             ffmpeg: get("FFMPEG", "ffmpeg"),
         };
@@ -379,6 +451,38 @@ mod tests {
         assert!(!format!("{cfg:?}").contains("def"));
         let err = load("oa1").unwrap_err();
         assert!(err.to_string().contains("ZALO_ACCESS_TOKENS"));
+    }
+
+    #[test]
+    fn s3_settings_are_checked_and_the_secret_never_printed() {
+        let load = |pairs: &[(&str, &str)]| {
+            let pairs: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            AppConfig::from_lookup(move |k| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()))
+        };
+        assert!(load(&[]).unwrap().s3.is_none(), "on disk by default");
+        let minio = [
+            ("MEDIA_STORE", "s3"),
+            ("S3_ENDPOINT", "http://127.0.0.1:59000/"),
+            ("S3_BUCKET", "mtm-media"),
+            ("S3_ACCESS_KEY_ID", "mtm"),
+            ("S3_SECRET_ACCESS_KEY", "very-secret-key"),
+            ("S3_PREFIX", "/media/"),
+        ];
+        let cfg = load(&minio).unwrap();
+        let s3 = cfg.s3.as_ref().unwrap();
+        assert_eq!(s3.endpoint.as_deref(), Some("http://127.0.0.1:59000"));
+        assert_eq!((s3.prefix.as_str(), s3.virtual_hosted, s3.region.as_str()), ("media/", false, "us-east-1"));
+        assert!(!format!("{cfg:?}").contains("very-secret-key"));
+
+        let aws = load(&[("MEDIA_STORE", "s3"), ("S3_BUCKET", "b"), ("S3_ACCESS_KEY_ID", "k"), ("S3_SECRET_ACCESS_KEY", "s")]).unwrap();
+        assert!(aws.s3.unwrap().virtual_hosted, "AWS: bucket in the host name");
+
+        let without = |key: &str| load(&minio.iter().copied().filter(|(k, _)| *k != key).collect::<Vec<_>>());
+        for key in ["S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"] {
+            assert!(without(key).unwrap_err().to_string().contains(key), "{key}");
+        }
+        assert!(load(&[("MEDIA_STORE", "nfs")]).is_err());
+        assert!(load(&[minio[0], ("S3_ENDPOINT", "ftp://x"), minio[2], minio[3], minio[4]]).is_err());
     }
 
     #[test]

@@ -11,7 +11,7 @@ param([Parameter(Mandatory)][ValidateSet("start", "say", "rush", "worker-off", "
 
 $settings = @{
     MTM_DB = "mtmpage_demo"; DATABASE_URL = "postgres://poc:poc@127.0.0.1:55432/mtmpage_demo"; REDIS_URL = "redis://127.0.0.1:56379/1"
-    MEDIA_DIR = "media-demo"; MEDIA_ALLOWED_HOSTS = "127.0.0.1:3002,127.0.0.1:3003"
+    MEDIA_STORE = "local"; MEDIA_DIR = "media-demo"; MEDIA_ALLOWED_HOSTS = "127.0.0.1:3002,127.0.0.1:3003"
 }
 $saved = @{}
 foreach ($k in $settings.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); Set-Item "env:$k" $settings[$k] }

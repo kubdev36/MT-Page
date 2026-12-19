@@ -7,3 +7,7 @@ publish.workspace = true
 [dependencies]
 tokio.workspace = true
 ulid.workspace = true
+object_store.workspace = true
+bytes = "1"
+common.workspace = true
+futures = "0.3"

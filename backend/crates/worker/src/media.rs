@@ -55,7 +55,7 @@ impl Downloader {
         Ok(Self {
             pool,
             http,
-            store: MediaStore::new(&cfg.media_dir),
+            store: MediaStore::configured(cfg)?,
             allowed_hosts: cfg.media_allowed_hosts.clone(),
             ffmpeg: cfg.ffmpeg.clone(),
         })
