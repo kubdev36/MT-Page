@@ -1,21 +1,7 @@
-import { type ConversationDto, mediaUrl, messagePreview, type MessageDto, type QuotedMessage, type QuoteDto, stickerUrl } from "@/lib/api";
+import { type ConversationDto, mediaUrl, messagePreview, type QuotedMessage, stickerUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-/** Zalo must know the message: a customer's once it is stored, ours once it is sent. */
-export const canQuote = (m: MessageDto) => m.id !== null && (m.direction === "inbound" || !!m.delivery?.providerMessageId);
-
-export function quoteOf(m: MessageDto): QuoteDto {
-  const id = m.direction === "inbound" ? m.externalMessageId : (m.delivery?.providerMessageId ?? "");
-  const { messageKey, direction, content, attachments = [] } = m;
-  return { id, message: { id: m.id!, messageKey, direction, content, attachments } };
-}
-
-/** A message that is not stored yet comes without what it quotes: take it from the messages on screen. */
-export function findQuoted(quote: QuoteDto, loaded: MessageDto[]): QuotedMessage | undefined {
-  if (quote.message) return quote.message;
-  const found = loaded.find((m) => canQuote(m) && quoteOf(m).id === quote.id);
-  return found && quoteOf(found).message!;
-}
+// Which messages can be quoted and how: canQuote, quoteOf and findQuoted in lib/chat.ts.
 
 export function QuotedText({ quoted, conversation }: { quoted?: QuotedMessage; conversation: ConversationDto }) {
   if (!quoted) return <span className="text-[13px] text-slate-500 italic">Không tìm thấy tin được trích dẫn</span>;

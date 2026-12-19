@@ -3,9 +3,9 @@ import { Hourglass, Search, UserRound, Users } from "lucide-react";
 import { useState } from "react";
 import { api, type AssignmentEvent, type ConversationDto, HttpError } from "@/lib/api";
 import { personName, useAssignmentMe, usePeople } from "@/lib/assignment";
+import { assignChoices, assignTarget, teamChoices as teamsFor } from "@/lib/assigning";
 import { avatarColor, initials } from "@/lib/format";
 import { qk } from "@/lib/realtime";
-import { fold } from "@/lib/search";
 import { cn } from "@/lib/utils";
 import { StaffWatch } from "./StaffWatch";
 
@@ -50,23 +50,15 @@ export function AssignmentTab({ conversation: c, onAssignee }: { conversation: C
   const teams = me?.teams ?? [];
   const teamName = (id: number) => teams.find((t) => t.id === id)?.name ?? `Nhóm #${id}`;
   const owner = now.assigneeId != null ? people.byId.get(now.assigneeId) : undefined;
-  const needle = fold(q.trim());
-  const choices = people.list.filter(
-    (p) =>
-      !p.locked &&
-      p.id !== now.assigneeId &&
-      (can === "any" || to.includes(p.id)) &&
-      fold(`${p.displayName} ${p.username}`).includes(needle),
-  );
-  const teamChoices = can === "any" && me?.mode === "team" ? teams.filter((t) => t.id !== now.teamId && fold(t.name).includes(needle)) : [];
+  const choices = assignChoices(people.list, state.data, q);
+  const teamChoices = teamsFor(teams, state.data, me?.mode, q);
 
   const give = async () => {
     if (!picked) return;
     setBusy(true);
     setMessage(null);
-    const target = picked === "none" ? {} : picked.startsWith("team:") ? { teamId: Number(picked.slice(5)) } : { staffId: Number(picked) };
     try {
-      await api.assign(c.id, target, now.assignmentVersion ?? 0);
+      await api.assign(c.id, assignTarget(picked), now.assignmentVersion ?? 0);
       setPicked(null);
       setQ("");
       setMessage({ ok: true, text: picked === "none" ? "Đã đưa về danh sách chờ." : "Đã chia hội thoại." });
@@ -125,7 +117,7 @@ export function AssignmentTab({ conversation: c, onAssignee }: { conversation: C
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm tên nhân viên" className="w-full outline-none" />
           </label>
           <div className="max-h-64 overflow-y-auto rounded border border-slate-200">
-            {can === "any" && (now.assigneeId != null || now.teamId != null) && !needle && (
+            {can === "any" && (now.assigneeId != null || now.teamId != null) && !q.trim() && (
               <Choice id="none" picked={picked} onPick={setPicked}>
                 <Hourglass className="size-4 text-amber-600" />
                 Đưa về danh sách chờ

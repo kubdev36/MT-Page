@@ -1,0 +1,59 @@
+// What the web UI and the backend must agree on (api.ts).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { HttpError, isNewer, messagePreview, needsAttention, provisionalId } from "./api.ts";
+import { msg, reply } from "./testing.ts";
+
+test("a provisional conversation id is the backend's (contracts::provisional_conversation_id)", () => {
+  // Same pinned values as the Rust test provisional_id_is_negative_stable_and_js_safe.
+  assert.equal(provisionalId("oa-test-001", "conv-1"), -2_165_430_096_951_829);
+  assert.equal(provisionalId("oa-test-002", "Khách Việt"), -814_416_500_983_544);
+  const id = provisionalId("oa-test-001", "conv-2");
+  assert.ok(id < 0 && Number.isSafeInteger(id));
+});
+
+test("stored beats pending, whatever the order", () => {
+  const pending = msg("a", { state: "pending" });
+  const stored = msg("a");
+  assert.equal(isNewer(stored, pending), true);
+  assert.equal(isNewer(pending, stored), false);
+  assert.equal(isNewer(pending, pending), true);
+});
+
+test("between two copies of a reply, the higher delivery version wins", () => {
+  assert.equal(isNewer(reply("r", { version: 3 }), reply("r", { version: 2 })), true);
+  assert.equal(isNewer(reply("r", { version: 2 }), reply("r", { version: 3 })), false);
+  assert.equal(isNewer(reply("r", { version: 3 }), reply("r", { version: 3 })), true);
+});
+
+test("a failed or unknown reply needs attention until an agent dismissed it", () => {
+  const d = reply("r").delivery!;
+  assert.equal(needsAttention({ ...d, status: "failed" }), true);
+  assert.equal(needsAttention({ ...d, status: "unknown" }), true);
+  assert.equal(needsAttention({ ...d, status: "failed", dismissed: true }), false);
+  assert.equal(needsAttention(d), false);
+  assert.equal(needsAttention(undefined), false);
+});
+
+test("the list's preview of a message without text names what it holds", () => {
+  const only = (a: Parameters<typeof messagePreview>[0]["attachments"]) => messagePreview({ content: "", attachments: a });
+  assert.equal(messagePreview({ content: "Chào", attachments: [{ id: "1", type: "image" }] }), "Chào");
+  assert.equal(only([{ id: "1", type: "image" }]), "[Hình ảnh]");
+  assert.equal(only([{ id: "1", type: "file", name: "bao-gia.pdf" }]), "[File] bao-gia.pdf");
+  assert.equal(only([{ id: "1", type: "audio" }]), "[Tin thoại]");
+  assert.equal(only([{ id: "1", type: "unsupported" }]), "[Tin chưa hỗ trợ]");
+  assert.equal(only([{ id: "1", type: "link", link: { url: "https://x.vn", hasThumbnail: false } }]), "[Liên kết] https://x.vn");
+  assert.equal(only([]), "");
+});
+
+test("no answer, 409 and a busy server are worth retrying; a refusal is not", () => {
+  assert.deepEqual(
+    [0, 409, 502, 503, 504].map((s) => new HttpError(s, "").retryable),
+    [true, true, true, true, true],
+  );
+  assert.deepEqual(
+    [400, 401, 403, 404, 500].map((s) => new HttpError(s, "").retryable),
+    [false, false, false, false, false],
+  );
+  assert.equal(new HttpError(409, "trùng", "shortcut").conflict, "shortcut");
+});

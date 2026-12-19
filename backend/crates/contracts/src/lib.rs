@@ -1277,8 +1277,15 @@ mod tests {
             provisional_conversation_id("oa-test-001", "conv-1"),
             PINNED_PROVISIONAL_ID
         );
+        // Hashed as UTF-8 bytes on both sides, so an id with Vietnamese letters gives the same value too.
+        assert_eq!(
+            provisional_conversation_id("oa-test-002", "Khách Việt"),
+            PINNED_PROVISIONAL_ID_UTF8
+        );
     }
+    // Same values in apps/web/src/lib/api.test.ts.
     const PINNED_PROVISIONAL_ID: i64 = -2_165_430_096_951_829;
+    const PINNED_PROVISIONAL_ID_UTF8: i64 = -814_416_500_983_544;
 
     #[test]
     fn realtime_event_has_type_tag() {

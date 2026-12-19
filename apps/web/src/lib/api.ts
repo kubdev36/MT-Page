@@ -1,6 +1,7 @@
 // Shapes mirror backend/crates/contracts (camelCase JSON).
 
-import { loginUrl } from "./next-path";
+// With its extension: the unit tests load this file in Node, which does not guess one.
+import { loginUrl } from "./next-path.ts";
 
 export type MessageDto = {
   messageKey: string; // "<channelId>:<externalMessageId>" — stable identity, used to upsert
@@ -211,14 +212,15 @@ export function toLogin() {
 }
 
 /** `status` 0 = no answer (network error). */
+// Fields written out, not as constructor parameters: Node's TypeScript (the unit tests) does not take those.
 export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    /** With 409 from the label settings: what is in use already. */
-    readonly conflict?: "name" | "shortcut" | "channel",
-  ) {
+  readonly status: number;
+  /** With 409 from the label settings: what is in use already. */
+  readonly conflict?: "name" | "shortcut" | "channel";
+  constructor(status: number, message: string, conflict?: "name" | "shortcut" | "channel") {
     super(message);
+    this.status = status;
+    this.conflict = conflict;
   }
   /** Worth retrying with the same request: no answer, conversation not stored yet (409), server busy. */
   get retryable() {

@@ -30,6 +30,7 @@ import {
   type WaitKind,
 } from "@/lib/api";
 import { usePeople } from "@/lib/assignment";
+import { memberOf, ordered, takenPages, withMember } from "@/lib/assigning";
 import { avatarColor, initials } from "@/lib/format";
 import { useMe } from "@/lib/me";
 import { qk } from "@/lib/realtime";
@@ -380,7 +381,7 @@ function Configs({ mode, configs, setConfigs, channels, people }: ConfigProps) {
             <PagePicker
               value={current.c.channels}
               channels={channels}
-              taken={new Map(mine.filter(({ c }) => c !== current.c).flatMap(({ c }) => c.channels.map((ch) => [ch, c.name] as const)))}
+              taken={takenPages(configs, mode, current.c)}
               onChange={(chs) => change(current.i, (c) => ({ ...c, channels: chs }))}
             />
             <span className="ml-auto" />
@@ -552,29 +553,6 @@ function PeoplePicker({
       )}
     </Menu>
   );
-}
-
-/** Members first, in list order, then the others by name. */
-function ordered(config: AssignmentConfig, people: Person[]) {
-  const byId = new Map(people.map((p) => [p.id, p]));
-  const listed = config.members.map((m) => m.staffId).filter((id) => byId.has(id));
-  const rest = people.filter((p) => !listed.includes(p.id)).map((p) => p.id);
-  return [...listed, ...rest].map((id) => byId.get(id)!);
-}
-
-/** The member row of someone, or a blank one. */
-function memberOf(config: AssignmentConfig, id: number): AssignmentMember {
-  return config.members.find((m) => m.staffId === id) ?? { staffId: id, member: false, leader: false, ratio: 1, paused: false };
-}
-
-/** Rows in the order of `order`; rows that are neither ticked nor leader are dropped. */
-function withMember(config: AssignmentConfig, order: number[], id: number, change: (m: AssignmentMember) => AssignmentMember): AssignmentConfig {
-  const rows = new Map(config.members.map((m) => [m.staffId, m]));
-  rows.set(id, change(memberOf(config, id)));
-  return {
-    ...config,
-    members: order.map((x) => rows.get(x)).filter((m): m is AssignmentMember => !!m && (m.member || m.leader)),
-  };
 }
 
 function StaffConfig({ config, people, onChange }: { config: AssignmentConfig; people: Person[]; onChange: (f: (c: AssignmentConfig) => AssignmentConfig) => void }) {

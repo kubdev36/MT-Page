@@ -1,22 +1,14 @@
 "use client";
 
-import {
-  type InfiniteData,
-  type QueryClient,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
   type AssignmentMe,
   api,
   CHANNELS,
   type ConversationDto,
-  convKey,
-  isNewer,
-  messagePreview,
   type MessageDto,
   needsAttention,
-  type Page,
   provisionalId,
   type RealtimeEvent,
   toLogin,
@@ -24,6 +16,19 @@ import {
 } from "./api";
 import { noteLabels } from "./labels";
 import { sharedItems } from "./shared";
+import {
+  canSee,
+  type ConversationPages,
+  findMessage,
+  type MessagePages,
+  upsertMessage,
+  withAssignment,
+  withPendingMessage,
+  withRead,
+  withStoredMessage,
+} from "./timeline";
+
+export { canSee, type ConversationPages, flattenConversations } from "./timeline";
 
 export type WsStatus = "connecting" | "open" | "reconnecting";
 
@@ -48,39 +53,13 @@ export const qk = {
   assignmentStats: (from: string, to: string, channels = "") => ["assignment-stats", from, to, channels] as const,
 };
 
-/** Chia hội thoại: whether the person signed in sees this conversation. True while not known: the API checks anyway. */
-export function canSee(me: AssignmentMe | undefined, c: ConversationDto) {
-  if (!me) return true;
-  const v = me.visibility;
-  return (
-    v.all ||
-    v.channels.includes(c.channelId) ||
-    (c.assigneeId != null && c.assigneeId === me.staffId) ||
-    (c.teamId != null && v.teams.includes(c.teamId))
-  );
-}
-
 /** Sent on window when the open conversation went to someone else and is no longer seen. Detail: its id. */
 export const LOST_EVENT = "mtm:conversation-lost";
 
 /** A conversation changed hands: take its new owner, add it to the list or take it off. */
 function applyAssignment(qc: QueryClient, conv: ConversationDto) {
   const sees = canSee(qc.getQueryData<AssignmentMe>(qk.assignmentMe), conv);
-  const take = (c: ConversationDto) =>
-    c.id === conv.id && (conv.assignmentVersion ?? 0) > (c.assignmentVersion ?? 0)
-      ? { ...c, assigneeId: conv.assigneeId, teamId: conv.teamId, assignmentVersion: conv.assignmentVersion }
-      : c;
-  qc.setQueryData<ConversationPages>(qk.conversations, (old) => {
-    if (!old) return old;
-    const prev = findConversation(old, (c) => c.id === conv.id);
-    if (!sees) {
-      return prev
-        ? { ...old, pages: old.pages.map((p) => ({ ...p, items: p.items.filter((c) => c.id !== conv.id) })) }
-        : old;
-    }
-    if (!prev) return putFirst(old, conv);
-    return { ...old, pages: old.pages.map((p) => ({ ...p, items: p.items.map(take) })) };
-  });
+  qc.setQueryData<ConversationPages>(qk.conversations, (old) => (old ? withAssignment(old, conv, sees) : old));
   if (!sees) window.dispatchEvent(new CustomEvent(LOST_EVENT, { detail: conv.id }));
   refreshByLabel(qc);
   refreshUnreadCount(qc);
@@ -125,68 +104,10 @@ function touchesUndelivered(qc: QueryClient, m: MessageDto) {
   );
 }
 
-export type ConversationPages = InfiniteData<Page<ConversationDto>>;
-
-/** Loaded pages, flattened. The first copy wins: page 1's read merge may repeat a conversation of a later page. */
-export function flattenConversations(
-  data: ConversationPages | undefined,
-): ConversationDto[] {
-  const seen = new Set<string>();
-  const out: ConversationDto[] = [];
-  for (const c of data?.pages.flatMap((p) => p.items) ?? []) {
-    const key = convKey(c);
-    if (!seen.has(key)) {
-      seen.add(key);
-      out.push(c);
-    }
-  }
-  return out;
-}
-
-function findConversation(
-  data: ConversationPages,
-  match: (c: ConversationDto) => boolean,
-) {
-  for (const p of data.pages) {
-    const c = p.items.find(match);
-    if (c) return c;
-  }
-  return undefined;
-}
-
-/** Put `conv` on the first page and drop every other copy (same channel + external id) from all pages. */
-function putFirst(
-  data: ConversationPages,
-  conv: ConversationDto,
-): ConversationPages {
-  const key = convKey(conv);
-  return {
-    ...data,
-    pages: data.pages.map((p, i) => {
-      const items = p.items.filter((c) => convKey(c) !== key);
-      return i === 0 ? { ...p, items: [conv, ...items] } : { ...p, items };
-    }),
-  };
-}
-
-/**
- * Take the unread count of a mark-as-read answer. Only the count: the answer knows stored messages, the list may
- * already show a pending one. An answer older than the list is dropped (a message was stored in the meantime).
- */
+/** Take the unread count of a mark-as-read answer (see withRead), in every list that shows the conversation. */
 export function applyRead(qc: QueryClient, conv: ConversationDto) {
-  const read = (c: ConversationDto) =>
-    c.id === conv.id && conv.updatedAt >= c.updatedAt
-      ? { ...c, unreadCount: conv.unreadCount, updatedAt: conv.updatedAt }
-      : c;
   for (const queryKey of [qk.conversations, qk.byLabel]) {
-    qc.setQueriesData<ConversationPages>({ queryKey }, (old) =>
-      old
-        ? {
-            ...old,
-            pages: old.pages.map((p) => ({ ...p, items: p.items.map(read) })),
-          }
-        : old,
-    );
+    qc.setQueriesData<ConversationPages>({ queryKey }, (old) => (old ? withRead(old, conv) : old));
   }
 }
 
@@ -301,112 +222,33 @@ export function resync(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ["assignment"] });
 }
 
-/** Upsert into a loaded timeline, never moving a message backwards (see isNewer). */
-export function upsertTimeline(
-  qc: QueryClient,
-  conversationId: number,
-  message: MessageDto,
-) {
-  const loaded = qc.getQueryData<InfiniteData<Page<MessageDto>>>(
-    qk.messages(conversationId),
-  );
-  const before = loaded?.pages
-    .flatMap((p) => p.items)
-    .find((m) => m.messageKey === message.messageKey);
+/** Upsert into a loaded timeline, never moving a message backwards (see upsertMessage). */
+export function upsertTimeline(qc: QueryClient, conversationId: number, message: MessageDto) {
+  const before = findMessage(qc.getQueryData<MessagePages>(qk.messages(conversationId)), message.messageKey);
   // Once per message: api.shared knows it from the moment it is stored.
-  if (
-    message.state !== "pending" &&
-    (!before || before.state === "pending") &&
-    sharedItems(message).length > 0
-  ) {
+  if (message.state !== "pending" && (!before || before.state === "pending") && sharedItems(message).length > 0) {
     qc.invalidateQueries({ queryKey: qk.shared(conversationId) });
   }
-  qc.setQueryData<InfiniteData<Page<MessageDto>>>(
-    qk.messages(conversationId),
-    (old) => {
-      if (!old) return old;
-      const current = old.pages
-        .flatMap((p) => p.items)
-        .find((m) => m.messageKey === message.messageKey);
-      if (current) {
-        if (!isNewer(message, current)) return old;
-        return {
-          ...old,
-          pages: old.pages.map((p) => ({
-            ...p,
-            items: p.items.map((m) =>
-              m.messageKey === message.messageKey ? message : m,
-            ),
-          })),
-        };
-      }
-      const [first, ...others] = old.pages;
-      return {
-        ...old,
-        pages: [{ ...first, items: [message, ...first.items] }, ...others],
-      };
-    },
-  );
+  qc.setQueryData<MessagePages>(qk.messages(conversationId), (old) => (old ? upsertMessage(old, message) : old));
 }
 
-function applyMessage(
-  qc: QueryClient,
-  message: MessageDto,
-  conversation: ConversationDto,
-) {
+function applyMessage(qc: QueryClient, message: MessageDto, conversation: ConversationDto) {
   noteLabels(conversation);
   // Replace by channel + external id (server state is authoritative); this also drops the provisional entry.
-  qc.setQueryData<ConversationPages>(qk.conversations, (old) => {
-    if (!old) return old;
-    const prev = findConversation(old, (c) => c.id === conversation.id);
-    // Never move backwards if events arrive out of order.
-    const keep =
-      prev && prev.updatedAt > conversation.updatedAt ? prev : conversation;
-    return putFirst(old, keep);
-  });
+  qc.setQueryData<ConversationPages>(qk.conversations, (old) => (old ? withStoredMessage(old, conversation) : old));
   upsertTimeline(qc, conversation.id, message);
 }
 
 /** Show the message now; its persisted event replaces it (same messageKey) after the DB commit. */
 function applyPending(qc: QueryClient, message: MessageDto) {
-  const key = convKey(message);
-  let conversationId = provisionalId(
-    message.channelId,
-    message.externalConversationId,
-  );
+  let conversationId: number | null = null;
   qc.setQueryData<ConversationPages>(qk.conversations, (old) => {
     if (!old) return old;
-    const existing = findConversation(old, (c) => convKey(c) === key);
-    if (existing) {
-      conversationId = existing.id;
-      const newer =
-        !existing.lastMessageAt || message.sentAt > existing.lastMessageAt;
-      const updated: ConversationDto = {
-        ...existing,
-        unreadCount: existing.unreadCount + 1,
-        ...(newer && {
-          lastMessageAt: message.sentAt,
-          lastMessageExternalId: message.externalMessageId,
-          lastMessagePreview: messagePreview(message),
-          lastMessageOutbound: false,
-        }),
-      };
-      return putFirst(old, updated);
-    }
-    const provisional: ConversationDto = {
-      id: conversationId,
-      channelId: message.channelId,
-      externalConversationId: message.externalConversationId,
-      externalCustomerId: message.senderId,
-      lastMessageAt: message.sentAt,
-      lastMessageExternalId: message.externalMessageId,
-      lastMessagePreview: messagePreview(message),
-      unreadCount: 1,
-      updatedAt: message.receivedAt,
-      labelIds: [],
-      labelsVersion: 0,
-    };
-    return putFirst(old, provisional);
+    const next = withPendingMessage(old, message);
+    conversationId = next.conversationId;
+    return next.data;
   });
+  // No list loaded yet: the message goes under the id the stored conversation will have once known.
+  conversationId ??= provisionalId(message.channelId, message.externalConversationId);
   upsertTimeline(qc, conversationId, { ...message, conversationId });
 }
