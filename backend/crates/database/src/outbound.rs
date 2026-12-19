@@ -414,15 +414,30 @@ async fn publish_update(mut tx: Transaction<'_, Postgres>, row: Option<MessageRo
     Ok(true)
 }
 
+/// Who has the conversation now (Chia hội thoại): a realtime event about it goes only to them and to those who see
+/// the whole channel.
+pub(crate) async fn owners(tx: &mut Transaction<'_, Postgres>, conversation_id: i64) -> Result<(Option<i64>, Option<i64>), sqlx::Error> {
+    let row = sqlx::query!(
+        r#"SELECT assignee_id AS "assignee_id?", team_id AS "team_id?" FROM conversations WHERE id = $1"#,
+        conversation_id
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(row.map_or((None, None), |r| (r.assignee_id, r.team_id)))
+}
+
 /// `message.updated`, after a change that raised `delivery_version`.
 pub(crate) async fn insert_update(tx: &mut Transaction<'_, Postgres>, row: MessageRow) -> Result<(), sqlx::Error> {
     let conversation_id = row.conversation_id;
+    let (assignee_id, team_id) = owners(tx, conversation_id).await?;
     let message: MessageDto = row.into();
     let (id, version) = (message.id.unwrap_or_default(), message.delivery.as_ref().map(|d| d.version).unwrap_or(0));
     let event = RealtimeEvent::MessageUpdated {
         event_id: format!("message.delivery:{id}:{version}"),
         channel_id: message.channel_id.clone(),
         message,
+        assignee_id,
+        team_id,
     };
     insert_event(tx, "message.updated", conversation_id, id, &event).await
 }

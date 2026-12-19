@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT assignee_id AS \"assignee_id?\", team_id AS \"team_id?\" FROM conversations WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "assignee_id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "assignee_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "team_id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "team_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "90502b1c8d25f90735580bfd13f04d3dd4f68b8e4624ccd6409778fd473cb807"
+}

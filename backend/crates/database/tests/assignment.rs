@@ -365,6 +365,46 @@ async fn reply_keeps_who_sent_it() {
 
 #[tokio::test]
 #[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn note_events_and_messages_know_who_has_the_conversation() {
+    let pool = pool().await;
+    let w = World::new(&pool, "manual", &[None]).await;
+    customers(&pool, &w.channel, 1, 5).await;
+    let scope = vec![w.channel.clone()];
+    let conversation: i64 = sqlx::query_scalar("UPDATE conversations SET assignee_id = $2 WHERE channel_id = $1 RETURNING id")
+        .bind(&w.channel)
+        .bind(w.id(0))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let message: i64 = sqlx::query_scalar("SELECT id FROM messages WHERE conversation_id = $1")
+        .bind(conversation)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        assignment::message_owner(&pool, message).await.unwrap(),
+        Some((w.channel.clone(), Some(w.id(0)), None))
+    );
+    assert_eq!(assignment::message_owner(&pool, -1).await.unwrap(), None);
+
+    let input = contracts::NoteInput { client_note_id: unique("note"), content: "ghi chú".into(), color: None, attachment_ids: Vec::new() };
+    let database::notes::CreateNote::Created(note) =
+        database::notes::create(&pool, &scope, conversation, &input, &[], "it").await.unwrap()
+    else {
+        panic!("created")
+    };
+    let payload: serde_json::Value = sqlx::query_scalar("SELECT payload FROM outbox_events WHERE event_key = $1")
+        .bind(format!("conversation.notes:{}:created", note.id))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let event: contracts::RealtimeEvent = serde_json::from_value(payload).unwrap();
+    assert_eq!(event.audience(), contracts::Audience::Owners { staff: vec![w.id(0)], teams: vec![] });
+    w.done(&pool).await;
+}
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
 async fn stats_count_given_handled_and_moved() {
     let pool = pool().await;
     let w = World::new(&pool, "manual", &[Some(1), Some(1)]).await;

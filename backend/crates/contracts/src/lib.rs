@@ -1002,6 +1002,12 @@ pub enum RealtimeEvent {
         event_id: String,
         channel_id: String,
         message: MessageDto,
+        /// Who had the conversation when this happened (Chia hội thoại): only they, and those who see the whole
+        /// channel, get the event. Absent in events stored before 19/12/2026: then only the latter.
+        #[serde(default)]
+        assignee_id: Option<i64>,
+        #[serde(default)]
+        team_id: Option<i64>,
     },
     /// The labels of a conversation changed. Clients keep the highest `labelsVersion`.
     #[serde(rename = "conversation.labels", rename_all = "camelCase")]
@@ -1016,6 +1022,12 @@ pub enum RealtimeEvent {
         event_id: String,
         channel_id: String,
         conversation_id: i64,
+        /// Who had the conversation when this happened (Chia hội thoại): only they, and those who see the whole
+        /// channel, get the event. Absent in events stored before 19/12/2026: then only the latter.
+        #[serde(default)]
+        assignee_id: Option<i64>,
+        #[serde(default)]
+        team_id: Option<i64>,
     },
     /// The conversation was given to someone else (Chia hội thoại). Clients keep the highest `assignmentVersion`.
     #[serde(rename = "conversation.assignment", rename_all = "camelCase")]
@@ -1081,6 +1093,9 @@ impl RealtimeEvent {
             }
             Self::ConversationAssignment { conversation, previous_assignee_id, previous_team_id, .. } => {
                 owners(conversation, *previous_assignee_id, *previous_team_id)
+            }
+            Self::MessageUpdated { assignee_id, team_id, .. } | Self::ConversationNotes { assignee_id, team_id, .. } => {
+                Audience::Owners { staff: assignee_id.iter().copied().collect(), teams: team_id.iter().copied().collect() }
             }
             // Not stored yet, so nobody has it: its stored copy follows within moments.
             Self::MessagePending { .. } => Audience::Owners { staff: Vec::new(), teams: Vec::new() },
@@ -1273,5 +1288,21 @@ mod tests {
         let json = serde_json::to_value(&ev).unwrap();
         assert_eq!(json["type"], "resync");
         assert_eq!(ev.channel_id(), None);
+    }
+
+    #[test]
+    fn notes_go_only_to_who_has_the_conversation() {
+        let ev: RealtimeEvent = serde_json::from_value(serde_json::json!({
+            "type": "conversation.notes", "eventId": "e", "channelId": "oa", "conversationId": 5,
+            "assigneeId": 3, "teamId": 2,
+        }))
+        .unwrap();
+        assert_eq!(ev.audience(), Audience::Owners { staff: vec![3], teams: vec![2] });
+        // Stored before the fields existed: only those who see the whole channel.
+        let old: RealtimeEvent = serde_json::from_value(serde_json::json!({
+            "type": "conversation.notes", "eventId": "e", "channelId": "oa", "conversationId": 5,
+        }))
+        .unwrap();
+        assert_eq!(old.audience(), Audience::Owners { staff: vec![], teams: vec![] });
     }
 }

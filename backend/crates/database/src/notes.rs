@@ -175,10 +175,13 @@ async fn commit_with_event(
     change: &str,
 ) -> Result<(), sqlx::Error> {
     let event_id = format!("conversation.notes:{note_id}:{change}");
+    let (assignee_id, team_id) = crate::outbound::owners(&mut tx, conversation_id).await?;
     let event = RealtimeEvent::ConversationNotes {
         event_id: event_id.clone(),
         channel_id,
         conversation_id,
+        assignee_id,
+        team_id,
     };
     insert_event(
         &mut tx,

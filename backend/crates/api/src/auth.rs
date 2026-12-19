@@ -178,19 +178,34 @@ pub async fn guard(
             }
         });
     }
-    if let Some(right) = required_right(req.method().as_str(), req.path())
-        && !session.staff.can(right)
-    {
-        let refused = HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "no right",
-            "right": right,
-            "message": "Nhóm quyền của bạn không được làm việc này.",
-        }));
-        return Ok(req.into_response(refused).map_into_right_body());
+    match required_right(req.method().as_str(), req.path()) {
+        Need::SignedIn => {}
+        Need::Right(right) if session.staff.can(right) => {}
+        Need::Right(right) => {
+            let refused = HttpResponse::Forbidden().json(serde_json::json!({
+                "error": "no right",
+                "right": right,
+                "message": "Nhóm quyền của bạn không được làm việc này.",
+            }));
+            return Ok(req.into_response(refused).map_into_right_body());
+        }
+        Need::Unknown => {
+            tracing::error!(
+                stage = "auth.rights",
+                method = %req.method(),
+                path = req.path(),
+                "a write route has no rule in required_right; refused"
+            );
+            let refused = HttpResponse::Forbidden().json(serde_json::json!({
+                "error": "no rule",
+                "message": "Thao tác này chưa được khai báo quyền.",
+            }));
+            return Ok(req.into_response(refused).map_into_right_body());
+        }
     }
     // Chia hội thoại: a conversation someone does not see is, for them, not there.
-    if let Some(id) = conversation_in_path(req.path()) {
-        match hidden(&state, &session.staff, id).await {
+    if let Some(about) = about_in_path(req.path()) {
+        match hidden(&state, &session.staff, about).await {
             Ok(false) => {}
             Ok(true) => {
                 return Ok(req.into_response(crate::conversations::not_found()).map_into_right_body());
@@ -202,39 +217,94 @@ pub async fn guard(
     Ok(next.call(req).await?.map_into_left_body())
 }
 
-/// The right (Cài đặt > Nhân viên > Phân quyền) a request needs, from its method and path. Reading needs none.
-/// Managing staff and groups is checked in staff_admin (directors only).
-pub fn required_right(method: &str, path: &str) -> Option<&'static str> {
-    if method == "GET" {
-        return None;
+/// What a request needs before its handler runs.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Need {
+    /// Being signed in is enough: reading, or a write whose handler checks the rest itself.
+    SignedIn,
+    /// A right from Cài đặt > Nhân viên > Phân quyền.
+    Right(&'static str),
+    /// A write this table does not know. Refused, so that a new route without a rule is closed, not open.
+    Unknown,
+}
+
+/// The right a request needs, from its method and path. Reading needs none. Every write route is listed here;
+/// one that is not (a new route somebody forgot) is refused with 403 until it is.
+pub fn required_right(method: &str, path: &str) -> Need {
+    if matches!(method, "GET" | "HEAD" | "OPTIONS") {
+        return Need::SignedIn;
     }
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match (method, parts.as_slice()) {
+        // Signing in and out are public; the guard never asks about them, but they are writes all the same.
+        ("POST", ["auth", "login" | "logout"]) => Need::SignedIn,
+        // Marking as read is part of looking at a conversation.
+        ("POST", ["conversations", _, "read"]) => Need::SignedIn,
+        // An upload is only stored; it is the reply or the note that uses it that needs the right.
+        ("POST", ["conversations", _, "media"]) => Need::SignedIn,
+        // The handlers decide: settings.assignment, conversation.assign, or one's own receiving and presence.
+        ("POST", ["conversations", _, "assignment"])
+        | ("PUT", ["assignment"])
+        | ("PUT", ["assignment", "me", "receiving"])
+        | ("POST", ["assignment", "presence" | "split"]) => Need::SignedIn,
+        ("POST", ["conversations", _, "messages"])
+        | ("POST", ["conversations", _, "media", "copy"])
+        | ("POST", ["messages", _, "retry" | "confirm-sent" | "dismiss"]) => Need::Right("conversation.reply"),
+        ("PUT" | "DELETE", ["conversations", _, "labels", _]) => Need::Right("conversation.labels"),
+        ("POST", ["conversations", _, "notes"]) | ("DELETE", ["conversations", _, "notes", _]) => {
+            Need::Right("conversation.notes")
+        }
+        ("POST", ["label-groups"])
+        | ("PUT" | "DELETE", ["label-groups", _])
+        | ("POST", ["label-groups", _, "copy" | "labels"])
+        | ("POST", ["labels", "delete"])
+        | ("PUT", ["labels", _]) => Need::Right("settings.labels"),
+        ("POST", ["quick-message-groups"])
+        | ("PUT" | "DELETE", ["quick-message-groups", _])
+        | ("POST", ["quick-message-groups", _, "copy" | "import" | "messages"])
+        | ("POST", ["quick-messages", "delete" | "media"])
+        | ("PUT", ["quick-messages", _]) => Need::Right("settings.quick"),
+        // staff_admin checks this too; here it is a second lock on the same door.
+        ("POST", ["staff"])
+        | ("PUT" | "DELETE", ["staff", _])
+        | ("PUT", ["staff", _, "password"])
+        | ("POST", ["permission-groups"])
+        | ("PUT" | "DELETE", ["permission-groups", _])
+        | ("PUT", ["permission-groups", _, "rights", _]) => {
+            Need::Right(database::permission_groups::STAFF_MANAGE)
+        }
+        _ => Need::Unknown,
+    }
+}
+
+/// What a request is about, when it names a stored conversation or message.
+#[derive(Debug, PartialEq)]
+enum About {
+    Conversation(i64),
+    Message(i64),
+}
+
+/// `/conversations/{id}/...` or `/messages/{id}/...`.
+fn about_in_path(path: &str) -> Option<About> {
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let id = |s: &str| s.parse().ok().filter(|id: &i64| *id > 0);
     match parts.as_slice() {
-        ["conversations", _, "messages"] | ["conversations", _, "media", "copy"] => Some("conversation.reply"),
-        ["messages", _, "retry" | "confirm-sent" | "dismiss"] => Some("conversation.reply"),
-        ["conversations", _, "labels", _] => Some("conversation.labels"),
-        ["conversations", _, "notes", ..] => Some("conversation.notes"),
-        ["label-groups", ..] | ["labels", ..] => Some("settings.labels"),
-        ["quick-message-groups", ..] | ["quick-messages", ..] => Some("settings.quick"),
+        ["conversations", s, _, ..] => id(s).map(About::Conversation),
+        ["messages", s, _, ..] => id(s).map(About::Message),
         _ => None,
     }
 }
 
-/// The stored conversation a request is about: `/conversations/{id}/...`.
-fn conversation_in_path(path: &str) -> Option<i64> {
-    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
-    match parts.as_slice() {
-        ["conversations", id, _, ..] => id.parse().ok().filter(|id| *id > 0),
-        _ => None,
-    }
-}
-
-async fn hidden(state: &AppState, staff: &Staff, conversation_id: i64) -> Result<bool, sqlx::Error> {
+async fn hidden(state: &AppState, staff: &Staff, about: About) -> Result<bool, sqlx::Error> {
     let vis = state.visibility(staff).await?;
     if vis.all {
         return Ok(false);
     }
-    Ok(match database::assignment::owner(&state.pg, conversation_id).await? {
+    let owner = match about {
+        About::Conversation(id) => database::assignment::owner(&state.pg, id).await?,
+        About::Message(id) => database::assignment::message_owner(&state.pg, id).await?,
+    };
+    Ok(match owner {
         Some((channel, assignee, team)) => !vis.sees(&channel, assignee, team),
         // The handler says it is not there.
         None => false,
@@ -715,19 +785,84 @@ mod tests {
 
     #[test]
     fn writes_need_the_right_of_their_feature() {
-        use super::required_right as need;
-        assert_eq!(need("GET", "/conversations/5/messages"), None);
-        assert_eq!(need("POST", "/conversations/5/messages"), Some("conversation.reply"));
-        assert_eq!(need("POST", "/conversations/5/media/copy"), Some("conversation.reply"));
-        assert_eq!(need("POST", "/messages/7/retry"), Some("conversation.reply"));
-        assert_eq!(need("PUT", "/conversations/5/labels/3"), Some("conversation.labels"));
-        assert_eq!(need("DELETE", "/conversations/5/notes/9"), Some("conversation.notes"));
-        assert_eq!(need("POST", "/label-groups/2/labels"), Some("settings.labels"));
-        assert_eq!(need("POST", "/labels/delete"), Some("settings.labels"));
-        assert_eq!(need("PUT", "/quick-messages/4"), Some("settings.quick"));
-        // Marking as read is part of looking at a conversation.
-        assert_eq!(need("POST", "/conversations/5/read"), None);
-        assert_eq!(need("PUT", "/staff/annv"), None);
+        use super::{Need, required_right as need};
+        let signed_in = [
+            ("GET", "/conversations/5/messages"),
+            ("GET", "/staff"),
+            ("POST", "/auth/login"),
+            ("POST", "/auth/logout"),
+            ("POST", "/conversations/5/read"),
+            ("POST", "/conversations/5/media"),
+            ("POST", "/conversations/5/assignment"),
+            ("PUT", "/assignment"),
+            ("PUT", "/assignment/me/receiving"),
+            ("POST", "/assignment/presence"),
+            ("POST", "/assignment/split"),
+        ];
+        for (method, path) in signed_in {
+            assert_eq!(need(method, path), Need::SignedIn, "{method} {path}");
+        }
+        // Every write route the api serves, with the right it needs (the webhooks never reach the guard's check).
+        let rights = [
+            ("POST", "/conversations/5/messages", "conversation.reply"),
+            ("POST", "/conversations/5/media/copy", "conversation.reply"),
+            ("POST", "/messages/7/retry", "conversation.reply"),
+            ("POST", "/messages/7/confirm-sent", "conversation.reply"),
+            ("POST", "/messages/7/dismiss", "conversation.reply"),
+            ("PUT", "/conversations/5/labels/3", "conversation.labels"),
+            ("DELETE", "/conversations/5/labels/3", "conversation.labels"),
+            ("POST", "/conversations/5/notes", "conversation.notes"),
+            ("DELETE", "/conversations/5/notes/9", "conversation.notes"),
+            ("POST", "/label-groups", "settings.labels"),
+            ("PUT", "/label-groups/2", "settings.labels"),
+            ("DELETE", "/label-groups/2", "settings.labels"),
+            ("POST", "/label-groups/2/copy", "settings.labels"),
+            ("POST", "/label-groups/2/labels", "settings.labels"),
+            ("POST", "/labels/delete", "settings.labels"),
+            ("PUT", "/labels/4", "settings.labels"),
+            ("POST", "/quick-message-groups", "settings.quick"),
+            ("PUT", "/quick-message-groups/2", "settings.quick"),
+            ("DELETE", "/quick-message-groups/2", "settings.quick"),
+            ("POST", "/quick-message-groups/2/copy", "settings.quick"),
+            ("POST", "/quick-message-groups/2/import", "settings.quick"),
+            ("POST", "/quick-message-groups/2/messages", "settings.quick"),
+            ("POST", "/quick-messages/delete", "settings.quick"),
+            ("POST", "/quick-messages/media", "settings.quick"),
+            ("PUT", "/quick-messages/4", "settings.quick"),
+            ("POST", "/staff", "staff.manage"),
+            ("PUT", "/staff/annv", "staff.manage"),
+            ("DELETE", "/staff/annv", "staff.manage"),
+            ("PUT", "/staff/annv/password", "staff.manage"),
+            ("POST", "/permission-groups", "staff.manage"),
+            ("PUT", "/permission-groups/3", "staff.manage"),
+            ("DELETE", "/permission-groups/3", "staff.manage"),
+            ("PUT", "/permission-groups/3/rights/settings.quick", "staff.manage"),
+        ];
+        for (method, path, right) in rights {
+            assert_eq!(need(method, path), Need::Right(right), "{method} {path}");
+        }
+        // A write nobody wrote a rule for is closed, including a known path with another method.
+        for (method, path) in [
+            ("POST", "/something-new"),
+            ("DELETE", "/conversations/5"),
+            ("PATCH", "/labels/4"),
+            ("DELETE", "/conversations/5/read"),
+            ("PUT", "/conversations/5/messages"),
+        ] {
+            assert_eq!(need(method, path), Need::Unknown, "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn requests_about_a_conversation_or_a_message_are_found() {
+        use super::{About, about_in_path as about};
+        assert_eq!(about("/conversations/5/messages"), Some(About::Conversation(5)));
+        assert_eq!(about("/conversations/5/notes/9"), Some(About::Conversation(5)));
+        assert_eq!(about("/messages/7/retry"), Some(About::Message(7)));
+        assert_eq!(about("/conversations"), None);
+        assert_eq!(about("/conversations/abc/messages"), None);
+        assert_eq!(about("/conversations/0/messages"), None);
+        assert_eq!(about("/conversations/unread-count"), None);
     }
 
     #[test]

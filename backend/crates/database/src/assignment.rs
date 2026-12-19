@@ -506,6 +506,17 @@ pub async fn owner(pool: &PgPool, conversation_id: i64) -> Result<Option<(String
         .map(|r| (r.channel_id, r.assignee_id, r.team_id)))
 }
 
+/// [`owner`] of the conversation a message is in.
+pub async fn message_owner(pool: &PgPool, message_id: i64) -> Result<Option<(String, Option<i64>, Option<i64>)>, sqlx::Error> {
+    Ok(sqlx::query!(
+        "SELECT c.channel_id, c.assignee_id, c.team_id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = $1",
+        message_id
+    )
+    .fetch_optional(pool)
+    .await?
+    .map(|r| (r.channel_id, r.assignee_id, r.team_id)))
+}
+
 /// What someone may do with the owner of a conversation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Power {
