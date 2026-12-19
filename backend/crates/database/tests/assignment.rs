@@ -1,10 +1,9 @@
 //! Chia hội thoại. Needs `docker compose up -d --wait`, then `cargo test -p database -- --include-ignored`.
 //! Each test makes its own channel, staff and configuration and removes the staff and configuration at the end.
-//! The settings are passed to `sweep_config`, so the stored settings of the app are not touched. If the app's own
-//! split is on in the same mode, its worker may split these conversations too: run with it off.
+//! The settings are passed to `sweep_config`. Like every DB test, it runs in its own database
+//! (`database::testing`), so the worker of the running app never splits these conversations.
 
 use chrono::{Duration, Utc};
-use common::AppConfig;
 use contracts::{AssignmentSettings, ENVELOPE_SCHEMA_VERSION, MessageEnvelope};
 use database::{
     assignment::{self, Assign, Visibility},
@@ -16,9 +15,7 @@ use database::{
 use sqlx::PgPool;
 
 async fn pool() -> PgPool {
-    let cfg = AppConfig::load().expect("config");
-    let pool = database::connect(&cfg).await.expect("connect");
-    database::run_migrations(&pool).await.expect("migrate");
+    let pool = database::testing::pool().await.expect("test database");
     pool
 }
 
@@ -386,6 +383,20 @@ async fn note_events_and_messages_know_who_has_the_conversation() {
         Some((w.channel.clone(), Some(w.id(0)), None))
     );
     assert_eq!(assignment::message_owner(&pool, -1).await.unwrap(), None);
+
+    // A file goes with the conversation of its message; one not sent yet belongs to no conversation.
+    let (sent, unsent) = (unique("md-sent"), unique("md-unsent"));
+    for (id, message) in [(&sent, Some(message)), (&unsent, None)] {
+        sqlx::query("INSERT INTO media (id, channel_id, message_id, status, content_type, size_bytes) VALUES ($1, $2, $3, 'stored', 'image/png', 1)")
+            .bind(id)
+            .bind(&w.channel)
+            .bind(message)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(assignment::media_owner(&pool, &sent).await.unwrap(), Some((w.channel.clone(), Some(w.id(0)), None)));
+    assert_eq!(assignment::media_owner(&pool, &unsent).await.unwrap(), None);
 
     let input = contracts::NoteInput { client_note_id: unique("note"), content: "ghi chú".into(), color: None, attachment_ids: Vec::new() };
     let database::notes::CreateNote::Created(note) =

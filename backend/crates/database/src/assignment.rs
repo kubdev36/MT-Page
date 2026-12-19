@@ -517,6 +517,23 @@ pub async fn message_owner(pool: &PgPool, message_id: i64) -> Result<Option<(Str
     .map(|r| (r.channel_id, r.assignee_id, r.team_id)))
 }
 
+/// [`owner`] of the conversation a stored file is in, through its message or its note. `None` for a file of a
+/// quick message, one uploaded and not sent yet, or an unknown id.
+pub async fn media_owner(pool: &PgPool, media_id: &str) -> Result<Option<(String, Option<i64>, Option<i64>)>, sqlx::Error> {
+    Ok(sqlx::query!(
+        r#"SELECT c.channel_id AS "channel_id!", c.assignee_id AS "assignee_id?", c.team_id AS "team_id?"
+           FROM media md
+           LEFT JOIN messages m ON m.id = md.message_id
+           LEFT JOIN conversation_notes n ON n.id = md.note_id
+           JOIN conversations c ON c.id = COALESCE(m.conversation_id, n.conversation_id)
+           WHERE md.id = $1"#,
+        media_id
+    )
+    .fetch_optional(pool)
+    .await?
+    .map(|r| (r.channel_id, r.assignee_id, r.team_id)))
+}
+
 /// What someone may do with the owner of a conversation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Power {

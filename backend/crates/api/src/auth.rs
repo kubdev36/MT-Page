@@ -277,20 +277,23 @@ pub fn required_right(method: &str, path: &str) -> Need {
     }
 }
 
-/// What a request is about, when it names a stored conversation or message.
+/// What a request is about, when it names a stored conversation, message or file.
 #[derive(Debug, PartialEq)]
 enum About {
     Conversation(i64),
     Message(i64),
+    /// A stored file: hidden with the conversation of its message or note.
+    Media(String),
 }
 
-/// `/conversations/{id}/...` or `/messages/{id}/...`.
+/// `/conversations/{id}/...`, `/messages/{id}/...` or `/media/{id}`.
 fn about_in_path(path: &str) -> Option<About> {
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     let id = |s: &str| s.parse().ok().filter(|id: &i64| *id > 0);
     match parts.as_slice() {
         ["conversations", s, _, ..] => id(s).map(About::Conversation),
         ["messages", s, _, ..] => id(s).map(About::Message),
+        ["media", s] if !s.is_empty() => Some(About::Media(s.to_string())),
         _ => None,
     }
 }
@@ -303,6 +306,7 @@ async fn hidden(state: &AppState, staff: &Staff, about: About) -> Result<bool, s
     let owner = match about {
         About::Conversation(id) => database::assignment::owner(&state.pg, id).await?,
         About::Message(id) => database::assignment::message_owner(&state.pg, id).await?,
+        About::Media(id) => database::assignment::media_owner(&state.pg, &id).await?,
     };
     Ok(match owner {
         Some((channel, assignee, team)) => !vis.sees(&channel, assignee, team),
@@ -863,6 +867,9 @@ mod tests {
         assert_eq!(about("/conversations/abc/messages"), None);
         assert_eq!(about("/conversations/0/messages"), None);
         assert_eq!(about("/conversations/unread-count"), None);
+        assert_eq!(about("/media/01ABC"), Some(About::Media("01ABC".into())));
+        assert_eq!(about("/media/"), None);
+        assert_eq!(about("/quick-messages/media"), None);
     }
 
     #[test]
