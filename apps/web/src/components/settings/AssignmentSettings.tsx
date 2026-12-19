@@ -34,14 +34,17 @@ import { memberOf, ordered, takenPages, withMember } from "@/lib/assigning";
 import { avatarColor, initials } from "@/lib/format";
 import { useMe } from "@/lib/me";
 import { qk } from "@/lib/realtime";
+import { tidyShifts } from "@/lib/shifts";
 import { fold } from "@/lib/search";
 import { cn } from "@/lib/utils";
 import { FormDialog, INPUT } from "./LabelDialogs";
 import { Menu, MenuItem } from "./Menu";
+import { ShiftList } from "./ShiftConfig";
 
 const MODES: [AssignMode, string][] = [
   ["staff", "Chia theo nhân viên"],
   ["team", "Chia theo nhóm"],
+  ["shift", "Chia theo ca"],
   ["manual", "Chia thủ công"],
 ];
 
@@ -109,7 +112,7 @@ function Editor({ saved, channels }: { saved: AssignmentSetup; channels: string[
     setBusy(true);
     setMessage(null);
     try {
-      const after = await api.saveAssignment({ settings: draft.settings, configs: draft.configs });
+      const after = await api.saveAssignment({ settings: draft.settings, configs: draft.configs.map(tidyShifts) });
       qc.setQueryData(qk.assignmentSetup, after);
       setDraft({ settings: after.settings, configs: after.configs });
       qc.invalidateQueries({ queryKey: qk.assignmentMe });
@@ -180,6 +183,7 @@ function Editor({ saved, channels }: { saved: AssignmentSetup; channels: string[
         </div>
         {tab === "staff" && <StaffOptions s={s} set={set} />}
         {tab === "team" && <TeamOptions s={s} set={set} />}
+        {tab === "shift" && <ShiftOptions s={s} set={set} />}
         {tab === "manual" && <ManualOptions s={s} set={set} />}
         <Configs key={tab} mode={tab} configs={draft.configs} setConfigs={setConfigs} channels={channels} people={people.list} />
       </div>
@@ -287,6 +291,59 @@ function StaffOptions({ s, set }: { s: Settings; set: SetSettings }) {
   );
 }
 
+function ShiftOptions({ s, set }: { s: Settings; set: SetSettings }) {
+  const sh = s.shift;
+  const put = (change: Partial<Settings["shift"]>) => set((s) => ({ ...s, shift: { ...s.shift, ...change } }));
+  return (
+    <>
+      <p className="mb-3">
+        Hệ thống chỉ chia hội thoại cho nhân viên đang trong ca làm việc, các nhân viên chỉ được xem hội thoại do nhân viên đó phụ trách
+      </p>
+      <div className="mb-5 space-y-4 rounded-md border border-slate-200 p-4">
+        <div>
+          <Row>
+            <Switch checked={sh.onlineOnly} onChange={(onlineOnly) => put({ onlineOnly })} />
+            <span className="font-medium">Chỉ chia hội thoại cho nhân viên đang online</span>
+          </Row>
+          <div className="mt-1 flex items-start gap-4 pl-12">
+            <p className="flex-1 text-slate-500">
+              Không chia hội thoại cho nhân viên vắng mặt sau:
+              <br />
+              Khi nhân viên trong ca không có thao tác trên màn hình hội thoại, hệ thống sẽ chuyển trạng thái nhân viên sang vắng mặt và ngừng chia
+              hội thoại cho nhân viên.
+            </p>
+            <Minutes value={sh.awayMinutes} onChange={(awayMinutes) => put({ awayMinutes })} />
+          </div>
+        </div>
+        <div>
+          <Row>
+            <Switch checked={sh.transferEnabled} onChange={(transferEnabled) => put({ transferEnabled })} />
+            <span className="font-medium">Chuyển hội thoại cho nhân viên khác nếu hội thoại</span>
+            <KindSelect value={sh.transferKind} onChange={(transferKind) => put({ transferKind })} />
+            <span className="font-medium">Sau</span>
+            <span className="ml-auto">
+              <Minutes value={sh.transferMinutes} onChange={(transferMinutes) => put({ transferMinutes })} />
+            </span>
+          </Row>
+          <p className="mt-1 pl-12 text-slate-500">
+            Hết ca, hội thoại vẫn ở lại với nhân viên đang phụ trách. Bật tùy chọn này thì sau khoảng thời gian đã chọn, hội thoại chưa được xử lý sẽ
+            được chuyển cho nhân viên khác đang trong ca.
+          </p>
+        </div>
+        <Toggle checked={sh.outsidersSeeAll} onChange={(outsidersSeeAll) => put({ outsidersSeeAll })}>
+          Cho phép nhân viên ngoài danh sách xem tất cả hội thoại.
+        </Toggle>
+        <Toggle checked={sh.unconfiguredVisible} onChange={(unconfiguredVisible) => put({ unconfiguredVisible })}>
+          Cho phép nhân viên xem hội thoại của các page không nằm trong cấu hình nào.
+        </Toggle>
+        <Toggle checked={sh.selfStatus} onChange={(selfStatus) => put({ selfStatus })}>
+          Cho phép nhân viên tự chọn trạng thái Nhận hội thoại/ngừng nhận hội thoại.
+        </Toggle>
+      </div>
+    </>
+  );
+}
+
 function TeamOptions({ s, set }: { s: Settings; set: SetSettings }) {
   const put = (change: Partial<Settings["team"]>) => set((s) => ({ ...s, team: { ...s.team, ...change } }));
   return (
@@ -348,7 +405,7 @@ function Configs({ mode, configs, setConfigs, channels, people }: ConfigProps) {
   const add = (name: string) => {
     setConfigs((all) => [
       ...all,
-      { id: null, mode, name, channels: [], transferEnabled: false, transferStaff: [], members: [], teams: [] },
+      { id: null, mode, name, channels: [], transferEnabled: false, transferStaff: [], members: [], teams: [], shifts: [] },
     ]);
     setOpen(mine.length);
   };
@@ -418,6 +475,12 @@ function Configs({ mode, configs, setConfigs, channels, people }: ConfigProps) {
           </div>
           <p className="mb-4 text-xs text-cyan-800">Khi có page mới, bạn cần chọn thêm page để áp dụng cài đặt chia hội thoại</p>
           {mode === "staff" && <StaffConfig config={current.c} people={people} onChange={(f) => change(current.i, f)} />}
+          {mode === "shift" && (
+            <>
+              <StaffConfig config={current.c} people={people} onChange={(f) => change(current.i, f)} />
+              <ShiftList config={current.c} people={people} onChange={(f) => change(current.i, f)} />
+            </>
+          )}
           {mode === "team" && <TeamConfig config={current.c} people={people} onChange={(f) => change(current.i, f)} />}
           {mode === "manual" && <ManualConfig config={current.c} people={people} onChange={(f) => change(current.i, f)} />}
         </div>
@@ -958,7 +1021,7 @@ function ManualConfig({ config, people, onChange }: { config: AssignmentConfig; 
 // ---------------------------------------------------------------------------------------------------------
 // Small parts
 
-function PersonCell({ p }: { p: Person }) {
+export function PersonCell({ p }: { p: Person }) {
   return (
     <span className="flex min-w-0 items-center gap-3">
       <span className={cn("relative flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white", avatarColor(p.username))}>
@@ -978,7 +1041,7 @@ function PersonCell({ p }: { p: Person }) {
   );
 }
 
-function Switch({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+export function Switch({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
     <button
       type="button"
@@ -1046,7 +1109,7 @@ function Minutes({ value, onChange }: { value: number; onChange: (minutes: numbe
 }
 
 /** "7 : 0", hours and 5-minute steps, as on Vpage. */
-function TimeOfDay({ minutes, onChange }: { minutes: number; onChange: (m: number) => void }) {
+export function TimeOfDay({ minutes, onChange }: { minutes: number; onChange: (m: number) => void }) {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return (

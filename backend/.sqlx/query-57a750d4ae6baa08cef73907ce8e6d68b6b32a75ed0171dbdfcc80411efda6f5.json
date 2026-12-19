@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sm.shift_id, sm.staff_id FROM assignment_shift_members sm\n         JOIN staff s ON s.id = sm.staff_id ORDER BY sm.shift_id, s.display_name, s.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "shift_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_shift_members",
+            "name": "shift_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "staff_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_shift_members",
+            "name": "staff_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "57a750d4ae6baa08cef73907ce8e6d68b6b32a75ed0171dbdfcc80411efda6f5"
+}

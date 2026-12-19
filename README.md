@@ -47,6 +47,8 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 
 **Chia hội thoại** (ADR-028): bật ở **Cài đặt › Chia hội thoại**, tắt sẵn. Ba chế độ như Vpage: theo nhân viên (theo tỷ lệ, chỉ chia cho người đang online và đã bấm "Bắt đầu nhận hội thoại" ở thanh trên), theo nhóm, và thủ công (trưởng nhóm tự chia). Mỗi chế độ có nhiều cấu hình, một page chỉ nằm trong một cấu hình. Khi bật, nhân viên chỉ thấy hội thoại của mình; trưởng nhóm và nhóm quyền có "Xem tất cả hội thoại" thấy hết. Người phụ trách, chia lại và lịch sử chia ở tab **Chia hội thoại** bên phải khung chat; lọc theo người phụ trách bằng nút hình người ở thanh bên.
 
+**Chia theo ca** (chế độ thứ 4, như Vpage): ở **Cài đặt › Chia hội thoại › Chia theo ca**, mỗi cấu hình có danh sách nhân viên (tối đa 50, tỷ lệ như Chia theo nhân viên) và các **ca làm việc**: tên ca, các ngày trong tuần, giờ bắt đầu - kết thúc, nhân viên trong ca. Hội thoại chỉ được chia cho người đang trong ca (và online nếu chọn). Hết ca, hội thoại vẫn ở lại với người đang giữ, trừ khi bật "Chuyển hội thoại cho nhân viên khác nếu… sau N phút" thì chuyển cho người đang trong ca. Ca qua nửa đêm thuộc ngày bắt đầu. Mỗi nhân viên có thể có ngày nghỉ (thêm so với Vpage).
+
 **Tin nháp và âm báo:** chữ, ảnh, file đang soạn được giữ khi chuyển hội thoại, nhưng mất khi tải lại trang. Tin mới ở hội thoại khác có âm báo, bật tắt bằng nút chuông; tên tab hiện số hội thoại chưa đọc.
 
 ## Yêu cầu

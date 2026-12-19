@@ -103,7 +103,9 @@ async fn mine(state: web::Data<AppState>, me: Me) -> HttpResponse {
         "enabled": s.enabled,
         "mode": s.mode,
         // The button "Bắt đầu / Ngừng nhận hội thoại" is shown.
-        "selfStatus": s.enabled && s.mode == "staff" && s.staff.self_status && member,
+        "selfStatus": s.enabled
+            && ((s.mode == "staff" && s.staff.self_status) || (s.mode == "shift" && s.shift.self_status))
+            && member,
         "receiving": receiving,
         "canAssign": me.0.can(assignment::ASSIGN) || (s.enabled && leader),
         // Theo dõi nhân viên (GET /assignment/stats answers).

@@ -716,12 +716,13 @@ pub struct LoginHoursDto {
 pub struct AssignmentSettings {
     /// "Bật tính năng chia hội thoại".
     pub enabled: bool,
-    /// "staff" (Chia theo nhân viên), "team" (Chia theo nhóm) or "manual" (Chia thủ công).
+    /// "staff" (Chia theo nhân viên), "team" (Chia theo nhóm), "shift" (Chia theo ca) or "manual" (Chia thủ công).
     pub mode: String,
     /// "Chỉ chia hội thoại trong khung giờ".
     pub hours: LoginHoursDto,
     pub staff: StaffModeSettings,
     pub team: TeamModeSettings,
+    pub shift: ShiftModeSettings,
     pub manual: ManualModeSettings,
 }
 
@@ -733,6 +734,7 @@ impl Default for AssignmentSettings {
             hours: LoginHoursDto { enabled: false, from: 7 * 60, to: 23 * 60 + 55 },
             staff: StaffModeSettings::default(),
             team: TeamModeSettings::default(),
+            shift: ShiftModeSettings::default(),
             manual: ManualModeSettings::default(),
         }
     }
@@ -791,6 +793,41 @@ pub struct TeamModeSettings {
     pub unconfigured_visible: bool,
 }
 
+/// Chia theo ca: conversations go to those in a shift now (and online, when chosen). When a shift ends, what
+/// someone holds stays with them unless the transfer moves it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShiftModeSettings {
+    /// "Chỉ chia hội thoại cho nhân viên đang online", away after `away_minutes` without using the inbox.
+    pub online_only: bool,
+    pub away_minutes: i32,
+    /// "Chuyển hội thoại cho nhân viên khác nếu hội thoại [Chưa trả lời|Chưa đọc] sau N": to someone in a shift now.
+    pub transfer_enabled: bool,
+    pub transfer_kind: String,
+    pub transfer_minutes: i32,
+    /// "Cho phép nhân viên ngoài danh sách xem tất cả hội thoại".
+    pub outsiders_see_all: bool,
+    /// "Cho phép nhân viên xem hội thoại của các page không nằm trong cấu hình nào".
+    pub unconfigured_visible: bool,
+    /// "Cho phép nhân viên tự chọn trạng thái Nhận hội thoại/ngừng nhận hội thoại".
+    pub self_status: bool,
+}
+
+impl Default for ShiftModeSettings {
+    fn default() -> Self {
+        Self {
+            online_only: true,
+            away_minutes: 30,
+            transfer_enabled: false,
+            transfer_kind: "unreplied".into(),
+            transfer_minutes: 60,
+            outsiders_see_all: false,
+            unconfigured_visible: true,
+            self_status: true,
+        }
+    }
+}
+
 /// Chia thủ công.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -825,6 +862,24 @@ pub struct AssignmentConfigDto {
     /// In list order ('team').
     #[serde(default)]
     pub teams: Vec<AssignmentTeamDto>,
+    /// Ca làm việc, in list order (shift).
+    #[serde(default)]
+    pub shifts: Vec<AssignmentShiftDto>,
+}
+
+/// A "Ca làm việc" of Chia theo ca: on these days of the week (1 = Thứ 2 ... 7 = Chủ nhật), from `from` to `to`
+/// (minutes after midnight, Vietnam time; `to < from` ends the next day), for these staff of the list.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignmentShiftDto {
+    #[serde(default)]
+    pub id: Option<i64>,
+    pub name: String,
+    pub weekdays: Vec<i16>,
+    pub from: i16,
+    pub to: i16,
+    #[serde(default)]
+    pub staff: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -843,6 +898,9 @@ pub struct AssignmentMemberDto {
     /// Ngày cài đặt. Ignored when saving.
     #[serde(default)]
     pub since: Option<DateTime<Utc>>,
+    /// Ngày nghỉ (shift): their shifts starting on these days are skipped.
+    #[serde(default)]
+    pub days_off: Vec<chrono::NaiveDate>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

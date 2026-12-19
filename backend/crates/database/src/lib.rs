@@ -86,6 +86,7 @@ pub mod read;
 pub mod receipts;
 mod rows;
 pub mod search;
+pub mod shifts;
 pub mod staff;
 pub mod testing;
 

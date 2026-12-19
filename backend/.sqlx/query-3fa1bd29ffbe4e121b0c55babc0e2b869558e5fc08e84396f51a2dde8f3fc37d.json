@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE assignment_members SET days_off = $3 WHERE config_id = $1 AND staff_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "DateArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3fa1bd29ffbe4e121b0c55babc0e2b869558e5fc08e84396f51a2dde8f3fc37d"
+}

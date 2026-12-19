@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, config_id, name, weekdays, from_min, to_min FROM assignment_shifts ORDER BY config_id, position, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_shifts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "config_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_shifts",
+            "name": "config_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "assignment_shifts",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "weekdays",
+        "type_info": "Int2Array",
+        "origin": {
+          "Table": {
+            "table": "assignment_shifts",
+            "name": "weekdays"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "from_min",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "assignment_shifts",
+            "name": "from_min"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "to_min",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "assignment_shifts",
+            "name": "to_min"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "69dcfd702726c225016e0e3c441e3667d40894d09c060a9097de2a04358f0b7c"
+}

@@ -471,3 +471,73 @@ async fn stats_count_given_handled_and_moved() {
     assert_eq!(s.staff.iter().map(|r| (r.id, r.assigned)).collect::<Vec<_>>(), [(a, 0)]);
     w.done(&pool).await;
 }
+
+/// A shift of the configuration, all week, from `from` to `to` minutes after midnight (Vietnam time).
+async fn shift(pool: &PgPool, w: &World, from: i32, to: i32, staff: &[i64]) {
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO assignment_shifts (config_id, name, weekdays, from_min, to_min) VALUES ($1, 'Ca', '{1,2,3,4,5,6,7}', $2, $3)
+         RETURNING id",
+    )
+    .bind(w.config)
+    .bind(from.rem_euclid(1440) as i16)
+    .bind(to.rem_euclid(1440) as i16)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO assignment_shift_members (shift_id, staff_id) SELECT $1, * FROM UNNEST($2::int8[])")
+        .bind(id)
+        .bind(staff)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn by_shift_only_those_in_a_shift_get_conversations_and_keep_them_when_it_ends() {
+    let pool = pool().await;
+    let w = World::new(&pool, "shift", &[Some(1), Some(1), Some(1)]).await;
+    let now = assignment::minute_of_day(Utc::now());
+    // A shift running now for 0 and 1; one that is over for 2.
+    shift(&pool, &w, now - 60, now + 60, &[w.id(0), w.id(1)]).await;
+    shift(&pool, &w, now - 180, now - 120, &[w.id(2)]).await;
+    customers(&pool, &w.channel, 6, 0).await;
+    let s = on("shift");
+    assert_eq!(assignment::sweep_config(&pool, &s, w.config).await.unwrap(), 6);
+    assert_eq!((w.count(&pool, 0).await, w.count(&pool, 1).await, w.count(&pool, 2).await), (3, 3, 0));
+
+    // 1 is off today: their shift does not count, but what they hold stays with them (the shift is over for them).
+    let today = (Utc::now() + Duration::hours(7)).date_naive();
+    sqlx::query("UPDATE assignment_members SET days_off = $3 WHERE config_id = $1 AND staff_id = $2")
+        .bind(w.config)
+        .bind(w.id(1))
+        .bind(vec![today])
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(assignment::sweep_config(&pool, &s, w.config).await.unwrap(), 0);
+    assert_eq!(w.count(&pool, 1).await, 3);
+    // New customers go to 0, the only one in a shift.
+    let more: Vec<_> = (0..2).map(|i| envelope(&w.channel, &format!("moi-{i}"), 0)).collect();
+    persist_batch(&pool, &more).await.unwrap();
+    assert_eq!(assignment::sweep_config(&pool, &s, w.config).await.unwrap(), 2);
+    assert_eq!((w.count(&pool, 0).await, w.count(&pool, 1).await), (5, 3));
+
+    // With "Chuyển hội thoại cho nhân viên khác nếu chưa trả lời sau...", those of 1 go to someone in a shift; 0
+    // has nobody else in a shift to give theirs to.
+    let mut transfer = on("shift");
+    transfer.shift.transfer_enabled = true;
+    transfer.shift.transfer_minutes = 1;
+    sqlx::query("UPDATE conversations SET assigned_at = now() - interval '10 minutes', last_message_at = now() - interval '10 minutes' WHERE channel_id = $1")
+        .bind(&w.channel)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(assignment::sweep_config(&pool, &transfer, w.config).await.unwrap(), 3);
+    assert_eq!((w.count(&pool, 0).await, w.count(&pool, 1).await, w.count(&pool, 2).await), (8, 0, 0));
+
+    // 0 goes away while in a shift: as in Chia theo nhân viên, the customers waiting leave them; nobody is there.
+    w.offline(&pool, 0).await;
+    assert_eq!(assignment::sweep_config(&pool, &s, w.config).await.unwrap(), 0, "nobody in a shift and online");
+    w.done(&pool).await;
+}

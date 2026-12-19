@@ -88,5 +88,6 @@ pnpm --filter mtm-web e2e --headed                        # xem trình duyệt c
 | `auth.spec.ts` | Sai mật khẩu bị từ chối; chưa đăng nhập thì về trang đăng nhập rồi quay lại đúng trang; đăng xuất |
 | `chat.spec.ts` | Tin khách hiện ngay (realtime); trả lời đi qua nền tảng giả thành Đã gửi → Đã xem; Shift+Enter; tin bị từ chối hiện "Gửi lỗi" và bỏ qua được; trích dẫn; tin nháp giữ khi đổi hội thoại |
 | `assignment.spec.ts` | Trưởng nhóm chia hội thoại ở tab "Chia hội thoại"; nhân viên chỉ thấy hội thoại được chia; nhân viên không vào được cài đặt chia. Cài đặt cũ được trả lại khi xong |
+| `shifts.spec.ts` | Giám đốc tạo cấu hình Chia theo ca: chọn page, tích nhân viên, thêm "Ca sáng" Thứ 2 - Thứ 6 có nhân viên đó, thêm một ngày nghỉ, lưu; API trả lại đúng ca và ngày nghỉ. Cài đặt cũ được trả lại khi xong |
 
 Test tự tạo tài khoản `e2e-director`, `e2e-agent` và khách có mã ngẫu nhiên, nên chạy được trên DB đang dùng. Trên CI, workflow E2E chạy bộ này trước `run-all.ps1`.

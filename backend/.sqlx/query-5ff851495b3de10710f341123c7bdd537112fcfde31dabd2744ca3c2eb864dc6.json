@@ -1,0 +1,110 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT config_id, staff_id, member, leader, ratio, paused, since, days_off FROM assignment_members\n         ORDER BY config_id, position, staff_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "config_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_members",
+            "name": "config_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "staff_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_members",
+            "name": "staff_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "member",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "assignment_members",
+            "name": "member"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "leader",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "assignment_members",
+            "name": "leader"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "ratio",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "assignment_members",
+            "name": "ratio"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "paused",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "assignment_members",
+            "name": "paused"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "assignment_members",
+            "name": "since"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "days_off",
+        "type_info": "DateArray",
+        "origin": {
+          "Table": {
+            "table": "assignment_members",
+            "name": "days_off"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5ff851495b3de10710f341123c7bdd537112fcfde31dabd2744ca3c2eb864dc6"
+}

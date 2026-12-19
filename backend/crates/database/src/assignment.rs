@@ -12,7 +12,7 @@ use chrono::{DateTime, FixedOffset, TimeZone, Timelike, Utc};
 use contracts::{
     AssignmentConfigDto, AssignmentEventDto, AssignmentMemberDto, AssignmentSettings, AssignmentSetupDto, AssignmentStatDto,
     AssignmentStatsDto,
-    AssignmentTeamDto, ConversationDto, PersonDto, RealtimeEvent, TeamMemberDto,
+    AssignmentShiftDto, AssignmentTeamDto, ConversationDto, PersonDto, RealtimeEvent, TeamMemberDto,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -25,7 +25,7 @@ pub const ASSIGN: &str = "conversation.assign";
 /// Cài đặt > Chia hội thoại.
 pub const SETTINGS: &str = "settings.assignment";
 
-pub const MODES: [&str; 3] = ["staff", "team", "manual"];
+pub const MODES: [&str; 4] = ["staff", "team", "shift", "manual"];
 /// A customer who wrote longer ago than this is not split automatically (Vpage looks at the last 7 days).
 const WAITING_DAYS: i32 = 7;
 /// Conversations handled per configuration and sweep; the next sweep takes the rest.
@@ -37,7 +37,7 @@ const LOCK_SPACE: i32 = 0x4153; // "AS"
 /// Reasons that count toward a share (the ratios).
 const SHARE_REASONS: &[&str] = &["auto", "returning", "reclaim"];
 
-fn vietnam() -> FixedOffset {
+pub(crate) fn vietnam() -> FixedOffset {
     FixedOffset::east_opt(7 * 3600).expect("valid offset")
 }
 
@@ -76,7 +76,7 @@ pub async fn configs(pool: &PgPool) -> Result<Vec<AssignmentConfigDto>, sqlx::Er
     .fetch_all(pool)
     .await?;
     let members = sqlx::query!(
-        "SELECT config_id, staff_id, member, leader, ratio, paused, since FROM assignment_members
+        "SELECT config_id, staff_id, member, leader, ratio, paused, since, days_off FROM assignment_members
          ORDER BY config_id, position, staff_id"
     )
     .fetch_all(pool)
@@ -93,6 +93,33 @@ pub async fn configs(pool: &PgPool) -> Result<Vec<AssignmentConfigDto>, sqlx::Er
     .fetch_all(pool)
     .await?;
 
+    let shifts = sqlx::query!(
+        "SELECT id, config_id, name, weekdays, from_min, to_min FROM assignment_shifts ORDER BY config_id, position, id"
+    )
+    .fetch_all(pool)
+    .await?;
+    let shift_members = sqlx::query!(
+        "SELECT sm.shift_id, sm.staff_id FROM assignment_shift_members sm
+         JOIN staff s ON s.id = sm.staff_id ORDER BY sm.shift_id, s.display_name, s.id"
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut in_shift: HashMap<i64, Vec<i64>> = HashMap::new();
+    for m in shift_members {
+        in_shift.entry(m.shift_id).or_default().push(m.staff_id);
+    }
+    let mut shift_of: HashMap<i64, Vec<AssignmentShiftDto>> = HashMap::new();
+    for r in shifts {
+        shift_of.entry(r.config_id).or_default().push(AssignmentShiftDto {
+            id: Some(r.id),
+            name: r.name,
+            weekdays: r.weekdays,
+            from: r.from_min,
+            to: r.to_min,
+            staff: in_shift.remove(&r.id).unwrap_or_default(),
+        });
+    }
     let mut by_team: HashMap<i64, Vec<TeamMemberDto>> = HashMap::new();
     for m in team_members {
         by_team.entry(m.team_id).or_default().push(TeamMemberDto { staff_id: m.staff_id, leader: m.leader });
@@ -115,6 +142,7 @@ pub async fn configs(pool: &PgPool) -> Result<Vec<AssignmentConfigDto>, sqlx::Er
             ratio: m.ratio,
             paused: m.paused,
             since: Some(m.since),
+            days_off: m.days_off,
         });
     }
     Ok(rows
@@ -128,6 +156,7 @@ pub async fn configs(pool: &PgPool) -> Result<Vec<AssignmentConfigDto>, sqlx::Er
             transfer_staff: r.transfer_staff,
             members: member_of.remove(&r.id).unwrap_or_default(),
             teams: team_of.remove(&r.id).unwrap_or_default(),
+            shifts: shift_of.remove(&r.id).unwrap_or_default(),
         })
         .collect())
 }
@@ -150,14 +179,20 @@ pub fn check(setup: &AssignmentSetupDto, allowed_channels: &[String]) -> Option<
         return Some("Chế độ chia không hợp lệ.".into());
     }
     let kinds = ["unread", "unreplied"];
-    if !kinds.contains(&s.staff.limit_kind.as_str()) || !kinds.contains(&s.staff.transfer_kind.as_str()) {
+    if !kinds.contains(&s.staff.limit_kind.as_str())
+        || !kinds.contains(&s.staff.transfer_kind.as_str())
+        || !kinds.contains(&s.shift.transfer_kind.as_str())
+    {
         return Some("Loại hội thoại không hợp lệ.".into());
     }
     let minutes = |m: i32| (1..=7 * 24 * 60).contains(&m);
     if !(1..=100_000).contains(&s.staff.limit) {
         return Some("Số hội thoại tối đa phải từ 1 đến 100000.".into());
     }
-    if !minutes(s.staff.away_minutes) || !minutes(s.staff.transfer_minutes) || !minutes(s.manual.return_minutes) {
+    if ![s.staff.away_minutes, s.staff.transfer_minutes, s.shift.away_minutes, s.shift.transfer_minutes, s.manual.return_minutes]
+        .into_iter()
+        .all(minutes)
+    {
         return Some("Số phút phải từ 1 đến 7 ngày.".into());
     }
     let h = &s.hours;
@@ -192,6 +227,18 @@ pub fn check(setup: &AssignmentSetupDto, allowed_channels: &[String]) -> Option<
             }
             if !ratio_ok(m.ratio) {
                 return Some("Tỷ lệ phải từ 0 đến 1000.".into());
+            }
+        }
+        if c.mode == "shift" {
+            let listed: Vec<i64> = c.members.iter().filter(|m| m.member).map(|m| m.staff_id).collect();
+            if listed.len() > crate::shifts::MAX_STAFF {
+                return Some(format!("Danh sách nhận hội thoại có tối đa {} nhân viên.", crate::shifts::MAX_STAFF));
+            }
+            if c.members.iter().any(|m| m.days_off.len() > crate::shifts::MAX_DAYS_OFF) {
+                return Some(format!("Mỗi nhân viên có tối đa {} ngày nghỉ.", crate::shifts::MAX_DAYS_OFF));
+            }
+            if let Some(why) = crate::shifts::check(&c.shifts, &listed) {
+                return Some(why);
             }
         }
         for t in &c.teams {
@@ -275,6 +322,7 @@ pub async fn save(pool: &PgPool, setup: &AssignmentSetupDto, allowed_channels: &
         if let Some(why) = save_teams(&mut tx, id, c).await? {
             return Ok(Save::Invalid(why));
         }
+        save_shifts(&mut tx, id, c).await?;
     }
     let event_id = format!("assignment.changed:{}", ulid_like());
     insert_event(&mut tx, &event_id, "assignment.changed", 0, &RealtimeEvent::AssignmentChanged { event_id: event_id.clone() })
@@ -333,10 +381,60 @@ async fn save_members(
     .execute(&mut **tx)
     .await;
     match inserted {
-        Ok(_) => Ok(None),
-        Err(e) if sqlstate(&e).as_deref() == Some("23503") => Ok(Some("Một nhân viên trong danh sách vừa bị xóa. Hãy tải lại trang.".into())),
-        Err(e) => Err(e),
+        Ok(_) => {}
+        Err(e) if sqlstate(&e).as_deref() == Some("23503") => {
+            return Ok(Some("Một nhân viên trong danh sách vừa bị xóa. Hãy tải lại trang.".into()));
+        }
+        Err(e) => return Err(e),
     }
+    // Ngày nghỉ, only in Chia theo ca.
+    for m in rows.iter().filter(|m| c.mode == "shift" && !m.days_off.is_empty()) {
+        let mut days = m.days_off.clone();
+        days.sort_unstable();
+        days.dedup();
+        sqlx::query!(
+            "UPDATE assignment_members SET days_off = $3 WHERE config_id = $1 AND staff_id = $2",
+            config_id,
+            m.staff_id,
+            &days,
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(None)
+}
+
+/// The shifts of a configuration of Chia theo ca, replaced. Its staff are checked to be in its list ([`check`]),
+/// which was just saved.
+async fn save_shifts(tx: &mut Transaction<'_, Postgres>, config_id: i64, c: &AssignmentConfigDto) -> Result<(), sqlx::Error> {
+    sqlx::query!("DELETE FROM assignment_shifts WHERE config_id = $1", config_id).execute(&mut **tx).await?;
+    if c.mode != "shift" {
+        return Ok(());
+    }
+    for (position, sh) in c.shifts.iter().enumerate() {
+        let mut days = sh.weekdays.clone();
+        days.sort_unstable();
+        let id = sqlx::query_scalar!(
+            "INSERT INTO assignment_shifts (config_id, name, weekdays, from_min, to_min, position)
+             VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+            config_id,
+            sh.name.trim(),
+            &days,
+            sh.from,
+            sh.to,
+            position as i32,
+        )
+        .fetch_one(&mut **tx)
+        .await?;
+        sqlx::query!(
+            "INSERT INTO assignment_shift_members (shift_id, staff_id) SELECT $1, * FROM UNNEST($2::int8[])",
+            id,
+            &sh.staff,
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
 }
 
 async fn save_teams(
@@ -465,7 +563,12 @@ pub fn visibility_with(
                 let me = c.members.iter().find(|m| m.staff_id == staff_id);
                 let leader = me.is_some_and(|m| m.leader);
                 let member = me.is_some_and(|m| m.member);
-                leader || (mode == "staff" && !member && s.staff.outsiders_see_all)
+                let outsiders = match mode {
+                    "staff" => s.staff.outsiders_see_all,
+                    "shift" => s.shift.outsiders_see_all,
+                    _ => false,
+                };
+                leader || (!member && outsiders)
             }
         };
         if whole {
@@ -475,6 +578,7 @@ pub fn visibility_with(
     let unconfigured = match s.mode.as_str() {
         "staff" => s.staff.unconfigured_visible,
         "team" => s.team.unconfigured_visible,
+        "shift" => s.shift.unconfigured_visible,
         _ => true,
     };
     if unconfigured {
@@ -570,7 +674,7 @@ pub fn power_with(
     if leader {
         return Power::Any;
     }
-    if s.mode == "staff" && c.transfer_enabled && assignee == Some(staff_id) && c.transfer_staff.contains(&staff_id) {
+    if matches!(s.mode.as_str(), "staff" | "shift") && c.transfer_enabled && assignee == Some(staff_id) && c.transfer_staff.contains(&staff_id) {
         return Power::Transfer(c.transfer_staff.iter().copied().filter(|&id| id != staff_id).collect());
     }
     Power::Nothing
@@ -744,8 +848,10 @@ pub async fn split(
             continue;
         };
         let (target, reason, config) = if to.is_empty() {
-            let Some(cfg) = cfgs.iter().find(|x| x.mode == "staff" && x.channels.contains(&c.channel_id)) else {
-                out.push((id, Err("Page của hội thoại chưa nằm trong cấu hình Chia theo nhân viên nào.".to_string())));
+            // By the ratios of Chia theo ca while it is in use, else of Chia theo nhân viên.
+            let (ratio_mode, mode_name) = if s.mode == "shift" { ("shift", "Chia theo ca") } else { ("staff", "Chia theo nhân viên") };
+            let Some(cfg) = cfgs.iter().find(|x| x.mode == ratio_mode && x.channels.contains(&c.channel_id)) else {
+                out.push((id, Err(format!("Page của hội thoại chưa nằm trong cấu hình {mode_name} nào."))));
                 continue;
             };
             let cfg_id = cfg.id.unwrap_or_default();
@@ -1110,7 +1216,8 @@ pub async fn sweep_config(pool: &PgPool, s: &AssignmentSettings, config_id: i64)
         return Ok(0);
     };
     let changed = match c.mode.as_str() {
-        "staff" => staff_split(&mut tx, s, config_id, &c.channels).await?,
+        "staff" => staff_split(&mut tx, &Rules::staff(s), config_id, &c.channels).await?,
+        "shift" => staff_split(&mut tx, &Rules::shift(s), config_id, &c.channels).await?,
         "team" => team_split(&mut tx, config_id, &c.channels).await?,
         _ => manual_return(&mut tx, s, config_id, &c.channels).await?,
     };
@@ -1152,16 +1259,80 @@ struct Waiting {
     previous: Option<i64>,
 }
 
+/// How Chia theo nhân viên and Chia theo ca split: the same, but for the shifts.
+struct Rules<'a> {
+    by_shift: bool,
+    online_only: bool,
+    away_minutes: i32,
+    self_status: bool,
+    limit: Option<i64>,
+    limit_kind: &'a str,
+    transfer_enabled: bool,
+    transfer_kind: &'a str,
+    transfer_minutes: i32,
+    fallback_all: bool,
+}
+
+impl<'a> Rules<'a> {
+    fn staff(s: &'a AssignmentSettings) -> Self {
+        let st = &s.staff;
+        Self {
+            by_shift: false,
+            online_only: st.online_only,
+            away_minutes: st.away_minutes,
+            self_status: st.self_status,
+            limit: st.limit_enabled.then_some(i64::from(st.limit)),
+            limit_kind: &st.limit_kind,
+            transfer_enabled: st.transfer_enabled,
+            transfer_kind: &st.transfer_kind,
+            transfer_minutes: st.transfer_minutes,
+            fallback_all: st.fallback_all,
+        }
+    }
+
+    fn shift(s: &'a AssignmentSettings) -> Self {
+        let sh = &s.shift;
+        Self {
+            by_shift: true,
+            online_only: sh.online_only,
+            away_minutes: sh.away_minutes,
+            self_status: sh.self_status,
+            limit: None,
+            limit_kind: "unread",
+            transfer_enabled: sh.transfer_enabled,
+            transfer_kind: &sh.transfer_kind,
+            transfer_minutes: sh.transfer_minutes,
+            fallback_all: false,
+        }
+    }
+}
+
+/// The shifts of a configuration, with their staff.
+async fn config_shifts(tx: &mut Transaction<'_, Postgres>, config_id: i64) -> Result<Vec<AssignmentShiftDto>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"SELECT s.id, s.name, s.weekdays, s.from_min, s.to_min,
+                  COALESCE(array_agg(sm.staff_id) FILTER (WHERE sm.staff_id IS NOT NULL), '{}') AS "staff!"
+           FROM assignment_shifts s LEFT JOIN assignment_shift_members sm ON sm.shift_id = s.id
+           WHERE s.config_id = $1 GROUP BY s.id ORDER BY s.position, s.id"#,
+        config_id
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| AssignmentShiftDto { id: Some(r.id), name: r.name, weekdays: r.weekdays, from: r.from_min, to: r.to_min, staff: r.staff })
+        .collect())
+}
+
 async fn staff_split(
     tx: &mut Transaction<'_, Postgres>,
-    s: &AssignmentSettings,
+    st: &Rules<'_>,
     config_id: i64,
     channels: &[String],
 ) -> Result<usize, sqlx::Error> {
-    let st = &s.staff;
     let since = day_start(Utc::now());
     let members = sqlx::query!(
-        r#"SELECT m.staff_id, COALESCE(m.ratio, 0)::int8 AS "ratio!", m.paused,
+        r#"SELECT m.staff_id, COALESCE(m.ratio, 0)::int8 AS "ratio!", m.paused, m.days_off,
                   COALESCE(s.online_until > now() AND s.active_at > now() - make_interval(mins => $2), false) AS "online!",
                   s.receiving, s.locked_at IS NULL AS "unlocked!",
                   staff_in_hours(g.kind, s.login_hours, s.login_from, s.login_to) AS "in_hours!",
@@ -1183,16 +1354,29 @@ async fn staff_split(
     .fetch_all(&mut **tx)
     .await?;
 
-    // Can work now: account open, in its login hours, and (if they choose) receiving.
+    // Chia theo ca: who is in a shift now.
+    let shifts = if st.by_shift { config_shifts(tx, config_id).await? } else { Vec::new() };
+    let now = Utc::now();
+    let on_shift: Vec<bool> =
+        members.iter().map(|m| !st.by_shift || crate::shifts::on_shift(now, &shifts, m.staff_id, &m.days_off)).collect();
+    // Can work now: account open, in its login hours and (if they choose) receiving.
     let base: Vec<bool> = members.iter().map(|m| m.unlocked && m.in_hours && (!st.self_status || m.receiving)).collect();
-    let nobody_online = !members.iter().zip(&base).any(|(m, b)| *b && m.online);
+    let nobody_online = !members.iter().zip(&base).zip(&on_shift).any(|((m, b), on)| *b && *on && m.online);
     let present: Vec<bool> = members
         .iter()
         .zip(&base)
-        .map(|(m, b)| *b && (!st.online_only || m.online || (st.fallback_all && nobody_online)))
+        .zip(&on_shift)
+        .map(|((m, b), on)| *b && *on && (!st.online_only || m.online || (st.fallback_all && nobody_online)))
         .collect();
-    // Those who are not there lose the conversations where a customer is waiting.
-    let gone: Vec<i64> = members.iter().zip(&present).filter(|(_, p)| !**p).map(|(m, _)| m.staff_id).collect();
+    // Those who are not there lose the conversations where a customer is waiting. Not those whose shift is over:
+    // what they hold stays with them, unless the transfer below moves it (as on Vpage).
+    let gone: Vec<i64> = members
+        .iter()
+        .zip(&present)
+        .zip(&on_shift)
+        .filter(|((_, p), on)| !**p && **on)
+        .map(|((m, _), _)| m.staff_id)
+        .collect();
     let staying: HashSet<i64> = members.iter().zip(&present).filter(|(_, p)| **p).map(|(m, _)| m.staff_id).collect();
     let mut candidates: Vec<Candidate> = members
         .iter()
@@ -1200,7 +1384,7 @@ async fn staff_split(
         .filter(|(m, p)| **p && !m.paused && m.ratio > 0)
         .map(|(m, _)| Candidate { staff_id: m.staff_id, ratio: m.ratio, got: m.got, load: m.load })
         .collect();
-    let limit = st.limit_enabled.then_some(i64::from(st.limit));
+    let limit = st.limit;
 
     let waiting = sqlx::query_as!(
         Waiting,
@@ -1374,7 +1558,7 @@ mod tests {
 
     fn setup(mode: &str) -> (AssignmentSettings, Vec<AssignmentConfigDto>) {
         let s = AssignmentSettings { enabled: true, mode: mode.into(), ..Default::default() };
-        let member = |id, leader| AssignmentMemberDto { staff_id: id, member: true, leader, ratio: Some(1), paused: false, since: None };
+        let member = |id, leader| AssignmentMemberDto { staff_id: id, member: true, leader, ratio: Some(1), paused: false, since: None, days_off: Vec::new() };
         let configs = vec![AssignmentConfigDto {
             id: Some(1),
             mode: mode.into(),
@@ -1389,6 +1573,7 @@ mod tests {
                 ratio: Some(1),
                 members: vec![TeamMemberDto { staff_id: 10, leader: false }, TeamMemberDto { staff_id: 12, leader: true }],
             }],
+            shifts: Vec::new(),
         }];
         (s, configs)
     }

@@ -307,8 +307,8 @@ export type PermissionGroup = {
 /** A row of the Phân quyền tab. */
 export type Right = { section: string; key: string; label: string };
 
-/** Chia hội thoại: "staff" = Chia theo nhân viên, "team" = Chia theo nhóm, "manual" = Chia thủ công. */
-export type AssignMode = "staff" | "team" | "manual";
+/** Chia hội thoại: "staff" = Chia theo nhân viên, "team" = Chia theo nhóm, "shift" = Chia theo ca, "manual" = Chia thủ công. */
+export type AssignMode = "staff" | "team" | "shift" | "manual";
 /** "unread" = Chưa đọc, "unreplied" = Chưa trả lời. */
 export type WaitKind = "unread" | "unreplied";
 
@@ -332,6 +332,17 @@ export type AssignmentSettings = {
     selfStatus: boolean;
   };
   team: { outsidersSeeAll: boolean; unconfiguredVisible: boolean };
+  /** Chia theo ca: only those in a shift now; when a shift ends, what someone holds stays with them unless the transfer moves it. */
+  shift: {
+    onlineOnly: boolean;
+    awayMinutes: number;
+    transferEnabled: boolean;
+    transferKind: WaitKind;
+    transferMinutes: number;
+    outsidersSeeAll: boolean;
+    unconfiguredVisible: boolean;
+    selfStatus: boolean;
+  };
   manual: { returnEnabled: boolean; returnMinutes: number };
 };
 
@@ -343,6 +354,18 @@ export type AssignmentMember = {
   ratio: number | null;
   paused: boolean;
   since?: string | null;
+  /** Ngày nghỉ, "2026-12-24" (Chia theo ca): their shifts starting on these days are skipped. */
+  daysOff?: string[];
+};
+
+/** A "Ca làm việc" of Chia theo ca: days 1 = Thứ 2 ... 7 = Chủ nhật; minutes after midnight, Vietnam time; to < from ends the next day. */
+export type AssignmentShift = {
+  id?: number | null;
+  name: string;
+  weekdays: number[];
+  from: number;
+  to: number;
+  staff: number[];
 };
 
 export type AssignmentTeam = {
@@ -362,6 +385,8 @@ export type AssignmentConfig = {
   transferStaff: number[];
   members: AssignmentMember[];
   teams: AssignmentTeam[];
+  /** Ca làm việc ("shift"). */
+  shifts?: AssignmentShift[];
 };
 
 export type AssignmentSetup = { settings: AssignmentSettings; configs: AssignmentConfig[] };

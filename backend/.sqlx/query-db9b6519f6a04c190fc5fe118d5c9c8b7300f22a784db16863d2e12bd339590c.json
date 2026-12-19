@@ -1,0 +1,110 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.staff_id, COALESCE(m.ratio, 0)::int8 AS \"ratio!\", m.paused, m.days_off,\n                  COALESCE(s.online_until > now() AND s.active_at > now() - make_interval(mins => $2), false) AS \"online!\",\n                  s.receiving, s.locked_at IS NULL AS \"unlocked!\",\n                  staff_in_hours(g.kind, s.login_hours, s.login_from, s.login_to) AS \"in_hours!\",\n                  (SELECT count(*) FROM assignment_events e\n                   WHERE e.config_id = m.config_id AND e.to_staff = m.staff_id AND e.reason = ANY($3)\n                     AND e.at >= GREATEST(m.since, $4)) AS \"got!\",\n                  (SELECT count(*) FROM conversations c JOIN messages lm ON lm.id = c.last_message_id\n                   WHERE c.assignee_id = m.staff_id\n                     AND CASE WHEN $5 = 'unread' THEN c.unread_count > 0 ELSE lm.direction = 'inbound' END) AS \"load!\"\n           FROM assignment_members m JOIN staff s ON s.id = m.staff_id JOIN permission_groups g ON g.id = s.group_id\n           WHERE m.config_id = $1 AND m.member\n           ORDER BY m.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "staff_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_members",
+            "name": "staff_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ratio!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "paused",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "assignment_members",
+            "name": "paused"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "days_off",
+        "type_info": "DateArray",
+        "origin": {
+          "Table": {
+            "table": "assignment_members",
+            "name": "days_off"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "online!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "receiving",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "staff",
+            "name": "receiving"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "unlocked!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "in_hours!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "got!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "load!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4",
+        "TextArray",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      false,
+      null,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "db9b6519f6a04c190fc5fe118d5c9c8b7300f22a784db16863d2e12bd339590c"
+}

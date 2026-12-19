@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id, s.name, s.weekdays, s.from_min, s.to_min,\n                  COALESCE(array_agg(sm.staff_id) FILTER (WHERE sm.staff_id IS NOT NULL), '{}') AS \"staff!\"\n           FROM assignment_shifts s LEFT JOIN assignment_shift_members sm ON sm.shift_id = s.id\n           WHERE s.config_id = $1 GROUP BY s.id ORDER BY s.position, s.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_shifts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "assignment_shifts",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "weekdays",
+        "type_info": "Int2Array",
+        "origin": {
+          "Table": {
+            "table": "assignment_shifts",
+            "name": "weekdays"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "from_min",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "assignment_shifts",
+            "name": "from_min"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "to_min",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "assignment_shifts",
+            "name": "to_min"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "staff!",
+        "type_info": "Int8Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "4e6f10760131d8e961f1ab7db4d10a37feb7d40ac75366851890d1fed2f2a721"
+}
