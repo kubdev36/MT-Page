@@ -1,13 +1,14 @@
 //! Images and files, named by media id: on local disk, or in an S3-compatible bucket (ADR-029). On disk, the
 //! API and the worker must share the directory; with a bucket they may run on different machines.
 
-use std::{io, path::PathBuf, pin::Pin, sync::Arc};
+use std::{io, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use common::S3Settings;
 use futures::{Stream, StreamExt, TryStreamExt};
 use object_store::{
-    GetOptions, GetRange, ObjectStore, ObjectStoreExt, aws::AmazonS3Builder, buffered::BufWriter, path::Path,
+    BackoffConfig, ClientConfigKey, ClientOptions, GetOptions, GetRange, ObjectStore, ObjectStoreExt, RetryConfig,
+    aws::AmazonS3Builder, buffered::BufWriter, path::Path,
 };
 use tokio::{
     fs::File,
@@ -35,7 +36,40 @@ pub struct MediaStore {
 #[derive(Debug, Clone)]
 enum Place {
     Disk(PathBuf),
-    Bucket { store: Arc<dyn ObjectStore>, prefix: String },
+    Bucket {
+        /// Everything but sending a file to a browser: each request has a time limit.
+        store: Arc<dyn ObjectStore>,
+        /// Sending a file to a browser, which may read a long video slowly: no limit on the whole request.
+        streaming: Arc<dyn ObjectStore>,
+        prefix: String,
+    },
+}
+
+/// How long the bucket may take. The defaults of the library allow 10 retries over 3 minutes: an agent sending a
+/// picture would wait that long before seeing an error.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// To open a connection.
+    pub connect: Duration,
+    /// A whole request: a 10 MB upload part must fit.
+    pub request: Duration,
+    /// Without a byte while a file is sent to a browser.
+    pub idle: Duration,
+    /// Retries of a failed request (5xx, timeout, connection error), within `retry_window` from the first try.
+    pub retries: usize,
+    pub retry_window: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(5),
+            request: Duration::from_secs(30),
+            idle: Duration::from_secs(30),
+            retries: 3,
+            retry_window: Duration::from_secs(15),
+        }
+    }
 }
 
 impl MediaStore {
@@ -46,17 +80,37 @@ impl MediaStore {
 
     /// In the bucket of `s3`. Nothing is checked here: [`MediaStore::check`] tells whether it can be reached.
     pub fn s3(s3: &S3Settings) -> io::Result<Self> {
-        let mut builder = AmazonS3Builder::new()
-            .with_bucket_name(&s3.bucket)
-            .with_region(&s3.region)
-            .with_access_key_id(&s3.access_key_id)
-            .with_secret_access_key(&s3.secret_access_key)
-            .with_virtual_hosted_style_request(s3.virtual_hosted);
-        if let Some(endpoint) = &s3.endpoint {
-            builder = builder.with_endpoint(endpoint).with_allow_http(endpoint.starts_with("http://"));
-        }
-        let store = builder.build().map_err(io::Error::other)?;
-        Ok(Self { place: Place::Bucket { store: Arc::new(store), prefix: s3.prefix.clone() } })
+        Self::s3_with(s3, Limits::default())
+    }
+
+    pub fn s3_with(s3: &S3Settings, limits: Limits) -> io::Result<Self> {
+        let retry = RetryConfig {
+            backoff: BackoffConfig { init_backoff: Duration::from_millis(200), max_backoff: Duration::from_secs(3), base: 2.0 },
+            max_retries: limits.retries,
+            retry_timeout: limits.retry_window,
+        };
+        let build = |client: ClientOptions| {
+            let mut builder = AmazonS3Builder::new()
+                .with_bucket_name(&s3.bucket)
+                .with_region(&s3.region)
+                .with_access_key_id(&s3.access_key_id)
+                .with_secret_access_key(&s3.secret_access_key)
+                .with_virtual_hosted_style_request(s3.virtual_hosted)
+                .with_retry(retry.clone())
+                .with_client_options(client.with_connect_timeout(limits.connect));
+            if let Some(endpoint) = &s3.endpoint {
+                builder = builder.with_endpoint(endpoint).with_allow_http(endpoint.starts_with("http://"));
+            }
+            builder.build().map(|s| Arc::new(s) as Arc<dyn ObjectStore>).map_err(io::Error::other)
+        };
+        let store = build(ClientOptions::new().with_timeout(limits.request))?;
+        // Only a stalled connection is cut: `idle` resets after every piece read.
+        let streaming = build(
+            ClientOptions::new()
+                .with_timeout_disabled()
+                .with_config(ClientConfigKey::ReadTimeout, format!("{}ms", limits.idle.as_millis())),
+        )?;
+        Ok(Self { place: Place::Bucket { store, streaming, prefix: s3.prefix.clone() } })
     }
 
     /// From `MEDIA_STORE` and the settings that go with it.
@@ -71,7 +125,7 @@ impl MediaStore {
     pub fn describe(&self) -> String {
         match &self.place {
             Place::Disk(dir) => format!("disk {}", dir.display()),
-            Place::Bucket { store, prefix } => format!("{store} prefix '{prefix}'"),
+            Place::Bucket { store, prefix, .. } => format!("{store} prefix '{prefix}'"),
         }
     }
 
@@ -109,12 +163,12 @@ impl MediaStore {
                 Ok(MediaWriter::Disk { file: File::create(&tmp).await?, tmp, path })
             }
             // Sent in parts of 10 MB once it grows past one; the object exists only after the last part.
-            Place::Bucket { store, prefix } => Ok(MediaWriter::Bucket(BufWriter::new(store.clone(), Self::key(prefix, id)?))),
+            Place::Bucket { store, prefix, .. } => Ok(MediaWriter::Bucket(BufWriter::new(store.clone(), Self::key(prefix, id)?))),
         }
     }
 
     pub async fn write(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
-        if let Place::Bucket { store, prefix } = &self.place {
+        if let Place::Bucket { store, prefix, .. } = &self.place {
             store.put(&Self::key(prefix, id)?, Bytes::copy_from_slice(bytes).into()).await.map_err(io::Error::from)?;
             return Ok(());
         }
@@ -131,7 +185,7 @@ impl MediaStore {
     pub async fn read(&self, id: &str) -> io::Result<Vec<u8>> {
         match &self.place {
             Place::Disk(dir) => tokio::fs::read(dir.join(Self::checked(id)?)).await,
-            Place::Bucket { store, prefix } => {
+            Place::Bucket { store, prefix, .. } => {
                 let got = store.get(&Self::key(prefix, id)?).await.map_err(io::Error::from)?;
                 Ok(got.bytes().await.map_err(io::Error::from)?.to_vec())
             }
@@ -146,10 +200,10 @@ impl MediaStore {
                 let size = file.metadata().await?.len();
                 Ok(MediaFile { size, source: Source::Disk(file) })
             }
-            Place::Bucket { store, prefix } => {
+            Place::Bucket { store, streaming, prefix } => {
                 let key = Self::key(prefix, id)?;
                 let size = store.head(&key).await.map_err(io::Error::from)?.size;
-                Ok(MediaFile { size, source: Source::Bucket { store: store.clone(), key } })
+                Ok(MediaFile { size, source: Source::Bucket { store: streaming.clone(), key } })
             }
         }
     }
@@ -157,14 +211,14 @@ impl MediaStore {
     pub async fn remove(&self, id: &str) -> io::Result<()> {
         match &self.place {
             Place::Disk(dir) => tokio::fs::remove_file(dir.join(Self::checked(id)?)).await,
-            Place::Bucket { store, prefix } => store.delete(&Self::key(prefix, id)?).await.map_err(io::Error::from),
+            Place::Bucket { store, prefix, .. } => store.delete(&Self::key(prefix, id)?).await.map_err(io::Error::from),
         }
     }
 
     pub async fn exists(&self, id: &str) -> io::Result<bool> {
         let found = match &self.place {
             Place::Disk(dir) => tokio::fs::metadata(dir.join(Self::checked(id)?)).await.map(|_| ()),
-            Place::Bucket { store, prefix } => store.head(&Self::key(prefix, id)?).await.map(|_| ()).map_err(io::Error::from),
+            Place::Bucket { store, prefix, .. } => store.head(&Self::key(prefix, id)?).await.map(|_| ()).map_err(io::Error::from),
         };
         match found {
             Ok(()) => Ok(true),
@@ -501,7 +555,72 @@ mod tests {
         assert!(!store.describe().contains("mtm-local-secret"));
         behaves_like_a_store(&store).await;
 
-        let wrong = MediaStore::s3(&S3Settings { secret_access_key: "wrong".into(), ..settings }).unwrap();
+        let wrong = MediaStore::s3(&S3Settings { secret_access_key: "wrong".into(), ..settings.clone() }).unwrap();
         assert!(wrong.check().await.is_err(), "a wrong key shows at the start, not at the first picture");
+
+        // A browser reading a large file slowly: past the request limit, the file still comes whole.
+        let quick = Limits { request: Duration::from_millis(500), ..Limits::default() };
+        let store = MediaStore::s3_with(&settings, quick).unwrap();
+        let id = ulid::Ulid::generate().to_string();
+        let big: Vec<u8> = (0..12 * 1024 * 1024).map(|i| (i % 253) as u8).collect();
+        store.write(&id, &big).await.unwrap();
+        let file = store.open(&id).await.unwrap();
+        let size = file.size;
+        let mut stream = file.stream(0, size).await.unwrap();
+        let mut got = Vec::new();
+        while let Some(piece) = stream.next().await {
+            got.extend_from_slice(&piece.unwrap());
+            if got.len() < 1024 * 1024 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        assert_eq!(got.len(), big.len(), "not cut by the request limit");
+        assert!(got == big);
+        store.remove(&id).await.unwrap();
+    }
+
+    /// A bucket that takes the connection but never answers: the error comes within the limits, not after minutes.
+    #[tokio::test]
+    async fn a_silent_bucket_fails_within_the_limits() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        // Accepts and holds every connection, says nothing.
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        let settings = S3Settings {
+            endpoint: Some(endpoint),
+            region: "us-east-1".into(),
+            bucket: "b".into(),
+            access_key_id: "k".into(),
+            secret_access_key: "s".into(),
+            prefix: String::new(),
+            virtual_hosted: false,
+        };
+        let limits = Limits {
+            connect: Duration::from_millis(300),
+            request: Duration::from_millis(300),
+            idle: Duration::from_millis(300),
+            retries: 2,
+            retry_window: Duration::from_secs(2),
+        };
+        let store = MediaStore::s3_with(&settings, limits).unwrap();
+        let started = std::time::Instant::now();
+        assert!(store.write("01ABC", b"x").await.is_err());
+        assert!(store.read("01ABC").await.is_err());
+        assert!(store.check().await.is_err());
+        assert!(started.elapsed() < Duration::from_secs(10), "took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn default_limits_answer_an_agent_in_about_a_minute_at_most() {
+        let l = Limits::default();
+        // The first try, then retries started within the window: each can run for a whole request.
+        let worst = l.retry_window + l.request * 2;
+        assert!(worst <= Duration::from_secs(80), "{worst:?}");
+        assert!(l.retries >= 1 && l.connect < l.request);
     }
 }
