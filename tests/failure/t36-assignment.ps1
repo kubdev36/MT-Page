@@ -13,13 +13,13 @@ $Channel = "oa-test-001"
 
 function Add-Staff([string]$Name) {
     Push-Location $Backend
-    try { $env:MTM_STAFF_PASSWORD = $Password; & "$Bin\mtm-api.exe" staff add $Name "Tester $Name" *> $null; if ($LASTEXITCODE) { throw "cannot add $Name" } }
+    try { $env:MTM_STAFF_PASSWORD = $Password; & $ApiExe staff add $Name "Tester $Name" *> $null; if ($LASTEXITCODE) { throw "cannot add $Name" } }
     finally { Remove-Item env:MTM_STAFF_PASSWORD -ErrorAction SilentlyContinue; Pop-Location }
 }
 function Get-Token([string]$User) {
     $body = Join-Path ([IO.Path]::GetTempPath()) "$run-login.json"
     [IO.File]::WriteAllText($body, (@{ username = $User; password = $Password } | ConvertTo-Json -Compress))
-    $out = curl.exe -q -s -i -X POST -H "Content-Type: application/json" --data-binary "@$body" "$ApiUrl/auth/login"
+    $out = & $Curl -q -s -i -X POST -H "Content-Type: application/json" --data-binary "@$body" "$ApiUrl/auth/login"
     $cookie = $out | Where-Object { $_ -match "^set-cookie: mtm_session=([^;]+)" } | Select-Object -First 1
     if ($cookie -match "mtm_session=([^;]+)") { $Matches[1] } else { throw "cannot sign in as $User" }
 }
@@ -32,7 +32,7 @@ function Invoke-Api([string]$Method, [string]$Path, [string]$Json = $null, [stri
         [IO.File]::WriteAllText($file, $Json)
         $data = @("-H", "Content-Type: application/json", "--data-binary", "@$file")
     }
-    $out = curl.exe @who -s -w "`n%{http_code}" -X $Method @data "$ApiUrl$Path"
+    $out = & $Curl @who -s -w "`n%{http_code}" -X $Method @data "$ApiUrl$Path"
     $lines = @($out)
     @{ Code = $lines[-1]; Body = ($lines[0..($lines.Count - 2)] -join "`n") }
 }

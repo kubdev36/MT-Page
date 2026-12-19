@@ -18,7 +18,7 @@ $vnUrl = "B%C3%A1o%20gi%C3%A1"
 
 function Get-Hash([string]$Url) {
     $file = Join-Path $tmp "download"
-    $code = curl.exe -s -o $file -w "%{http_code}" $Url
+    $code = & $Curl -s -o $file -w "%{http_code}" $Url
     if ($code -ne "200") { return "HTTP $code" }
     (Get-FileHash $file -Algorithm SHA256).Hash
 }
@@ -34,7 +34,7 @@ function Wait-Decided([string]$Like, [int]$Seconds) {
 function Send-Json([string]$Url, $Body) {
     $file = Join-Path $tmp "body.json"
     [IO.File]::WriteAllText($file, ($Body | ConvertTo-Json -Depth 5 -Compress))
-    curl.exe -s -w "\n%{http_code}" -X POST -H "Content-Type: application/json" --data-binary "@$file" $Url
+    & $Curl -s -w "\n%{http_code}" -X POST -H "Content-Type: application/json" --data-binary "@$file" $Url
 }
 function Send-Inbound([string]$Id, [string]$Conv, [string]$Text, $Attachment) {
     (Send-Json "$ApiUrl/webhooks/mock" @{
@@ -45,11 +45,11 @@ function Send-Inbound([string]$Id, [string]$Conv, [string]$Text, $Attachment) {
 }
 function New-PdfFile([string]$Name) {
     $file = Join-Path $tmp $Name
-    do { $code = curl.exe -s -o $file -w "%{http_code}" "$PlatformUrl/files/$run-$Name" } while ($code -ne "200")
+    do { $code = & $Curl -s -o $file -w "%{http_code}" "$PlatformUrl/files/$run-$Name" } while ($code -ne "200")
     $file
 }
 function Send-Upload([string]$File, [string]$UrlName) {
-    $out = curl.exe -s -w "\n%{http_code}" -X POST -H "Expect:" --data-binary "@$File" "$ApiUrl/conversations/$conv/media?type=file&name=$UrlName"
+    $out = & $Curl -s -w "\n%{http_code}" -X POST -H "Expect:" --data-binary "@$File" "$ApiUrl/conversations/$conv/media?type=file&name=$UrlName"
     [pscustomobject]@{ Code = $out[-1]; Id = if ($out[-1] -eq "201") { ($out[0] | ConvertFrom-Json).id } }
 }
 
@@ -78,8 +78,8 @@ try {
         $id, $url = $line -split " "
         if ((Get-Hash "$ApiUrl/media/$id") -eq (Get-Hash $url)) { $same++ }
     }
-    $headers = (curl.exe -s -D - -o NUL "$ApiUrl/media/$firstId") -join "`n"
-    $headStatus = curl.exe -s -I -o NUL -w "%{http_code}" "$ApiUrl/media/$firstId"
+    $headers = (& $Curl -s -D - -o $NullOut "$ApiUrl/media/$firstId") -join "`n"
+    $headStatus = & $Curl -s -I -o $NullOut -w "%{http_code}" "$ApiUrl/media/$firstId"
     $download = $headers -match "(?im)^content-disposition: attachment; filename\*=UTF-8''$vnUrl" -and
         $headers -match "(?im)^content-type: application/octet-stream" -and $headers -notmatch "(?im)^x-evil"
     Write-Host "after recovery: $same/$Count files identical; HEAD -> $headStatus`n$headers"

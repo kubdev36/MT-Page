@@ -29,7 +29,7 @@ function Get-Voice([string]$Id) {
 # "<status> <content type> <size>"; the bytes are in $tmp\$Name.
 function Get-Bytes([string]$Url, [string]$Name, [string]$Range) {
     $extra = if ($Range) { @("-H", "Range: bytes=$Range") } else { @() }
-    curl.exe -s -o (Join-Path $tmp $Name) -w "%{http_code} %{content_type} %{size_download}" @extra $Url
+    & $Curl -s -o (Join-Path $tmp $Name) -w "%{http_code} %{content_type} %{size_download}" @extra $Url
 }
 function Get-Media([string]$Id, [string]$Name) { Get-Bytes "$ApiUrl/media/$((Get-Voice $Id).id)" $Name }
 function Test-Same([string]$A, [string]$B) { (Get-FileHash (Join-Path $tmp $A)).Hash -eq (Get-FileHash (Join-Path $tmp $B)).Hash }
@@ -106,7 +106,7 @@ $refused = @(
     (Send-Attachment "x1" @{ type = "audio" }),
     (Send-Attachment "x2" @{ type = "audio"; url = "file:///etc/passwd" }),
     (Send-Attachment "x3" @{ type = "audio"; url = $voice; description = "x" }),
-    (curl.exe -s -o NUL -w "%{http_code}" -X POST --data-binary "@$(Join-Path $tmp 'sent.amr')" "$ApiUrl/conversations/$((Get-Conversation).id)/media?type=audio")
+    (& $Curl -s -o $NullOut -w "%{http_code}" -X POST --data-binary "@$(Join-Path $tmp 'sent.amr')" "$ApiUrl/conversations/$((Get-Conversation).id)/media?type=audio")
 ) -join ","
 Write-Host "answers: $refused"
 Remove-Item -Recurse -Force $tmp

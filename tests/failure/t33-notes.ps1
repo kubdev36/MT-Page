@@ -35,7 +35,7 @@ try {
     $file = Join-Path $tmp "note.json"
     [IO.File]::WriteAllText($file, (@{ clientNoteId = "$run-a"; content = "call back"; color = "#FEF3C7" } | ConvertTo-Json -Compress))
     $clients = 1..5 | ForEach-Object {
-        Start-Process curl.exe -ArgumentList "-s -o NUL -X POST -H Content-Type:application/json --data-binary `"@$file`" $ApiUrl$notes" -WindowStyle Hidden -PassThru
+        Start-Hidden $Curl "-s -o $NullOut -X POST -H Content-Type:application/json --data-binary `"@$file`" $ApiUrl$notes"
     }
     $clients | Wait-Process -Timeout 30
     Start-Sleep 2
@@ -45,8 +45,8 @@ try {
 
     Write-Step "B. a file in a note"
     $pdf = Join-Path $tmp "a.pdf"
-    do { $code = curl.exe -s -o $pdf -w "%{http_code}" "$PlatformUrl/files/$run-a.pdf" } while ($code -ne "200")
-    $upload = (curl.exe -s -X POST -H "Expect:" --data-binary "@$pdf" "$ApiUrl/conversations/$id/media?type=file&name=a.pdf" | ConvertFrom-Json).id
+    do { $code = & $Curl -s -o $pdf -w "%{http_code}" "$PlatformUrl/files/$run-a.pdf" } while ($code -ne "200")
+    $upload = (& $Curl -s -X POST -H "Expect:" --data-binary "@$pdf" "$ApiUrl/conversations/$id/media?type=file&name=a.pdf" | ConvertFrom-Json).id
     $withFile = Send-Json "Post" $notes @{ clientNoteId = "$run-b"; attachmentIds = @($upload) }
     $reply = (Send-Json "Post" "/conversations/$id/messages" @{ clientMessageId = "$run-r"; content = "x"; attachmentIds = @($upload) }).Status
     $again = (Send-Json "Post" $notes @{ clientNoteId = "$run-c"; content = "x"; attachmentIds = @($upload) }).Status

@@ -34,7 +34,7 @@ $shown = ($items | ForEach-Object { "$($_.content)/$($_.attachments[0].type)" })
 $media = [int](Invoke-Psql "SELECT count(*) FROM media d JOIN messages m ON m.id = d.message_id WHERE m.external_message_id LIKE '$run-%'")
 $phone = Invoke-Psql "SELECT raw_payload #>> '{attachments,0,payload,phone}' FROM messages WHERE external_message_id = '$run-m1'"
 $preview = Invoke-Psql "SELECT message_preview(content, attachments) LIKE '[Tin ch_a h% tr_]' FROM messages WHERE external_message_id = '$run-m2'"
-$served = curl.exe -s -o NUL -w "%{http_code} %{content_type}" "$ApiUrl/media/$($items[2].attachments[0].id)"
+$served = & $Curl -s -o $NullOut -w "%{http_code} %{content_type}" "$ApiUrl/media/$($items[2].attachments[0].id)"
 Write-Host "answers: $answers, gif $gif; shown: $shown; unread=$($conversation.unreadCount) media rows=$media phone=$phone preview=$preview gif served: $served"
 
 Write-Step "C. refused"

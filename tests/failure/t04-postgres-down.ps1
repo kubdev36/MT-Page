@@ -6,15 +6,15 @@ $run = New-RunId "t04"
 Wait-Ready
 
 Write-Step "T04 ${run}: $Count messages @ $Rate/s, stop PG at ${StopAfterSec}s for ${DownSec}s"
-$sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate {
-    param($bin, $dir, $run, $count, $rate)
+$sender = Start-Job -ArgumentList $SimExe, $Backend, $run, $Count, $Rate {
+    param($sim, $dir, $run, $count, $rate)
     Set-Location $dir
-    & "$bin\mtm-sim.exe" send --run $run --count $count --rate $rate --conversations 20 2>&1
+    & $sim send --run $run --count $count --rate $rate --conversations 20 2>&1
 }
 Start-Sleep $StopAfterSec
 docker stop -t 2 mtmpage_poc_pg | Out-Null
 Start-Sleep 2
-$readyDown = curl.exe -s -o NUL -w "%{http_code}" "$ApiUrl/health/ready"
+$readyDown = & $Curl -s -o $NullOut -w "%{http_code}" "$ApiUrl/health/ready"
 Write-Host "PG stopped; /health/ready = $readyDown"
 Start-Sleep ($DownSec - 2)
 docker start mtmpage_poc_pg | Out-Null

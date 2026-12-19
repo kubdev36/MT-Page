@@ -119,21 +119,21 @@ try {
     Start-Zalo
     $ids = foreach ($i in 1..3) {
         $file = Join-Path $tmp "d$i.png"
-        curl.exe -s -o $file "$PlatformUrl/images/$run-d$i.png" | Out-Null
-        (curl.exe -s -X POST --data-binary "@$file" "$ApiUrl/conversations/$conv/media" | ConvertFrom-Json).id
+        & $Curl -s -o $file "$PlatformUrl/images/$run-d$i.png" | Out-Null
+        (& $Curl -s -X POST --data-binary "@$file" "$ApiUrl/conversations/$conv/media" | ConvertFrom-Json).id
     }
     Set-Platform @{ lostResponseRate = 0.4 }
     Send-Json "$ApiUrl/conversations/$conv/messages" @{ clientMessageId = "$run-d"; content = "D $run"; attachmentIds = @($ids) } | Out-Null
     $big = Join-Path $tmp "big.png"
     $bytes = New-Object byte[] (1MB + 1); [byte[]]$head = 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A; $head.CopyTo($bytes, 0)
     [IO.File]::WriteAllBytes($big, $bytes)
-    $bigId = (curl.exe -s -X POST -H "Expect:" --data-binary "@$big" "$ApiUrl/conversations/$conv/media" | ConvertFrom-Json).id
+    $bigId = (& $Curl -s -X POST -H "Expect:" --data-binary "@$big" "$ApiUrl/conversations/$conv/media" | ConvertFrom-Json).id
     Send-Json "$ApiUrl/conversations/$conv/messages" @{ clientMessageId = "$run-e"; content = "E $run"; attachmentIds = @($bigId) } | Out-Null
     Wait-Decided "$run-d" 120; Wait-Decided "$run-e" 30
     $photos = @((Get-Zalo).messages | Where-Object { $_.src -eq 0 })
     $intact = 0
     for ($i = 0; $i -lt [math]::Min(3, $photos.Count); $i++) {
-        $file = Join-Path $tmp "got$i"; curl.exe -s -o $file $photos[$i].imageUrl | Out-Null
+        $file = Join-Path $tmp "got$i"; & $Curl -s -o $file $photos[$i].imageUrl | Out-Null
         if ((Get-FileHash $file).Hash -eq (Get-FileHash (Join-Path $tmp "d$($i + 1).png")).Hash) { $intact++ }
     }
     $captions = ($photos | ForEach-Object { if ($_.text) { "text" } else { "-" } }) -join ","

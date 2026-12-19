@@ -7,26 +7,26 @@ Wait-Ready
 $run = New-RunId "t14"
 Write-Step "T14 ${run}: $Count messages @ $Rate/s, Redis down at ${StopAfterSec}s for ${DownSec}s"
 
-$listener = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, ([int]($Count / $Rate) + 90) {
-    param($bin, $dir, $run, $count, $secs)
+$listener = Start-Job -ArgumentList $SimExe, $Backend, $run, $Count, ([int]($Count / $Rate) + 90) {
+    param($sim, $dir, $run, $count, $secs)
     Set-Location $dir
-    & "$bin\mtm-sim.exe" listen --run $run --expect $count --seconds $secs 2>&1
+    & $sim listen --run $run --expect $count --seconds $secs 2>&1
 }
 Wait-Listener $listener
-$sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate {
-    param($bin, $dir, $run, $count, $rate)
+$sender = Start-Job -ArgumentList $SimExe, $Backend, $run, $Count, $Rate {
+    param($sim, $dir, $run, $count, $rate)
     Set-Location $dir
-    & "$bin\mtm-sim.exe" send --run $run --count $count --rate $rate --conversations 10 2>&1
+    & $sim send --run $run --count $count --rate $rate --conversations 10 2>&1
 }
 Start-Sleep $StopAfterSec
-cmd /c "docker stop -t 1 $Redis 2>&1" | Out-Null
+Invoke-Shell "docker stop -t 1 $Redis 2>&1" | Out-Null
 Write-Host "redis stopped"
 Start-Sleep 2
 # A load balancer must keep sending webhooks to this API: readiness must not depend on Redis.
-$readyWhileDown = curl.exe -s -o NUL -w "%{http_code}" "$ApiUrl/health/ready"
+$readyWhileDown = & $Curl -s -o $NullOut -w "%{http_code}" "$ApiUrl/health/ready"
 Write-Host "/health/ready while Redis is down: $readyWhileDown (expect 200)"
 Start-Sleep ([Math]::Max(0, $DownSec - 2))
-cmd /c "docker start $Redis 2>&1" | Out-Null
+Invoke-Shell "docker start $Redis 2>&1" | Out-Null
 Write-Host "redis started again"
 
 $send = ((Receive-Job $sender -Wait -AutoRemoveJob) | ForEach-Object { "$_" }) -join "`n"

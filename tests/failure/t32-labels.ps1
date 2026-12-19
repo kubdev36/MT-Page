@@ -51,7 +51,7 @@ try {
     $x, $y = "x", "y" | ForEach-Object { [long](Invoke-Psql "SELECT id FROM conversations WHERE external_conversation_id = '$run-$_'") }
 
     Write-Step "A ${run}: five at once"
-    $clients = 1..5 | ForEach-Object { Start-Process curl.exe -ArgumentList "-s -o NUL -X PUT $ApiUrl/conversations/$x/labels/$a" -WindowStyle Hidden -PassThru }
+    $clients = 1..5 | ForEach-Object { Start-Hidden $Curl "-s -o $NullOut -X PUT $ApiUrl/conversations/$x/labels/$a" }
     $clients | Wait-Process -Timeout 30
     Start-Sleep 2
     $row = Invoke-Psql "SELECT label_ids::text || '/' || labels_version FROM conversations WHERE id = $x"

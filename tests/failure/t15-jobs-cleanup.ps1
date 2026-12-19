@@ -48,7 +48,7 @@ Write-Host "cleanup rounds: $($rounds.Count), jobs deleted: $deleted, max batche
 
 Write-Step "replay the same $Count messages (their idempotency keys were deleted with the jobs)"
 Push-Location $Backend
-$replay = (& "$Bin\mtm-sim.exe" send --run $run --count $Count --rate 200 --conversations 10 2>&1 | ForEach-Object { "$_" }) -join "`n"
+$replay = (& $SimExe send --run $run --count $Count --rate 200 --conversations 10 2>&1 | ForEach-Object { "$_" }) -join "`n"
 Pop-Location
 Write-Host $replay
 $newOnReplay = [int]([regex]::Match($replay, "200 new=(\d+)").Groups[1].Value)

@@ -1,0 +1,60 @@
+# End-to-end tests (tests/run-all.ps1) against the real stack: docker compose (PostgreSQL, Redis, MinIO), the release
+# build of the API, the worker and the mock platform, as on a developer machine. The same scripts run on Windows.
+# Push and pull request: the core set (about 8 min of tests). Every night and by hand: every test.
+name: E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 19 * * *" # 02:00 in Vietnam
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Which tests"
+        type: choice
+        options: [all, core]
+        default: all
+
+concurrency:
+  group: e2e-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      SQLX_OFFLINE: "true"
+      CARGO_TERM_COLOR: always
+      SUITE: ${{ github.event_name == 'workflow_dispatch' && inputs.suite || (github.event_name == 'schedule' && 'all' || 'core') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+          key: release
+      - name: ffmpeg (voice messages, T28)
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+      - name: Build (release)
+        working-directory: backend
+        run: cargo build --release --workspace --locked
+      # One step: the API, the worker and the mock platform run in the background until the tests are done.
+      - name: Start the stack and run the tests (${{ env.SUITE }})
+        shell: pwsh
+        run: |
+          ./scripts/start-all.ps1 -NoBuild -NoStickers
+          ./tests/run-all.ps1 -Only $env:SUITE
+          exit $LASTEXITCODE
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs-${{ env.SUITE }}
+          path: |
+            backend/logs/
+            backend/runs/
+          retention-days: 7
+          if-no-files-found: ignore

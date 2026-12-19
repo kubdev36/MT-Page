@@ -27,7 +27,7 @@ function Get-Video([string]$Id) {
 # "<status> <content type> <size>"; the bytes are in $tmp\$Name.
 function Get-Bytes([string]$Url, [string]$Name, [string]$Range) {
     $extra = if ($Range) { @("-H", "Range: bytes=$Range") } else { @() }
-    curl.exe -s -o (Join-Path $tmp $Name) -w "%{http_code} %{content_type} %{size_download}" @extra $Url
+    & $Curl -s -o (Join-Path $tmp $Name) -w "%{http_code} %{content_type} %{size_download}" @extra $Url
 }
 function Get-Hash([string]$Name) { (Get-FileHash (Join-Path $tmp $Name) -Algorithm SHA256).Hash }
 function Set-Platform-Errors($Down, $Rate) { Set-Platform @{ down = $Down; failRate = $Rate; lostResponseRate = 0 } }
@@ -86,7 +86,7 @@ $refused = @(
     (Send-Attachment "x1" @{ type = "video" }),
     (Send-Attachment "x2" @{ type = "video"; url = "file:///etc/passwd" }),
     (Send-Attachment "x3" @{ type = "video"; url = $clip; coordinates = @{ latitude = 1; longitude = 1 } }),
-    (curl.exe -s -o NUL -w "%{http_code}" -X POST --data-binary "@$(Join-Path $tmp 'sent.mp4')" "$ApiUrl/conversations/$((Get-Conversation).id)/media?type=video")
+    (& $Curl -s -o $NullOut -w "%{http_code}" -X POST --data-binary "@$(Join-Path $tmp 'sent.mp4')" "$ApiUrl/conversations/$((Get-Conversation).id)/media?type=video")
 ) -join ","
 Write-Host "answers: $refused"
 $hashes = ((Get-Hash "got.mp4") -eq (Get-Hash "sent.mp4")) -and ((Get-Hash "got.png") -eq (Get-Hash "sent.png"))

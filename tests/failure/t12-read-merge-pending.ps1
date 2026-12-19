@@ -20,7 +20,7 @@ function Get-RunView {
         Persisted     = @($msgs.Values | Where-Object { $_ -eq "persisted" }).Count
     }
 }
-function Get-RedisPending { @(cmd /c "docker exec $Redis redis-cli HKEYS mtm:pending 2>&1" | Where-Object { "$_" -like "*:$run-*" }).Count }
+function Get-RedisPending { @(Invoke-Shell "docker exec $Redis redis-cli HKEYS mtm:pending 2>&1" | Where-Object { "$_" -like "*:$run-*" }).Count }
 
 Write-Step "T12 ${run}: worker stopped, send $Count messages over $Conversations new conversations"
 Stop-Worker

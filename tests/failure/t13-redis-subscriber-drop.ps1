@@ -7,19 +7,19 @@ Wait-Ready
 $run = New-RunId "t13"
 Write-Step "T13 ${run}: $Count messages @ $Rate/s, kill the API Redis subscription at ${KillAfterSec}s"
 
-$listener = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, ([int]($Count / $Rate) + 60) {
-    param($bin, $dir, $run, $count, $secs)
+$listener = Start-Job -ArgumentList $SimExe, $Backend, $run, $Count, ([int]($Count / $Rate) + 60) {
+    param($sim, $dir, $run, $count, $secs)
     Set-Location $dir
-    & "$bin\mtm-sim.exe" listen --run $run --expect $count --seconds $secs 2>&1
+    & $sim listen --run $run --expect $count --seconds $secs 2>&1
 }
 Wait-Listener $listener
-$sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate {
-    param($bin, $dir, $run, $count, $rate)
+$sender = Start-Job -ArgumentList $SimExe, $Backend, $run, $Count, $Rate {
+    param($sim, $dir, $run, $count, $rate)
     Set-Location $dir
-    & "$bin\mtm-sim.exe" send --run $run --count $count --rate $rate --conversations 10 2>&1
+    & $sim send --run $run --count $count --rate $rate --conversations 10 2>&1
 }
 Start-Sleep $KillAfterSec
-$killed = cmd /c "docker exec $Redis redis-cli CLIENT KILL TYPE pubsub 2>&1"
+$killed = Invoke-Shell "docker exec $Redis redis-cli CLIENT KILL TYPE pubsub 2>&1"
 Write-Host "redis: killed $killed pubsub connection(s)"
 
 Receive-Job $sender -Wait -AutoRemoveJob | Out-Host
