@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE assignment_teams SET name = $3, ratio = $4, position = $5 WHERE id = $1 AND config_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "89ede27cfe5b119668a6894f43fd8a43b411510c258924b023de1b111790a1b1"
+}

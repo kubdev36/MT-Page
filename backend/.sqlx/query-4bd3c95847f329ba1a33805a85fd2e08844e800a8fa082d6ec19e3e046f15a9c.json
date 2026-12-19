@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE staff SET online_until = now() + make_interval(secs => $3),\n             active_at = CASE WHEN $2 OR active_at IS NULL THEN now() ELSE active_at END\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4bd3c95847f329ba1a33805a85fd2e08844e800a8fa082d6ec19e3e046f15a9c"
+}

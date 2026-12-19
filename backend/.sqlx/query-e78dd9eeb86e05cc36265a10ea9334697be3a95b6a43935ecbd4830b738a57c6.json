@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FILTER (WHERE f.first >= $1) AS \"new!\", count(*) FILTER (WHERE f.first < $1) AS \"old!\"\n           FROM (SELECT DISTINCT e.conversation_id\n                 FROM assignment_events e JOIN conversations c ON c.id = e.conversation_id\n                 WHERE (e.to_staff IS NOT NULL OR e.to_team IS NOT NULL) AND e.at >= $1 AND e.at < $2\n                   AND ($3 OR c.channel_id = ANY($4))) d\n           CROSS JOIN LATERAL (SELECT min(m.sent_at) AS first FROM messages m\n                               WHERE m.conversation_id = d.conversation_id AND m.direction = 'inbound') f",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "new!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "old!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "Bool",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "e78dd9eeb86e05cc36265a10ea9334697be3a95b6a43935ecbd4830b738a57c6"
+}

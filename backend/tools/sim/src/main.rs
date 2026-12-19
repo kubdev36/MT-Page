@@ -6,6 +6,7 @@ mod platform;
 mod png;
 mod replies;
 mod send;
+mod session;
 mod stages;
 mod verify;
 mod zalo;
@@ -16,7 +17,12 @@ use clap::{Parser, Subcommand};
 #[command(name = "mtm-sim")]
 struct Cli {
     /// API base URL. From the environment too, so that every script reaches the stack under test.
-    #[arg(long, global = true, env = "MTM_API", default_value = "http://127.0.0.1:3001")]
+    #[arg(
+        long,
+        global = true,
+        env = "MTM_API",
+        default_value = "http://127.0.0.1:3001"
+    )]
     api: String,
     #[command(subcommand)]
     cmd: Cmd,

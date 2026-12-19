@@ -58,7 +58,7 @@ export async function sendReply(
   clientMessageId: string = crypto.randomUUID(),
 ) {
   if (files.length > 0) unsentFiles.set(clientMessageId, files);
-  const local = localReply(conversation, clientMessageId, content, stickerId, quote);
+  const local = { ...localReply(conversation, clientMessageId, content, stickerId, quote), staffId: qc.getQueryData<{ id: number }>(["me"])?.id };
   setUnsaved(local.messageKey, { conversation, message: local });
 
   const turn = (queues.get(conversation.id) ?? Promise.resolve()).then(() =>

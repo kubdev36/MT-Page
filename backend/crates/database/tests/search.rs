@@ -93,7 +93,7 @@ async fn an_undelivered_reply_asks_for_attention_until_it_is_dealt_with() {
         m.delivery.unwrap()
     };
 
-    let reply = NewReply { client_message_id: "r1", content: "dạ", attachments: &[], quote: None, trace_id: "t" };
+    let reply = NewReply { client_message_id: "r1", content: "dạ", attachments: &[], quote: None, trace_id: "t", staff_id: None };
     let CreateReply::Created(m) = create_reply(&pool, &scope, conversation.id, &reply).await.unwrap() else { panic!() };
     let id = m.id.unwrap();
     let fail = async || {

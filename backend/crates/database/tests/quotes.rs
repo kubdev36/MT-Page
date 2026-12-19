@@ -63,7 +63,7 @@ async fn a_quote_is_found_in_both_directions_and_whatever_the_order() {
     assert_eq!(quoted(&find(a, "a4").await), None, "a message of another conversation must not be shown");
 
     let reply = async |client_id: &str, quote: Option<i64>| {
-        let reply = NewReply { client_message_id: client_id, content: "dạ", attachments: &[], quote, trace_id: "t" };
+        let reply = NewReply { client_message_id: client_id, content: "dạ", attachments: &[], quote, trace_id: "t", staff_id: None };
         create_reply(&pool, &scope, a, &reply).await.unwrap()
     };
     let CreateReply::Created(first) = reply("cm-000001", a1.id).await else { panic!("not created") };

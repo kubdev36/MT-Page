@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id, COALESCE(t.ratio, 0)::int8 AS \"ratio!\",\n                  (SELECT count(*) FROM assignment_events e\n                   WHERE e.config_id = t.config_id AND e.to_team = t.id AND e.reason = ANY($2) AND e.at >= $3) AS \"got!\"\n           FROM assignment_teams t WHERE t.config_id = $1 ORDER BY t.position, t.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ratio!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "got!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "4db294d6dbab090275b5c684608624c8ced0f09871509e809397f0ace8f21962"
+}

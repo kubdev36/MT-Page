@@ -66,6 +66,7 @@ import {
   useQuickGroups,
   useQuickMessages,
 } from "@/lib/quick";
+import { useCan, useMe } from "@/lib/me";
 import {
   confirmSent,
   dismissReply,
@@ -73,6 +74,8 @@ import {
   sendReply,
 } from "@/lib/replies";
 import { Avatar } from "./Avatar";
+import { StaffAvatar } from "./StaffAvatar";
+import { usePeople } from "@/lib/assignment";
 import { LabelBar } from "./LabelBar";
 import { LinkedText } from "./LinkedText";
 import { MessageFiles } from "./MessageFiles";
@@ -117,6 +120,8 @@ export function ChatPanel({
   goTo: { messageKey: string } | null;
 }) {
   const { q, messages } = useMessages(conversation.id);
+  const canReply = useCan("conversation.reply");
+  const canLabel = useCan("conversation.labels");
 
   const [bottom, setBottom] = useState<HTMLDivElement | null>(null);
   const newestKey = messages.at(-1)?.messageKey;
@@ -346,13 +351,19 @@ export function ChatPanel({
         )}
       </div>
 
-      <LabelBar conversation={conversation} />
+      {canLabel && <LabelBar conversation={conversation} />}
 
-      <Composer
-        conversation={conversation}
-        quoting={quoting}
-        onQuoteDone={stopQuoting}
-      />
+      {canReply ? (
+        <Composer
+          conversation={conversation}
+          quoting={quoting}
+          onQuoteDone={stopQuoting}
+        />
+      ) : (
+        <p className="border-t border-slate-200 bg-slate-50 px-4 py-3 text-center text-sm text-zinc-500">
+          Nhóm quyền của bạn chỉ được xem hội thoại, không trả lời được.
+        </p>
+      )}
     </section>
   );
 }
@@ -360,6 +371,7 @@ export function ChatPanel({
 function sameGroup(a: MessageDto, b: MessageDto) {
   return (
     a.direction === b.direction &&
+    a.staffId === b.staffId &&
     Math.abs(new Date(b.sentAt).getTime() - new Date(a.sentAt).getTime()) <
       GROUP_GAP_MS
   );
@@ -388,6 +400,7 @@ function Bubble({
   onOpenQuoted: (messageKey: string) => void;
 }) {
   const qc = useQueryClient();
+  const people = usePeople();
   const inbound = m.direction === "inbound";
   const delivery = m.delivery;
   const failed = delivery?.status === "failed";
@@ -409,13 +422,18 @@ function Bubble({
     : m.state;
   const avatar = (
     <div className="w-8 shrink-0">
-      {last && (
-        <Avatar
-          id={inbound ? conversation.externalCustomerId : "Nhân viên"}
-          size={32}
-          badge={false}
-        />
-      )}
+      {last &&
+        (inbound ? (
+          <Avatar id={conversation.externalCustomerId} size={32} badge={false} />
+        ) : (
+          // Same picture as in the conversation list: who sent it.
+          <StaffAvatar
+            person={m.staffId != null ? people.byId.get(m.staffId) : undefined}
+            id={m.staffId}
+            size={32}
+            hint="Người gửi"
+          />
+        ))}
     </div>
   );
   return (
@@ -738,6 +756,7 @@ function Composer({
     numbers: quickNumbers,
     autoNumbers,
   } = useQuickMessages(quickPage);
+  const me = useMe();
   // Vpage: with the numbers turned off, those without a shortcut are not found by typing.
   const typable = useMemo(
     () =>
@@ -851,7 +870,7 @@ function Composer({
   const insertQuick = (m: QuickMessage) => {
     const fill = (s: string) =>
       fillQuick(s, {
-        staff: "Nhân viên",
+        staff: me?.displayName ?? "Nhân viên",
         customer: conversation.externalCustomerId,
       });
     const content = fill(m.content);

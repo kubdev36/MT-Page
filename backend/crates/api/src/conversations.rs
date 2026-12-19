@@ -1,8 +1,11 @@
 use actix_web::{HttpResponse, get, post, web};
-use database::read::{ConversationCursor, MessageCursor, list_conversations, list_labelled, list_messages, list_shared, list_unlabelled, mark_read};
+use database::read::{
+    AssigneeFilter, ConversationCursor, MessageCursor, list_conversations_for, list_labelled_for, list_messages, list_shared, list_unlabelled_for,
+    mark_read,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::{read_merge, state::AppState};
+use crate::{auth::Me, read_merge, state::AppState};
 
 const DEFAULT_PAGE: i64 = 50;
 const MAX_PAGE: i64 = 200;
@@ -15,12 +18,16 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
 
 /// Inbox header counter. The list is paged, so the client cannot count it from what it has loaded.
 #[get("/conversations/unread-count")]
-async fn unread_count(state: web::Data<AppState>, q: web::Query<ScopeQuery>) -> HttpResponse {
+async fn unread_count(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQuery>) -> HttpResponse {
     let scope = match state.scope(q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
-    match read_merge::unread_conversations(&state.pg, &state.pending, &scope).await {
+    let vis = match state.visibility(&me.0).await {
+        Ok(v) => v,
+        Err(e) => return db_error("conversations.visibility", e),
+    };
+    match read_merge::unread_conversations(&state.pg, &state.pending, &scope, &vis).await {
         Ok(count) => HttpResponse::Ok().json(serde_json::json!({ "count": count })),
         Err(e) => db_error("conversations.unread_count", e),
     }
@@ -28,13 +35,20 @@ async fn unread_count(state: web::Data<AppState>, q: web::Query<ScopeQuery>) -> 
 
 /// Conversations with a reply that did not reach the customer, wherever they are in the paged list.
 #[get("/conversations/undelivered")]
-async fn undelivered(state: web::Data<AppState>, q: web::Query<ScopeQuery>) -> HttpResponse {
+async fn undelivered(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQuery>) -> HttpResponse {
     let scope = match state.scope(q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
+    let vis = match state.visibility(&me.0).await {
+        Ok(v) => v,
+        Err(e) => return db_error("conversations.visibility", e),
+    };
     match common::timing::pg(database::read::undelivered_conversations(&state.pg, &scope, MAX_UNDELIVERED)).await {
-        Ok(items) => HttpResponse::Ok().json(serde_json::json!({ "items": items })),
+        Ok(mut items) => {
+            items.retain(|c| vis.sees_conversation(c));
+            HttpResponse::Ok().json(serde_json::json!({ "items": items }))
+        }
         Err(e) => db_error("conversations.undelivered", e),
     }
 }
@@ -47,7 +61,7 @@ struct SearchQuery {
 
 /// Stored messages only: one that is still pending is found a moment later.
 #[get("/conversations/search")]
-async fn search(state: web::Data<AppState>, q: web::Query<SearchQuery>) -> HttpResponse {
+async fn search(state: web::Data<AppState>, me: Me, q: web::Query<SearchQuery>) -> HttpResponse {
     let scope = match state.scope(q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
@@ -55,8 +69,15 @@ async fn search(state: web::Data<AppState>, q: web::Query<SearchQuery>) -> HttpR
     if q.q.chars().count() > MAX_SEARCH_CHARS {
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": "the text to search for is too long" }));
     }
+    let vis = match state.visibility(&me.0).await {
+        Ok(v) => v,
+        Err(e) => return db_error("conversations.visibility", e),
+    };
     match common::timing::pg(database::search::search(&state.pg, &scope, &q.q)).await {
-        Ok(items) => HttpResponse::Ok().json(serde_json::json!({ "items": items })),
+        Ok(mut items) => {
+            items.retain(|h| vis.sees_conversation(&h.conversation));
+            HttpResponse::Ok().json(serde_json::json!({ "items": items }))
+        }
         Err(e) => db_error("conversations.search", e),
     }
 }
@@ -87,13 +108,34 @@ struct ListQuery {
     limit: Option<i64>,
     /// Label ids separated by commas (any of them), or `none`. Stored conversations only.
     labels: Option<String>,
+    /// "Tìm theo nhân viên được phân công": a staff id, `me`, `team:<id>` or `none` (waiting). Stored conversations only.
+    assignee: Option<String>,
+}
+
+fn assignee_filter(raw: Option<&str>, me: i64) -> Result<AssigneeFilter, ()> {
+    match raw.map(str::trim) {
+        None | Some("") => Ok(AssigneeFilter::Any),
+        Some("none") => Ok(AssigneeFilter::Unassigned),
+        Some("me") => Ok(AssigneeFilter::Staff(me)),
+        Some(raw) => match raw.strip_prefix("team:") {
+            Some(id) => id.parse().map(AssigneeFilter::Team).map_err(|_| ()),
+            None => raw.parse().map(AssigneeFilter::Staff).map_err(|_| ()),
+        },
+    }
 }
 
 #[get("/conversations")]
-async fn conversations(state: web::Data<AppState>, q: web::Query<ListQuery>) -> HttpResponse {
+async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQuery>) -> HttpResponse {
     let scope = match state.scope(q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
+    };
+    let Ok(who) = assignee_filter(q.assignee.as_deref(), me.0.id) else {
+        return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid assignee" }));
+    };
+    let vis = match state.visibility(&me.0).await {
+        Ok(v) => v,
+        Err(e) => return db_error("conversations.visibility", e),
     };
     let before = match q.before.as_deref() {
         None | Some("") => None,
@@ -105,30 +147,31 @@ async fn conversations(state: web::Data<AppState>, q: web::Query<ListQuery>) -> 
     let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     if let Some(labels) = q.labels.as_deref() {
         let page = if labels == "none" {
-            common::timing::pg(list_unlabelled(&state.pg, &scope, before.as_ref(), limit)).await
+            common::timing::pg(list_unlabelled_for(&state.pg, &scope, &vis, who, before.as_ref(), limit)).await
         } else {
             let Ok(ids) = labels.split(',').map(str::parse).collect::<Result<Vec<i64>, _>>() else {
                 return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid labels" }));
             };
-            common::timing::pg(list_labelled(&state.pg, &scope, &ids, before.as_ref(), limit)).await
+            common::timing::pg(list_labelled_for(&state.pg, &scope, &vis, who, &ids, before.as_ref(), limit)).await
         };
         return match page {
             Ok(page) => HttpResponse::Ok().json(Page { items: page.items, next_cursor: page.next_cursor }),
             Err(e) => db_error("conversations.by_label", e),
         };
     }
-    let page = match common::timing::pg(list_conversations(&state.pg, &scope, before.as_ref(), limit)).await {
+    let page = match common::timing::pg(list_conversations_for(&state.pg, &scope, &vis, who, before.as_ref(), limit)).await {
         Ok(page) => page,
         Err(e) => return db_error("conversations.list", e),
     };
     // Pending conversations are the newest, so only the first page gets them. The merge may also pull in a
     // stored conversation from a later page; the client keeps the first copy of each conversation.
+    // Not yet stored means nobody has it yet: only those who see the whole channel get it, and no filter by owner keeps it.
     let items = match before {
-        None => match read_merge::merge_conversations(&state.pg, &state.pending, &scope, page.items).await {
+        None if who == AssigneeFilter::Any => match read_merge::merge_conversations(&state.pg, &state.pending, &vis.whole(&scope), page.items).await {
             Ok(items) => items,
             Err(e) => return db_error("conversations.read_merge", e),
         },
-        Some(_) => page.items,
+        _ => page.items,
     };
     HttpResponse::Ok().json(Page { items, next_cursor: page.next_cursor })
 }

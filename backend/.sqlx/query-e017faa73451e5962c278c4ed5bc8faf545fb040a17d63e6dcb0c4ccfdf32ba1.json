@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE permission_groups SET name = coalesce($2, name), active = coalesce($3, active) WHERE id = $1 AND kind = 'custom'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e017faa73451e5962c278c4ed5bc8faf545fb040a17d63e6dcb0c4ccfdf32ba1"
+}

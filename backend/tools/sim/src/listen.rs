@@ -78,10 +78,12 @@ impl ClientState {
 pub async fn run(api: &str, args: ListenArgs) -> anyhow::Result<()> {
     let ws_url = format!(
         "{}/ws?channels={}",
-        api.replacen("http://", "ws://", 1).replacen("https://", "wss://", 1),
+        api.replacen("http://", "ws://", 1)
+            .replacen("https://", "wss://", 1),
         args.channels
     );
-    let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
+    let cookie = crate::session::login(api).await?;
+    let http = crate::session::client(&cookie, Duration::from_secs(10))?;
     let marker = format!(":{}-", args.run); // messageKey = "<channel>:<run>-<n>"
     let deadline = Instant::now() + Duration::from_secs(args.seconds);
     let mut state = ClientState::default();
@@ -90,8 +92,12 @@ pub async fn run(api: &str, args: ListenArgs) -> anyhow::Result<()> {
     let mut first_ws: HashMap<(String, String), DateTime<Utc>> = HashMap::new();
     let mut disconnected_once = false;
 
-    let (mut socket, _) = tokio_tungstenite::connect_async(ws_url.as_str()).await?;
-    println!("listening on {ws_url} for run={} ({}s)", args.run, args.seconds);
+    let (mut socket, _) =
+        tokio_tungstenite::connect_async(crate::session::ws_request(&ws_url, &cookie)?).await?;
+    println!(
+        "listening on {ws_url} for run={} ({}s)",
+        args.run, args.seconds
+    );
 
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -99,15 +105,29 @@ pub async fn run(api: &str, args: ListenArgs) -> anyhow::Result<()> {
             break;
         }
 
-        if !disconnected_once && args.disconnect_after.is_some_and(|n| state.ws_deliveries >= n) {
+        if !disconnected_once
+            && args
+                .disconnect_after
+                .is_some_and(|n| state.ws_deliveries >= n)
+        {
             disconnected_once = true;
             let _ = socket.close(None).await;
-            println!("T11: disconnected after {} events, offline {}s", state.ws_deliveries, args.offline_secs);
+            println!(
+                "T11: disconnected after {} events, offline {}s",
+                state.ws_deliveries, args.offline_secs
+            );
             tokio::time::sleep(Duration::from_secs(args.offline_secs)).await;
-            socket = tokio_tungstenite::connect_async(ws_url.as_str()).await?.0;
+            socket =
+                tokio_tungstenite::connect_async(crate::session::ws_request(&ws_url, &cookie)?)
+                    .await?
+                    .0;
             let before = state.state.len();
             resync(&http, api, &args, &mut state).await?;
-            println!("T11: reconnected + REST resync: client {} -> {} messages", before, state.state.len());
+            println!(
+                "T11: reconnected + REST resync: client {} -> {} messages",
+                before,
+                state.state.len()
+            );
             continue;
         }
 
@@ -134,16 +154,28 @@ pub async fn run(api: &str, args: ListenArgs) -> anyhow::Result<()> {
             }
             _ => continue,
         };
-        let key = ev["message"]["messageKey"].as_str().unwrap_or_default().to_string();
+        let key = ev["message"]["messageKey"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
         if !key.contains(&marker) {
             continue;
         }
         // Latency = WS receive time - time the API received the webhook (same machine clock).
-        if let Some(received) = ev["message"]["receivedAt"].as_str().and_then(|s| s.parse::<DateTime<Utc>>().ok()) {
+        if let Some(received) = ev["message"]["receivedAt"]
+            .as_str()
+            .and_then(|s| s.parse::<DateTime<Utc>>().ok())
+        {
             let ms = (now - received).num_microseconds().unwrap_or(0) as f64 / 1000.0;
-            if kind == "persisted" { lat_persisted.push(ms) } else { lat_pending.push(ms) }
+            if kind == "persisted" {
+                lat_persisted.push(ms)
+            } else {
+                lat_pending.push(ms)
+            }
         }
-        first_ws.entry((key.clone(), kind.to_string())).or_insert(now);
+        first_ws
+            .entry((key.clone(), kind.to_string()))
+            .or_insert(now);
         state.ws_deliveries += 1;
         if kind == "pending" {
             state.ws_pending += 1;
@@ -182,9 +214,15 @@ pub async fn run(api: &str, args: ListenArgs) -> anyhow::Result<()> {
             v.last().copied().unwrap_or(f64::NAN)
         )
     };
-    line("realtime latency (webhook received -> WS persisted)", &lat_persisted);
+    line(
+        "realtime latency (webhook received -> WS persisted)",
+        &lat_persisted,
+    );
     if !lat_pending.is_empty() {
-        line("pending latency (webhook received -> WS pending)", &lat_pending);
+        line(
+            "pending latency (webhook received -> WS pending)",
+            &lat_pending,
+        );
     }
 
     let accepted_path = run_dir(&args.run).join("accepted.txt");
@@ -196,10 +234,22 @@ pub async fn run(api: &str, args: ListenArgs) -> anyhow::Result<()> {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     if let Ok(text) = std::fs::read_to_string(&accepted_path) {
-        let id_of = |key: &str| key.split_once(':').map(|(_, id)| id.to_string()).unwrap_or_default();
-        let client: BTreeSet<String> =
-            state.state.iter().filter(|(_, s)| *s == "persisted").map(|(k, _)| id_of(k)).collect();
-        let accepted: BTreeSet<String> = text.lines().filter(|l| !l.is_empty()).map(str::to_string).collect();
+        let id_of = |key: &str| {
+            key.split_once(':')
+                .map(|(_, id)| id.to_string())
+                .unwrap_or_default()
+        };
+        let client: BTreeSet<String> = state
+            .state
+            .iter()
+            .filter(|(_, s)| *s == "persisted")
+            .map(|(k, _)| id_of(k))
+            .collect();
+        let accepted: BTreeSet<String> = text
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect();
         let missing: Vec<&String> = accepted.difference(&client).collect();
         println!(
             "client vs accepted: accepted={} client_persisted={} missing={}",
@@ -208,7 +258,10 @@ pub async fn run(api: &str, args: ListenArgs) -> anyhow::Result<()> {
             missing.len()
         );
         if !missing.is_empty() {
-            println!("missing (first 10): {:?}", missing.iter().take(10).collect::<Vec<_>>());
+            println!(
+                "missing (first 10): {:?}",
+                missing.iter().take(10).collect::<Vec<_>>()
+            );
         }
         let ok = missing.is_empty() && state.rest_duplicates == 0;
         println!("RESULT {}", if ok { "PASS" } else { "FAIL" });
@@ -219,7 +272,10 @@ pub async fn run(api: &str, args: ListenArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn write_ws_csv(run: &str, first_ws: &HashMap<(String, String), DateTime<Utc>>) -> anyhow::Result<()> {
+fn write_ws_csv(
+    run: &str,
+    first_ws: &HashMap<(String, String), DateTime<Utc>>,
+) -> anyhow::Result<()> {
     let dir = run_dir(run);
     std::fs::create_dir_all(&dir)?;
     let mut f = std::io::BufWriter::new(std::fs::File::create(dir.join("ws.csv"))?);
@@ -230,7 +286,12 @@ fn write_ws_csv(run: &str, first_ws: &HashMap<(String, String), DateTime<Utc>>) 
 }
 
 /// Reload every conversation of the run over REST (all pages); includes read-merged pending messages.
-async fn resync(http: &reqwest::Client, api: &str, args: &ListenArgs, state: &mut ClientState) -> anyhow::Result<()> {
+async fn resync(
+    http: &reqwest::Client,
+    api: &str,
+    args: &ListenArgs,
+    state: &mut ClientState,
+) -> anyhow::Result<()> {
     state.resyncs += 1;
     let scope = format!("channels={}", args.channels);
     let mut convs = Vec::new();
@@ -241,8 +302,20 @@ async fn resync(http: &reqwest::Client, api: &str, args: &ListenArgs, state: &mu
             url.push_str("&before=");
             url.push_str(&urlencode(c));
         }
-        let page: serde_json::Value = http.get(url).send().await?.error_for_status()?.json().await?;
-        convs.extend(page["items"].as_array().context("conversations.items")?.iter().cloned());
+        let page: serde_json::Value = http
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        convs.extend(
+            page["items"]
+                .as_array()
+                .context("conversations.items")?
+                .iter()
+                .cloned(),
+        );
         match page["nextCursor"].as_str() {
             Some(c) => conv_cursor = Some(c.to_string()),
             None => break,
@@ -255,7 +328,11 @@ async fn resync(http: &reqwest::Client, api: &str, args: &ListenArgs, state: &mu
         if !seen_convs.insert(conv["id"].as_i64()) {
             continue;
         }
-        if !conv["externalConversationId"].as_str().unwrap_or_default().starts_with(&prefix) {
+        if !conv["externalConversationId"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with(&prefix)
+        {
             continue;
         }
         let id = conv["id"].as_i64().context("conversation id")?;
@@ -267,7 +344,13 @@ async fn resync(http: &reqwest::Client, api: &str, args: &ListenArgs, state: &mu
                 url.push_str("&before=");
                 url.push_str(&urlencode(c));
             }
-            let page: serde_json::Value = http.get(url).send().await?.error_for_status()?.json().await?;
+            let page: serde_json::Value = http
+                .get(url)
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
             for m in page["items"].as_array().context("messages.items")? {
                 let key = m["messageKey"].as_str().unwrap_or_default().to_string();
                 if !listed.insert(key.clone()) {
@@ -292,7 +375,9 @@ async fn resync(http: &reqwest::Client, api: &str, args: &ListenArgs, state: &mu
 fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()

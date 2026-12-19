@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT receiving FROM staff WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "receiving",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "staff",
+            "name": "receiving"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3ca2b2bd888e10d6f43fd354e8ae10a88770290f3cff6be48d087aaf1af42517"
+}

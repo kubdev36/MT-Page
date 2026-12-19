@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use contracts::RealtimeEvent;
+use contracts::{Audience, RealtimeEvent};
 use tokio::sync::broadcast;
 
 /// A client slower than this gets `Lagged` and is told to resync.
@@ -12,6 +12,10 @@ const HUB_CAPACITY: usize = 1024;
 pub struct HubMessage {
     /// `None` = for everyone (e.g. resync).
     pub channel_id: Option<String>,
+    /// Who of those who have the channel gets it (Chia hội thoại).
+    pub audience: Audience,
+    /// Cài đặt > Chia hội thoại changed: sockets work out again what their person sees.
+    pub assignment_changed: bool,
     pub json: Arc<str>,
 }
 
@@ -42,6 +46,8 @@ impl Hub {
                 // Err only means no WebSocket is connected.
                 let _ = self.tx.send(HubMessage {
                     channel_id: event.channel_id().map(str::to_string),
+                    audience: event.audience(),
+                    assignment_changed: matches!(event, RealtimeEvent::AssignmentChanged { .. }),
                     json: json.into(),
                 });
             }

@@ -12,7 +12,7 @@ macro_rules! query_messages {
                 + r#"m.id, m.channel_id, m.conversation_id,
                    (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)
                        AS "external_conversation_id!",
-                   m.external_message_id, m.sender_id, m.direction, m.content,
+                   m.external_message_id, m.sender_id, m.staff_id, m.direction, m.content,
                    m.attachments AS "attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>",
                    message_quote(m.conversation_id, m.quoted_id) AS "quote?: sqlx::types::Json<contracts::Quote>",
                    m.sent_at, m.received_at,
@@ -40,7 +40,9 @@ macro_rules! select_conversations {
                     c.last_message_at AS "last_message_at?", c.last_message_external_id AS "last_message_external_id?",
                     message_preview(m.content, m.attachments) AS "last_message_preview?",
                     c.unread_count AS "unread_count!", c.updated_at AS "updated_at!",
-                    c.label_ids AS "label_ids!", c.labels_version AS "labels_version!"
+                    c.label_ids AS "label_ids!", c.labels_version AS "labels_version!",
+                    c.assignee_id AS "assignee_id?", c.team_id AS "team_id?", c.assignment_version AS "assignment_version!",
+                    COALESCE(m.direction = 'outbound', false) AS "last_message_outbound!", c.last_staff_id AS "last_staff_id?"
              FROM conversations c
              JOIN customers cu ON cu.id = c.customer_id
              LEFT JOIN messages m ON m.id = c.last_message_id"#
@@ -60,12 +62,16 @@ macro_rules! update_conversations {
                      (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS "external_customer_id!",
                      c.last_message_at, c.last_message_external_id,
                      (SELECT message_preview(content, attachments) FROM messages WHERE id = c.last_message_id) AS last_message_preview,
-                     c.unread_count, c.updated_at, c.label_ids, c.labels_version"#
+                     c.unread_count, c.updated_at, c.label_ids, c.labels_version,
+                     c.assignee_id, c.team_id, c.assignment_version,
+                     COALESCE((SELECT direction = 'outbound' FROM messages WHERE id = c.last_message_id), false) AS "last_message_outbound!",
+                     c.last_staff_id"#
             $(, $arg)*
         )
     };
 }
 
+pub mod assignment;
 pub mod errors;
 pub mod ingest;
 pub mod ingest_batch;
@@ -74,11 +80,13 @@ pub mod media;
 pub mod notes;
 pub mod outbound;
 pub mod outbox;
+pub mod permission_groups;
 pub mod quick_messages;
 pub mod read;
 pub mod receipts;
 mod rows;
 pub mod search;
+pub mod staff;
 
 use std::time::Duration;
 
@@ -119,7 +127,10 @@ static MIGRATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub async fn run_migrations(pool: &PgPool) -> Result<()> {
     let _guard = MIGRATE_LOCK.lock().await;
-    MIGRATOR.run(pool).await.context("business migrations failed")?;
+    MIGRATOR
+        .run(pool)
+        .await
+        .context("business migrations failed")?;
     tracing::info!(stage = "migrate", "business migrations applied");
     Ok(())
 }
@@ -133,7 +144,8 @@ pub async fn ping(pool: &PgPool, timeout: Duration) -> Result<()> {
 }
 
 pub async fn table_exists(pool: &PgPool, qualified_name: &str) -> Result<bool> {
-    let found: Option<String> =
-        sqlx::query_scalar!("SELECT to_regclass($1)::text", qualified_name).fetch_one(pool).await?;
+    let found: Option<String> = sqlx::query_scalar!("SELECT to_regclass($1)::text", qualified_name)
+        .fetch_one(pool)
+        .await?;
     Ok(found.is_some())
 }

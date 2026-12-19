@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE assignment_settings SET settings = $1, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "541b7323a8fa2e2594c1517673f9d73ecc21e0d058f2d468f8fe04c29c5d2bdb"
+}

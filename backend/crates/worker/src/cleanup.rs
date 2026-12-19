@@ -1,4 +1,5 @@
-//! Periodic cleanup of old Done jobs, dead worker rows and published outbox events (ADR-008);
+//! Periodic cleanup of old Done jobs, dead worker rows and published outbox events (ADR-008),
+//! old login attempts and ended sessions (ADR-027);
 //! apalis never deletes finished jobs. Unpublished events are never touched.
 //! An advisory lock lets one worker process clean per round; the others skip it.
 
@@ -14,7 +15,10 @@ const BATCH_PAUSE: Duration = Duration::from_millis(50);
 
 pub async fn run(pool: PgPool, cfg: AppConfig, mut shutdown: watch::Receiver<bool>) {
     if cfg.jobs_cleanup_interval.is_zero() {
-        tracing::info!(stage = "jobs.cleanup", "disabled (JOBS_CLEANUP_INTERVAL_SECS=0)");
+        tracing::info!(
+            stage = "jobs.cleanup",
+            "disabled (JOBS_CLEANUP_INTERVAL_SECS=0)"
+        );
         return;
     }
     tracing::info!(
@@ -38,13 +42,22 @@ pub async fn run(pool: PgPool, cfg: AppConfig, mut shutdown: watch::Receiver<boo
     }
 }
 
-async fn round(pool: &PgPool, cfg: &AppConfig, shutdown: &watch::Receiver<bool>) -> anyhow::Result<()> {
+async fn round(
+    pool: &PgPool,
+    cfg: &AppConfig,
+    shutdown: &watch::Receiver<bool>,
+) -> anyhow::Result<()> {
     let started = Instant::now();
     let limit = cfg.jobs_cleanup_batch;
-    let Some((jobs, job_batches)) =
-        drain(shutdown, limit, || queue::delete_done_jobs(pool, cfg.jobs_retention, limit)).await?
+    let Some((jobs, job_batches)) = drain(shutdown, limit, || {
+        queue::delete_done_jobs(pool, cfg.jobs_retention, limit)
+    })
+    .await?
     else {
-        tracing::info!(stage = "jobs.cleanup", "another process is cleaning, skip this round");
+        tracing::info!(
+            stage = "jobs.cleanup",
+            "another process is cleaning, skip this round"
+        );
         return Ok(());
     };
     let workers = queue::delete_dead_workers(pool, cfg.jobs_retention).await?;
@@ -57,12 +70,24 @@ async fn round(pool: &PgPool, cfg: &AppConfig, shutdown: &watch::Receiver<bool>)
         .await?
         .unwrap_or((0, 0)) // another process holds the outbox lock: it cleans the outbox this round
     };
+    // Login attempts can be sent by anyone, so they must not pile up (ADR-027). No lock needed:
+    // two workers deleting the same old rows at once only find fewer.
+    let (login_events, login_batches) = drain(shutdown, limit, || async {
+        Ok(Some(
+            database::staff::delete_old_login_events(pool, limit).await?,
+        ))
+    })
+    .await?
+    .unwrap_or((0, 0));
+    let sessions = database::staff::delete_ended_sessions(pool).await?;
     tracing::info!(
         stage = "jobs.cleanup",
         deleted_jobs = jobs,
         deleted_workers = workers,
         deleted_outbox = outbox,
-        batches = job_batches + outbox_batches,
+        deleted_login_events = login_events,
+        deleted_sessions = sessions,
+        batches = job_batches + outbox_batches + login_batches,
         duration_ms = started.elapsed().as_millis() as u64,
         "cleanup round done"
     );
@@ -85,7 +110,11 @@ where
             break;
         }
         let Some(deleted) = delete_batch().await? else {
-            return Ok(if batches == 0 { None } else { Some((total, batches)) });
+            return Ok(if batches == 0 {
+                None
+            } else {
+                Some((total, batches))
+            });
         };
         total += deleted;
         batches += 1;

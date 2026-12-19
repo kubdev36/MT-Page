@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, mode, name, channels, transfer_enabled, transfer_staff FROM assignment_configs\n         ORDER BY mode, position, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_configs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "assignment_configs",
+            "name": "mode"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "assignment_configs",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "channels",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "assignment_configs",
+            "name": "channels"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "transfer_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "assignment_configs",
+            "name": "transfer_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "transfer_staff",
+        "type_info": "Int8Array",
+        "origin": {
+          "Table": {
+            "table": "assignment_configs",
+            "name": "transfer_staff"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "58604ad083b0a82cdd93dccbdd3cd252404d29e1707619bbb2b0c6161ac4a21f"
+}

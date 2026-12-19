@@ -19,7 +19,10 @@ async fn pool() -> PgPool {
 }
 
 fn unique(tag: &str) -> String {
-    format!("it-{tag}-{}", Utc::now().timestamp_nanos_opt().unwrap_or_default())
+    format!(
+        "it-{tag}-{}",
+        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    )
 }
 
 fn label(name: &str, shortcut: Option<&str>) -> LabelInput {
@@ -54,12 +57,22 @@ async fn write(pool: &PgPool, channel: &str, who: &str) {
 }
 
 async fn group(pool: &PgPool, id: i64) -> LabelGroupDto {
-    labels::groups(pool).await.unwrap().into_iter().find(|g| g.id == id).unwrap()
+    labels::groups(pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|g| g.id == id)
+        .unwrap()
 }
 
 fn constraint<T>(result: Result<T, sqlx::Error>) -> String {
-    let Err(e) = result else { panic!("must be refused") };
-    e.as_database_error().and_then(|d| d.constraint()).unwrap_or_default().to_string()
+    let Err(e) = result else {
+        panic!("must be refused")
+    };
+    e.as_database_error()
+        .and_then(|d| d.constraint())
+        .unwrap_or_default()
+        .to_string()
 }
 
 #[tokio::test]
@@ -69,34 +82,78 @@ async fn a_conversation_has_a_label_once_and_keeps_the_history() {
     let (ch, other) = (unique("labels"), unique("labels-other"));
     let (scope, away) = ([ch.clone()], [other.clone()]);
     let g = labels::create_group(&pool, &unique("g")).await.unwrap();
-    assert!(labels::update_group(&pool, g, &unique("g"), &scope).await.unwrap());
-    let a = labels::create_label(&pool, g, &label("A", Some("1"))).await.unwrap().unwrap();
-    let b = labels::create_label(&pool, g, &label("B", Some("2"))).await.unwrap().unwrap();
+    assert!(
+        labels::update_group(&pool, g, &unique("g"), &scope)
+            .await
+            .unwrap()
+    );
+    let a = labels::create_label(&pool, g, &label("A", Some("1")))
+        .await
+        .unwrap()
+        .unwrap();
+    let b = labels::create_label(&pool, g, &label("B", Some("2")))
+        .await
+        .unwrap()
+        .unwrap();
     for who in ["x", "y", "z"] {
         write(&pool, &ch, who).await;
     }
     write(&pool, &other, "x").await;
     let ids = async |r: Result<database::read::ConversationPage, sqlx::Error>| -> Vec<String> {
-        r.unwrap().items.into_iter().map(|c| c.external_customer_id).collect()
+        r.unwrap()
+            .items
+            .into_iter()
+            .map(|c| c.external_customer_id)
+            .collect()
     };
-    let all = list_conversations(&pool, &scope, None, 10).await.unwrap().items;
+    let all = list_conversations(&pool, &scope, None, 10)
+        .await
+        .unwrap()
+        .items;
     let (x, y) = (all[2].id, all[1].id);
 
     // Two agents at once: one change, one line of history.
-    let (r1, r2) = tokio::join!(labels::add_label(&pool, &scope, x, a), labels::add_label(&pool, &scope, x, a));
-    let changed = [r1.unwrap(), r2.unwrap()].iter().filter(|r| matches!(r, LabelChange::Changed(_))).count();
+    let (r1, r2) = tokio::join!(
+        labels::add_label(&pool, &scope, x, a, "Thu Hà"),
+        labels::add_label(&pool, &scope, x, a, "Thu Hà")
+    );
+    let changed = [r1.unwrap(), r2.unwrap()]
+        .iter()
+        .filter(|r| matches!(r, LabelChange::Changed(_)))
+        .count();
     assert_eq!(changed, 1);
     // Different ones at once: both are kept.
-    let (r1, r2) = tokio::join!(labels::add_label(&pool, &scope, y, a), labels::add_label(&pool, &scope, y, b));
-    assert!(matches!((r1.unwrap(), r2.unwrap()), (LabelChange::Changed(_), LabelChange::Changed(_))));
+    let (r1, r2) = tokio::join!(
+        labels::add_label(&pool, &scope, y, a, "Thu Hà"),
+        labels::add_label(&pool, &scope, y, b, "Thu Hà")
+    );
+    assert!(matches!(
+        (r1.unwrap(), r2.unwrap()),
+        (LabelChange::Changed(_), LabelChange::Changed(_))
+    ));
 
-    assert_eq!(ids(list_labelled(&pool, &scope, &[a], None, 10).await).await, ["y", "x"]);
-    assert_eq!(ids(list_labelled(&pool, &scope, &[b], None, 10).await).await, ["y"]);
-    assert_eq!(ids(list_labelled(&pool, &scope, &[a, b], None, 10).await).await, ["y", "x"]);
-    assert_eq!(ids(list_unlabelled(&pool, &scope, None, 10).await).await, ["z"]);
+    assert_eq!(
+        ids(list_labelled(&pool, &scope, &[a], None, 10).await).await,
+        ["y", "x"]
+    );
+    assert_eq!(
+        ids(list_labelled(&pool, &scope, &[b], None, 10).await).await,
+        ["y"]
+    );
+    assert_eq!(
+        ids(list_labelled(&pool, &scope, &[a, b], None, 10).await).await,
+        ["y", "x"]
+    );
+    assert_eq!(
+        ids(list_unlabelled(&pool, &scope, None, 10).await).await,
+        ["z"]
+    );
     let first = list_labelled(&pool, &scope, &[a], None, 1).await.unwrap();
     let cursor = database::read::ConversationCursor::decode(&first.next_cursor.unwrap()).unwrap();
-    assert_eq!(ids(list_labelled(&pool, &scope, &[a], Some(&cursor), 1).await).await, ["x"]);
+    assert_eq!(
+        ids(list_labelled(&pool, &scope, &[a], Some(&cursor), 1).await).await,
+        ["x"]
+    );
 
     // A new message keeps the labels, and its event has them.
     write(&pool, &ch, "x").await;
@@ -107,21 +164,65 @@ async fn a_conversation_has_a_label_once_and_keeps_the_history() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!((&event["labelIds"], &event["labelsVersion"]), (&serde_json::json!([a]), &serde_json::json!(1)));
+    assert_eq!(
+        (&event["labelIds"], &event["labelsVersion"]),
+        (&serde_json::json!([a]), &serde_json::json!(1))
+    );
 
-    assert!(matches!(labels::remove_label(&pool, &scope, x, a).await.unwrap(), LabelChange::Changed(c) if c.label_ids.is_empty()));
-    assert!(matches!(labels::remove_label(&pool, &scope, x, a).await.unwrap(), LabelChange::Unchanged(_)));
-    let history: Vec<_> =
-        labels::history(&pool, &scope, x, 10).await.unwrap().into_iter().map(|e| (e.label_name, e.action)).collect();
-    assert_eq!(history, [("A".to_string(), "removed".to_string()), ("A".to_string(), "added".to_string())]);
+    assert!(
+        matches!(labels::remove_label(&pool, &scope, x, a, "Thu Hà").await.unwrap(), LabelChange::Changed(c) if c.label_ids.is_empty())
+    );
+    assert!(matches!(
+        labels::remove_label(&pool, &scope, x, a, "Thu Hà")
+            .await
+            .unwrap(),
+        LabelChange::Unchanged(_)
+    ));
+    let history: Vec<_> = labels::history(&pool, &scope, x, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.label_name, e.action))
+        .collect();
+    assert_eq!(
+        history,
+        [
+            ("A".to_string(), "removed".to_string()),
+            ("A".to_string(), "added".to_string())
+        ]
+    );
 
     // Out of scope.
-    assert!(matches!(labels::add_label(&pool, &away, x, a).await.unwrap(), LabelChange::ConversationNotFound));
-    assert!(matches!(labels::remove_label(&pool, &away, y, a).await.unwrap(), LabelChange::ConversationNotFound));
-    assert!(labels::history(&pool, &away, x, 10).await.unwrap().is_empty());
+    assert!(matches!(
+        labels::add_label(&pool, &away, x, a, "Thu Hà")
+            .await
+            .unwrap(),
+        LabelChange::ConversationNotFound
+    ));
+    assert!(matches!(
+        labels::remove_label(&pool, &away, y, a, "Thu Hà")
+            .await
+            .unwrap(),
+        LabelChange::ConversationNotFound
+    ));
+    assert!(
+        labels::history(&pool, &away, x, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     // The channel does not use this group.
-    let elsewhere = list_conversations(&pool, &away, None, 1).await.unwrap().items[0].id;
-    assert!(matches!(labels::add_label(&pool, &away, elsewhere, a).await.unwrap(), LabelChange::LabelNotUsable));
+    let elsewhere = list_conversations(&pool, &away, None, 1)
+        .await
+        .unwrap()
+        .items[0]
+        .id;
+    assert!(matches!(
+        labels::add_label(&pool, &away, elsewhere, a, "Thu Hà")
+            .await
+            .unwrap(),
+        LabelChange::LabelNotUsable
+    ));
     labels::delete_group(&pool, g).await.unwrap();
 }
 
@@ -132,25 +233,76 @@ async fn switched_off_stays_and_deleted_goes() {
     let ch = unique("labels-off");
     let scope = [ch.clone()];
     let g = labels::create_group(&pool, &unique("g")).await.unwrap();
-    labels::update_group(&pool, g, &unique("g"), &scope).await.unwrap();
-    let a = labels::create_label(&pool, g, &label("A", None)).await.unwrap().unwrap();
-    let b = labels::create_label(&pool, g, &label("B", None)).await.unwrap().unwrap();
+    labels::update_group(&pool, g, &unique("g"), &scope)
+        .await
+        .unwrap();
+    let a = labels::create_label(&pool, g, &label("A", None))
+        .await
+        .unwrap()
+        .unwrap();
+    let b = labels::create_label(&pool, g, &label("B", None))
+        .await
+        .unwrap()
+        .unwrap();
     write(&pool, &ch, "x").await;
     write(&pool, &ch, "y").await;
-    let all = list_conversations(&pool, &scope, None, 10).await.unwrap().items;
+    let all = list_conversations(&pool, &scope, None, 10)
+        .await
+        .unwrap()
+        .items;
     let (y, x) = (all[0].id, all[1].id);
-    labels::add_label(&pool, &scope, x, a).await.unwrap();
+    labels::add_label(&pool, &scope, x, a, "Thu Hà")
+        .await
+        .unwrap();
 
-    assert!(labels::update_label(&pool, a, &LabelInput { enabled: false, ..label("A", None) }).await.unwrap());
-    assert_eq!(list_labelled(&pool, &scope, &[a], None, 10).await.unwrap().items.len(), 1);
-    assert!(matches!(labels::add_label(&pool, &scope, y, a).await.unwrap(), LabelChange::LabelNotUsable));
+    assert!(
+        labels::update_label(
+            &pool,
+            a,
+            &LabelInput {
+                enabled: false,
+                ..label("A", None)
+            }
+        )
+        .await
+        .unwrap()
+    );
+    assert_eq!(
+        list_labelled(&pool, &scope, &[a], None, 10)
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    assert!(matches!(
+        labels::add_label(&pool, &scope, y, a, "Thu Hà")
+            .await
+            .unwrap(),
+        LabelChange::LabelNotUsable
+    ));
 
     assert_eq!(labels::delete_labels(&pool, &[a]).await.unwrap(), 1);
     // x counts as unlabelled, and the old id goes with its next change.
-    assert_eq!(list_unlabelled(&pool, &scope, None, 10).await.unwrap().items.len(), 2);
-    assert!(matches!(labels::add_label(&pool, &scope, x, b).await.unwrap(), LabelChange::Changed(c) if c.label_ids == [b]));
+    assert_eq!(
+        list_unlabelled(&pool, &scope, None, 10)
+            .await
+            .unwrap()
+            .items
+            .len(),
+        2
+    );
+    assert!(
+        matches!(labels::add_label(&pool, &scope, x, b, "Thu Hà").await.unwrap(), LabelChange::Changed(c) if c.label_ids == [b])
+    );
     labels::delete_group(&pool, g).await.unwrap();
-    assert!(labels::groups(&pool).await.unwrap().iter().all(|x| x.id != g));
+    assert!(
+        labels::groups(&pool)
+            .await
+            .unwrap()
+            .iter()
+            .all(|x| x.id != g)
+    );
 }
 
 #[tokio::test]
@@ -161,32 +313,109 @@ async fn names_shortcuts_and_channels_are_used_once() {
     let (n1, n2) = (unique("G1"), unique("G2"));
     let g1 = labels::create_group(&pool, &n1).await.unwrap();
     let g2 = labels::create_group(&pool, &n2).await.unwrap();
-    assert_eq!(constraint(labels::create_group(&pool, &n1.to_lowercase()).await), "uq_label_groups_name");
+    assert_eq!(
+        constraint(labels::create_group(&pool, &n1.to_lowercase()).await),
+        "uq_label_groups_name"
+    );
 
-    labels::update_group(&pool, g1, &n1, &[c1.clone(), c2.clone()]).await.unwrap();
-    assert_eq!(constraint(labels::update_group(&pool, g2, &n2, std::slice::from_ref(&c2)).await), "uq_label_group_channels");
-    labels::update_group(&pool, g1, &n1, std::slice::from_ref(&c1)).await.unwrap();
-    assert!(labels::update_group(&pool, g2, &n2, std::slice::from_ref(&c2)).await.unwrap());
-    assert_eq!((group(&pool, g1).await.channels, group(&pool, g2).await.channels), (vec![c1], vec![c2]));
+    labels::update_group(&pool, g1, &n1, &[c1.clone(), c2.clone()])
+        .await
+        .unwrap();
+    assert_eq!(
+        constraint(labels::update_group(&pool, g2, &n2, std::slice::from_ref(&c2)).await),
+        "uq_label_group_channels"
+    );
+    labels::update_group(&pool, g1, &n1, std::slice::from_ref(&c1))
+        .await
+        .unwrap();
+    assert!(
+        labels::update_group(&pool, g2, &n2, std::slice::from_ref(&c2))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        (
+            group(&pool, g1).await.channels,
+            group(&pool, g2).await.channels
+        ),
+        (vec![c1], vec![c2])
+    );
 
-    let a = labels::create_label(&pool, g1, &label("Hết hàng", Some("H"))).await.unwrap().unwrap();
-    let b = labels::create_label(&pool, g1, &label("Đã tạo đơn", Some("D"))).await.unwrap().unwrap();
-    let c = labels::create_label(&pool, g1, &label("Khách phá", Some("K"))).await.unwrap().unwrap();
-    assert_eq!(constraint(labels::create_label(&pool, g1, &label("HẾT HÀNG", None)).await), "uq_labels_name");
-    assert_eq!(constraint(labels::create_label(&pool, g1, &label("Khác", Some("H"))).await), "uq_labels_shortcut");
-    assert_eq!(constraint(labels::update_label(&pool, a, &label("Hết hàng", Some("D"))).await), "uq_labels_shortcut");
-    assert_eq!(labels::create_label(&pool, -1, &label("x", None)).await.unwrap(), None);
-    labels::update_label(&pool, c, &LabelInput { position: Some(0), ..label("Khách phá", Some("K")) }).await.unwrap();
-    let order: Vec<_> = group(&pool, g1).await.labels.into_iter().map(|l| l.id).collect();
+    let a = labels::create_label(&pool, g1, &label("Hết hàng", Some("H")))
+        .await
+        .unwrap()
+        .unwrap();
+    let b = labels::create_label(&pool, g1, &label("Đã tạo đơn", Some("D")))
+        .await
+        .unwrap()
+        .unwrap();
+    let c = labels::create_label(&pool, g1, &label("Khách phá", Some("K")))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        constraint(labels::create_label(&pool, g1, &label("HẾT HÀNG", None)).await),
+        "uq_labels_name"
+    );
+    assert_eq!(
+        constraint(labels::create_label(&pool, g1, &label("Khác", Some("H"))).await),
+        "uq_labels_shortcut"
+    );
+    assert_eq!(
+        constraint(labels::update_label(&pool, a, &label("Hết hàng", Some("D"))).await),
+        "uq_labels_shortcut"
+    );
+    assert_eq!(
+        labels::create_label(&pool, -1, &label("x", None))
+            .await
+            .unwrap(),
+        None
+    );
+    labels::update_label(
+        &pool,
+        c,
+        &LabelInput {
+            position: Some(0),
+            ..label("Khách phá", Some("K"))
+        },
+    )
+    .await
+    .unwrap();
+    let order: Vec<_> = group(&pool, g1)
+        .await
+        .labels
+        .into_iter()
+        .map(|l| l.id)
+        .collect();
     assert_eq!(order, [c, a, b]);
 
     // Copies in the same order. A name that is there is not copied, a shortcut that is taken is left out.
-    labels::create_label(&pool, g2, &label("hết hàng", Some("K"))).await.unwrap();
-    assert_eq!(labels::copy_labels(&pool, &[a, b, c], g2).await.unwrap(), Some(2));
-    let copied: Vec<_> = group(&pool, g2).await.labels.into_iter().map(|l| (l.name, l.shortcut)).collect();
+    labels::create_label(&pool, g2, &label("hết hàng", Some("K")))
+        .await
+        .unwrap();
+    assert_eq!(
+        labels::copy_labels(&pool, &[a, b, c], g2).await.unwrap(),
+        Some(2)
+    );
+    let copied: Vec<_> = group(&pool, g2)
+        .await
+        .labels
+        .into_iter()
+        .map(|l| (l.name, l.shortcut))
+        .collect();
     let pair = |name: &str, key: Option<&str>| (name.to_string(), key.map(String::from));
-    assert_eq!(copied, [pair("hết hàng", Some("K")), pair("Khách phá", None), pair("Đã tạo đơn", Some("D"))]);
-    assert_eq!(labels::copy_labels(&pool, &[a, b, c], g2).await.unwrap(), Some(0));
+    assert_eq!(
+        copied,
+        [
+            pair("hết hàng", Some("K")),
+            pair("Khách phá", None),
+            pair("Đã tạo đơn", Some("D"))
+        ]
+    );
+    assert_eq!(
+        labels::copy_labels(&pool, &[a, b, c], g2).await.unwrap(),
+        Some(0)
+    );
     assert_eq!(labels::copy_labels(&pool, &[a], -1).await.unwrap(), None);
     labels::delete_group(&pool, g1).await.unwrap();
     labels::delete_group(&pool, g2).await.unwrap();

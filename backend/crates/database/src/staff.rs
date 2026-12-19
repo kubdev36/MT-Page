@@ -1,0 +1,478 @@
+//! Staff accounts and their sessions (ADR-027). Passwords are hashed by the caller; tokens arrive here as SHA-256.
+
+use chrono::{DateTime, Utc};
+use sqlx::PgPool;
+
+/// A session is dropped after this long without a request...
+pub const SESSION_IDLE_HOURS: i32 = 12;
+/// ...and after this long in any case.
+pub const SESSION_MAX_DAYS: i32 = 7;
+
+#[derive(Debug, Clone)]
+pub struct Staff {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub role: Role,
+    /// Keys of database::permission_groups::RIGHTS this account has.
+    pub rights: Vec<String>,
+}
+
+impl Staff {
+    pub fn can(&self, right: &str) -> bool {
+        self.rights.iter().any(|r| r == right)
+    }
+}
+
+/// What an account may do, from the kind of its permission group: 'director' manages staff, anything else
+/// ('agent' and the groups the director makes) does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// "Giám đốc doanh nghiệp": manages staff.
+    Director,
+    /// "Nhân viên trực page".
+    Agent,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Director => "director",
+            Role::Agent => "agent",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Role> {
+        match s {
+            "director" => Some(Role::Director),
+            "agent" | "custom" => Some(Role::Agent),
+            _ => None,
+        }
+    }
+}
+
+pub struct Credentials {
+    pub id: i64,
+    pub display_name: String,
+    pub role: String,
+    pub password_hash: Option<String>,
+    pub locked: bool,
+    /// Inside the allowed login hours now (always for a director or without a limit).
+    pub in_hours: bool,
+    pub login_from: i16,
+    pub login_to: i16,
+}
+
+/// `username` already lowercased.
+pub async fn credentials(
+    pool: &PgPool,
+    username: &str,
+) -> Result<Option<Credentials>, sqlx::Error> {
+    sqlx::query_as!(
+        Credentials,
+        r#"SELECT s.id, s.display_name, g.kind AS role, s.password_hash, s.locked_at IS NOT NULL AS "locked!",
+                  staff_in_hours(g.kind, s.login_hours, s.login_from, s.login_to) AS "in_hours!", s.login_from, s.login_to
+           FROM staff s JOIN permission_groups g ON g.id = s.group_id WHERE s.username = $1"#,
+        username,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Failed attempts in the last `minutes`, for this username and for this address (0 when it is not known).
+pub async fn recent_failures(
+    pool: &PgPool,
+    username: &str,
+    ip: Option<&str>,
+    minutes: i32,
+) -> Result<(i64, i64), sqlx::Error> {
+    let row = sqlx::query!(
+        r#"SELECT
+             count(*) FILTER (WHERE username = $1) AS "by_user!",
+             count(*) FILTER (WHERE ip = $2) AS "by_ip!"
+           FROM login_events
+           WHERE result = 'wrong' AND created_at > now() - make_interval(mins => $3)
+             AND (username = $1 OR ip = $2)"#,
+        username,
+        ip,
+        minutes,
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok((row.by_user, row.by_ip))
+}
+
+/// `ip` None: not known (through a proxy that is not trusted).
+pub async fn record_login(
+    pool: &PgPool,
+    username: &str,
+    staff_id: Option<i64>,
+    ip: Option<&str>,
+    result: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO login_events (username, staff_id, ip, result) VALUES ($1, $2, $3, $4)",
+        username,
+        staff_id,
+        ip,
+        result,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Also clears the sessions that ran out, of anyone.
+pub async fn create_session(
+    pool: &PgPool,
+    staff_id: i64,
+    token_hash: &[u8],
+    ip: Option<&str>,
+    user_agent: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query!(
+        "DELETE FROM staff_sessions WHERE expires_at < now() OR last_seen_at < now() - make_interval(hours => $1)",
+        SESSION_IDLE_HOURS,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO staff_sessions (token_hash, staff_id, expires_at, ip, user_agent)
+         VALUES ($1, $2, now() + make_interval(days => $3), $4, $5)",
+        token_hash,
+        staff_id,
+        SESSION_MAX_DAYS,
+        ip,
+        user_agent,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "UPDATE staff SET last_seen_at = now() WHERE id = $1",
+        staff_id
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+/// Login attempts are kept this long, for looking into who tried what.
+pub const LOGIN_EVENTS_KEEP_DAYS: i32 = 30;
+
+/// One batch of attempts older than [`LOGIN_EVENTS_KEEP_DAYS`]; the caller repeats while a full batch went.
+pub async fn delete_old_login_events(pool: &PgPool, limit: i64) -> Result<u64, sqlx::Error> {
+    // By id: it grows with created_at and has an index.
+    Ok(sqlx::query!(
+        "DELETE FROM login_events WHERE id IN (
+           SELECT id FROM login_events WHERE created_at < now() - make_interval(days => $1) ORDER BY id LIMIT $2)",
+        LOGIN_EVENTS_KEEP_DAYS,
+        limit,
+    )
+    .execute(pool)
+    .await?
+    .rows_affected())
+}
+
+/// Sessions that ran out. Logins clear them too, but there may be no login for a long time.
+pub async fn delete_ended_sessions(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query!(
+        "DELETE FROM staff_sessions WHERE expires_at < now() OR last_seen_at < now() - make_interval(hours => $1)",
+        SESSION_IDLE_HOURS,
+    )
+    .execute(pool)
+    .await?
+    .rows_affected())
+}
+
+pub struct Session {
+    pub staff: Staff,
+    pub last_seen_at: DateTime<Utc>,
+}
+
+/// None: unknown, run out, the account is locked, or outside its login hours.
+pub async fn session(pool: &PgPool, token_hash: &[u8]) -> Result<Option<Session>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"SELECT st.id, st.username, st.display_name, g.kind AS role, s.last_seen_at,
+                ARRAY(SELECT r."right" FROM permission_group_rights r WHERE r.group_id = g.id) AS "rights!"
+         FROM staff_sessions s JOIN staff st ON st.id = s.staff_id JOIN permission_groups g ON g.id = st.group_id
+         WHERE s.token_hash = $1 AND s.expires_at > now()
+           AND s.last_seen_at > now() - make_interval(hours => $2) AND st.locked_at IS NULL
+           AND staff_in_hours(g.kind, st.login_hours, st.login_from, st.login_to)"#,
+        token_hash,
+        SESSION_IDLE_HOURS,
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| Session {
+        staff: Staff {
+            id: r.id,
+            username: r.username,
+            display_name: r.display_name,
+            role: Role::parse(&r.role).unwrap_or(Role::Agent),
+            rights: crate::permission_groups::rights_of(&r.role, r.rights),
+        },
+        last_seen_at: r.last_seen_at,
+    }))
+}
+
+/// Keeps the session alive; the caller does it at most once a minute.
+pub async fn touch(pool: &PgPool, token_hash: &[u8], staff_id: i64) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query!(
+        "UPDATE staff_sessions SET last_seen_at = now() WHERE token_hash = $1",
+        token_hash
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "UPDATE staff SET last_seen_at = now() WHERE id = $1",
+        staff_id
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+/// The staff member (id, username) whose session it was, if there was one. Also a session that ran out.
+pub async fn end_session(
+    pool: &PgPool,
+    token_hash: &[u8],
+) -> Result<Option<(i64, String)>, sqlx::Error> {
+    let row = sqlx::query!(
+        "WITH gone AS (DELETE FROM staff_sessions WHERE token_hash = $1 RETURNING staff_id)
+         SELECT st.id, st.username FROM gone JOIN staff st ON st.id = gone.staff_id",
+        token_hash,
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| (r.id, r.username)))
+}
+
+pub enum AddStaff {
+    Added(i64),
+    UsernameTaken,
+    /// No such group, or it is stopped.
+    NoGroup,
+}
+
+/// The group a new or moved account goes to.
+#[derive(Debug, Clone, Copy)]
+pub enum GroupRef {
+    /// The built-in group of this kind.
+    BuiltIn(Role),
+    Id(i64),
+}
+
+impl GroupRef {
+    fn parts(self) -> (Option<i64>, Option<&'static str>) {
+        match self {
+            GroupRef::BuiltIn(r) => (None, Some(r.as_str())),
+            GroupRef::Id(id) => (Some(id), None),
+        }
+    }
+}
+
+pub async fn add(
+    pool: &PgPool,
+    username: &str,
+    display_name: &str,
+    password_hash: &str,
+    group: GroupRef,
+) -> Result<AddStaff, sqlx::Error> {
+    let (gid, kind) = group.parts();
+    let Some(group_id) = sqlx::query_scalar!(
+        "SELECT id FROM permission_groups WHERE active AND (id = $1 OR kind = $2)",
+        gid,
+        kind,
+    )
+    .fetch_optional(pool)
+    .await?
+    else {
+        return Ok(AddStaff::NoGroup);
+    };
+    let id = sqlx::query_scalar!(
+        "INSERT INTO staff (username, display_name, password_hash, group_id) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (username) DO NOTHING RETURNING id",
+        username,
+        display_name,
+        password_hash,
+        group_id,
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(id.map_or(AddStaff::UsernameTaken, AddStaff::Added))
+}
+
+/// Signs the person out everywhere. `false` = no such account.
+pub async fn set_password(
+    pool: &PgPool,
+    username: &str,
+    password_hash: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let id = sqlx::query_scalar!(
+        "UPDATE staff SET password_hash = $2 WHERE username = $1 RETURNING id",
+        username,
+        password_hash
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(id) = id {
+        sqlx::query!("DELETE FROM staff_sessions WHERE staff_id = $1", id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(id.is_some())
+}
+
+/// Locking signs the person out everywhere. `None` = no such account.
+pub async fn set_locked(
+    pool: &PgPool,
+    username: &str,
+    locked: bool,
+) -> Result<Option<i64>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let id = sqlx::query_scalar!(
+        "UPDATE staff SET locked_at = CASE WHEN $2 THEN coalesce(locked_at, now()) END WHERE username = $1 RETURNING id",
+        username,
+        locked,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let (Some(id), true) = (id, locked) {
+        sqlx::query!("DELETE FROM staff_sessions WHERE staff_id = $1", id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(id)
+}
+
+pub struct StaffRow {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    /// The kind of its group: 'director', 'agent' or 'custom'.
+    pub role: String,
+    pub group_id: i64,
+    pub group_name: String,
+    pub locked: bool,
+    /// Last request with a session (written at most once a minute).
+    pub last_seen_at: Option<DateTime<Utc>>,
+    /// Last successful login still in login_events (kept LOGIN_EVENTS_KEEP_DAYS days).
+    pub last_login_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub login_hours: bool,
+    pub login_from: i16,
+    pub login_to: i16,
+}
+
+pub async fn list(pool: &PgPool) -> Result<Vec<StaffRow>, sqlx::Error> {
+    sqlx::query_as!(
+        StaffRow,
+        r#"SELECT st.id, st.username, st.display_name, g.kind AS role, st.group_id, g.name AS group_name, st.locked_at IS NOT NULL AS "locked!", st.last_seen_at,
+                  (SELECT max(e.created_at) FROM login_events e WHERE e.staff_id = st.id AND e.result = 'ok') AS last_login_at,
+                  st.created_at, st.login_hours, st.login_from, st.login_to
+           FROM staff st JOIN permission_groups g ON g.id = st.group_id ORDER BY st.created_at, st.id"#
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// `false` = no such account.
+pub async fn rename(
+    pool: &PgPool,
+    username: &str,
+    display_name: &str,
+) -> Result<bool, sqlx::Error> {
+    let n = sqlx::query!(
+        "UPDATE staff SET display_name = $2 WHERE username = $1",
+        username,
+        display_name
+    )
+    .execute(pool)
+    .await?;
+    Ok(n.rows_affected() == 1)
+}
+
+pub enum SetGroup {
+    Done,
+    NoAccount,
+    /// No such group, or it is stopped.
+    NoGroup,
+}
+
+pub async fn set_group(
+    pool: &PgPool,
+    username: &str,
+    group: GroupRef,
+) -> Result<SetGroup, sqlx::Error> {
+    let (gid, kind) = group.parts();
+    let row = sqlx::query!(
+        r#"SELECT (SELECT id FROM staff WHERE username = $1) AS staff_id,
+                  (SELECT id FROM permission_groups WHERE active AND (id = $2 OR kind = $3)) AS group_id"#,
+        username,
+        gid,
+        kind,
+    )
+    .fetch_one(pool)
+    .await?;
+    let (Some(staff_id), Some(group_id)) = (row.staff_id, row.group_id) else {
+        return Ok(if row.staff_id.is_none() {
+            SetGroup::NoAccount
+        } else {
+            SetGroup::NoGroup
+        });
+    };
+    sqlx::query!(
+        "UPDATE staff SET group_id = $2 WHERE id = $1",
+        staff_id,
+        group_id
+    )
+    .execute(pool)
+    .await?;
+    Ok(SetGroup::Done)
+}
+
+/// Login hours in minutes after midnight, Vietnam time; `from` must differ from `to` (the caller checks).
+/// `false` = no such account.
+pub async fn set_login_hours(
+    pool: &PgPool,
+    username: &str,
+    enabled: bool,
+    from: i16,
+    to: i16,
+) -> Result<bool, sqlx::Error> {
+    let n = sqlx::query!(
+        "UPDATE staff SET login_hours = $2, login_from = $3, login_to = $4 WHERE username = $1",
+        username,
+        enabled,
+        from,
+        to,
+    )
+    .execute(pool)
+    .await?;
+    Ok(n.rows_affected() == 1)
+}
+
+/// Its sessions go with it; its login attempts stay, without the link. `false` = no such account.
+pub async fn delete(pool: &PgPool, username: &str) -> Result<bool, sqlx::Error> {
+    let n = sqlx::query!("DELETE FROM staff WHERE username = $1", username)
+        .execute(pool)
+        .await?;
+    Ok(n.rows_affected() == 1)
+}
+
+/// What this account may do now (for the login answer; a session gets it from [`session`]).
+pub async fn rights(pool: &PgPool, staff_id: i64) -> Result<Vec<String>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"SELECT g.kind, ARRAY(SELECT r."right" FROM permission_group_rights r WHERE r.group_id = g.id) AS "rights!"
+           FROM staff s JOIN permission_groups g ON g.id = s.group_id WHERE s.id = $1"#,
+        staff_id,
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| crate::permission_groups::rights_of(&r.kind, r.rights)).unwrap_or_default())
+}

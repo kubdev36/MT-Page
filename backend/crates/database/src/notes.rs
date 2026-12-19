@@ -1,6 +1,6 @@
 //! Internal notes on a conversation (ADR-025). Every change commits together with its event for the clients.
 
-use contracts::{AGENT_SENDER, AttachmentDto, NoteDto, NoteInput, RealtimeEvent};
+use contracts::{AttachmentDto, NoteDto, NoteInput, RealtimeEvent};
 use sqlx::{PgPool, Postgres, Transaction, types::Json};
 
 use crate::labels::insert_event;
@@ -21,6 +21,7 @@ pub async fn create(
     conversation_id: i64,
     input: &NoteInput,
     attachments: &[AttachmentDto],
+    actor: &str,
 ) -> Result<CreateNote, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let Some(channel_id) = channel_of(&mut tx, channels, conversation_id).await? else {
@@ -37,7 +38,7 @@ pub async fn create(
         input.content,
         input.color,
         Json(attachments) as _,
-        AGENT_SENDER,
+        actor,
     )
     .fetch_optional(&mut *tx)
     .await?;
@@ -74,7 +75,13 @@ pub async fn create(
 }
 
 /// Hidden, not removed. `false` = no such note in scope. Deleting it again changes nothing.
-pub async fn delete(pool: &PgPool, channels: &[String], conversation_id: i64, note_id: i64) -> Result<bool, sqlx::Error> {
+pub async fn delete(
+    pool: &PgPool,
+    channels: &[String],
+    conversation_id: i64,
+    note_id: i64,
+    actor: &str,
+) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let Some(channel_id) = channel_of(&mut tx, channels, conversation_id).await? else {
         return Ok(false);
@@ -84,7 +91,7 @@ pub async fn delete(pool: &PgPool, channels: &[String], conversation_id: i64, no
          WHERE id = $1 AND conversation_id = $2 AND deleted_at IS NULL",
         note_id,
         conversation_id,
-        AGENT_SENDER,
+        actor,
     )
     .execute(&mut *tx)
     .await?
@@ -103,7 +110,12 @@ pub async fn delete(pool: &PgPool, channels: &[String], conversation_id: i64, no
 }
 
 /// Newest first. Empty when out of scope.
-pub async fn list(pool: &PgPool, channels: &[String], conversation_id: i64, limit: i64) -> Result<Vec<NoteDto>, sqlx::Error> {
+pub async fn list(
+    pool: &PgPool,
+    channels: &[String],
+    conversation_id: i64,
+    limit: i64,
+) -> Result<Vec<NoteDto>, sqlx::Error> {
     let rows = sqlx::query_as!(
         NoteRow,
         r#"SELECT n.id, n.content, n.color, n.attachments AS "attachments: Json<Vec<AttachmentDto>>", n.actor, n.created_at
@@ -130,14 +142,29 @@ struct NoteRow {
 
 impl From<NoteRow> for NoteDto {
     fn from(r: NoteRow) -> Self {
-        Self { id: r.id, content: r.content, color: r.color, attachments: r.attachments.0, actor: r.actor, created_at: r.created_at }
+        Self {
+            id: r.id,
+            content: r.content,
+            color: r.color,
+            attachments: r.attachments.0,
+            actor: r.actor,
+            created_at: r.created_at,
+        }
     }
 }
 
-async fn channel_of(tx: &mut Transaction<'_, Postgres>, channels: &[String], id: i64) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar!("SELECT channel_id FROM conversations WHERE id = $1 AND channel_id = ANY($2)", id, channels)
-        .fetch_optional(&mut **tx)
-        .await
+async fn channel_of(
+    tx: &mut Transaction<'_, Postgres>,
+    channels: &[String],
+    id: i64,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT channel_id FROM conversations WHERE id = $1 AND channel_id = ANY($2)",
+        id,
+        channels
+    )
+    .fetch_optional(&mut **tx)
+    .await
 }
 
 async fn commit_with_event(
@@ -148,7 +175,18 @@ async fn commit_with_event(
     change: &str,
 ) -> Result<(), sqlx::Error> {
     let event_id = format!("conversation.notes:{note_id}:{change}");
-    let event = RealtimeEvent::ConversationNotes { event_id: event_id.clone(), channel_id, conversation_id };
-    insert_event(&mut tx, &event_id, "conversation.notes", conversation_id, &event).await?;
+    let event = RealtimeEvent::ConversationNotes {
+        event_id: event_id.clone(),
+        channel_id,
+        conversation_id,
+    };
+    insert_event(
+        &mut tx,
+        &event_id,
+        "conversation.notes",
+        conversation_id,
+        &event,
+    )
+    .await?;
     tx.commit().await
 }

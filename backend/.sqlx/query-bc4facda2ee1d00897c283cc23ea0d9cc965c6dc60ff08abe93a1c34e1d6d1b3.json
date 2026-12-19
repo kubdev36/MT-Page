@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM login_events WHERE id IN (\n           SELECT id FROM login_events WHERE created_at < now() - make_interval(days => $1) ORDER BY id LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bc4facda2ee1d00897c283cc23ea0d9cc965c6dc60ff08abe93a1c34e1d6d1b3"
+}

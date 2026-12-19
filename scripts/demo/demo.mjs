@@ -1,4 +1,5 @@
 // Conversations for a demo. Run through scripts\demo.ps1, which sets up a database of its own for them.
+//   node demo.mjs accounts <mtm-api.exe>        the accounts of the demo (ACCOUNTS below), left as they are if there
 //   node demo.mjs files                        serve assets/ to the worker, as a platform serves customers' files
 //   node demo.mjs seed                         the conversations below, spread over the last two days
 //   node demo.mjs say "<customer>" "<text>" [file in assets/]
@@ -18,6 +19,12 @@ const FILES = `http://127.0.0.1:${FILES_PORT}`;
 const stores = JSON.parse(readFileSync(join(web, "src/lib/stores.json"), "utf8"));
 const stickers = JSON.parse(readFileSync(join(web, "src/lib/stickers.json"), "utf8"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Sign in with these (ADR-027). Demo only: the passwords are in this file.
+const ACCOUNTS = [
+  ["lan", "Trần Ngọc Lan", "demo-2026"],
+  ["minh", "Lê Quang Minh", "demo-2026"],
+];
 
 // Same text as storeText in apps/web/src/lib/stores.ts, so that the inbox shows it as a card.
 const storeText = (s) => `Minh Tuấn Mobile - ${s.address}\nGiờ mở cửa: ${s.hours}, tất cả các ngày\nChỉ đường: ${s.map}`;
@@ -124,8 +131,20 @@ const LABELS = [
 ];
 
 let n = 0;
+// The API answers only a signed-in person; webhooks are open, the rest is done as the first account.
+let cookie;
+const signIn = async () => {
+  const [username, , password] = ACCOUNTS[0];
+  const res = await fetch(`${API}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }) });
+  if (!res.ok) throw new Error(`sign in as ${username}: ${res.status} (run "accounts" first)`);
+  return res.headers.getSetCookie().find((c) => c.startsWith("mtm_session=")).split(";")[0];
+};
 // 503 = busy, safe to repeat: every message has its own id.
-const request = async (path, init) => {
+const request = async (path, init = {}) => {
+  if (!path.startsWith("/webhooks/")) {
+    cookie ??= await signIn();
+    init = { ...init, headers: { ...init.headers, Cookie: cookie } };
+  }
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(API + path, init);
     if (res.ok) return res.json();
@@ -248,7 +267,14 @@ function files() {
 }
 
 const [command, ...args] = process.argv.slice(2);
-if (command === "files") files();
+if (command === "accounts" && args.length === 1) {
+  for (const [username, name, password] of ACCOUNTS) {
+    execFileSync(args[0], ["staff", "add", username, name, "--if-missing"], { env: { ...process.env, MTM_STAFF_PASSWORD: password }, stdio: ["ignore", "ignore", "inherit"] });
+  }
+  // Lan manages staff (Cài đặt > Nhân viên); Minh is an ordinary agent.
+  execFileSync(args[0], ["staff", "role", "lan", "director"], { stdio: ["ignore", "ignore", "inherit"] });
+  console.log(`accounts: ${ACCOUNTS.map(([u, , p]) => `${u} / ${p}`).join(", ")}`);
+} else if (command === "files") files();
 else if (command === "seed") await seed();
 else if (command === "say" && args.length >= 2) {
   const [who, text, file] = args;
@@ -261,6 +287,6 @@ else if (command === "say" && args.length >= 2) {
   await Promise.all(Array.from({ length: count }, (_, i) => customer(`Khách mới ${String(i + 1).padStart(2, "0")}`, 1 + (i % 3), new Date(), texts[i % texts.length])));
   console.log(`${count} messages accepted`);
 } else {
-  console.error("usage: files | seed | say <customer> <text> [file] | rush [count]");
+  console.error("usage: accounts <mtm-api.exe> | files | seed | say <customer> <text> [file] | rush [count]");
   process.exitCode = 1;
 }

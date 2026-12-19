@@ -102,10 +102,41 @@ function Wait-Ready([int]$Seconds = 30) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
         $code = curl.exe -s -o NUL -w "%{http_code}" "$ApiUrl/health/ready"
-        if ($code -eq "200") { return }
+        if ($code -eq "200") { Connect-Api; return }
         Start-Sleep -Milliseconds 500
     }
     throw "API not ready after $Seconds s (see $Logs\api.out.log)"
+}
+
+# Scripts and tests sign in like the web app does (ADR-027), all with this account.
+$TestUser = "tester"
+$TestPassword = "tester-password-1"
+
+# Makes the account if it is not there, signs in, and makes every later call carry the cookie:
+# Invoke-RestMethod and Invoke-WebRequest through $PSDefaultParameterValues, curl.exe through
+# CURL_HOME\.curlrc, mtm-sim through MTM_USER and MTM_PASSWORD.
+function Connect-Api {
+    Push-Location $Backend
+    try {
+        $env:MTM_STAFF_PASSWORD = $TestPassword
+        & "$Bin\mtm-api.exe" staff add $TestUser "Tester" --if-missing *> $null
+        if ($LASTEXITCODE) { throw "cannot make the account $TestUser" }
+        # Tests also manage staff (the staff settings page), which needs the director role.
+        & "$Bin\mtm-api.exe" staff role $TestUser director *> $null
+        if ($LASTEXITCODE) { throw "cannot make $TestUser a director" }
+    } finally { Remove-Item env:MTM_STAFF_PASSWORD -ErrorAction SilentlyContinue; Pop-Location }
+    foreach ($c in "Invoke-RestMethod", "Invoke-WebRequest") { $global:PSDefaultParameterValues.Remove("${c}:WebSession") }
+    $body = @{ username = $TestUser; password = $TestPassword } | ConvertTo-Json -Compress
+    $null = Invoke-WebRequest -UseBasicParsing -Method Post "$ApiUrl/auth/login" -ContentType "application/json" -Body $body -SessionVariable session
+    foreach ($c in "Invoke-RestMethod", "Invoke-WebRequest") { $global:PSDefaultParameterValues["${c}:WebSession"] = $session }
+    $token = $session.Cookies.GetCookies($ApiUrl)["mtm_session"].Value
+    if (-not $token) { throw "signed in, but no session cookie" }
+    $curlHome = Join-Path ([IO.Path]::GetTempPath()) "mtm-curl-$PID"
+    New-Item -ItemType Directory -Force $curlHome | Out-Null
+    Set-Content -Encoding ascii (Join-Path $curlHome ".curlrc") "header = `"Cookie: mtm_session=$token`""
+    $env:CURL_HOME = $curlHome
+    $env:MTM_USER = $TestUser
+    $env:MTM_PASSWORD = $TestPassword
 }
 
 # Runs from backend/ so runs/<id>/ lands in backend/runs.

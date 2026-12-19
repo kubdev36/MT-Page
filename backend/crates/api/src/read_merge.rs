@@ -8,6 +8,7 @@ use std::{
 };
 
 use contracts::{ConversationDto, MessageDto, message_preview, provisional_conversation_id};
+use database::assignment::Visibility;
 use realtime::PendingStore;
 use sqlx::PgPool;
 
@@ -93,6 +94,7 @@ pub async fn merge_conversations(
                     c.last_message_at = Some(newest.sent_at);
                     c.last_message_external_id = Some(newest.external_message_id.clone());
                     c.last_message_preview = Some(message_preview(&newest.content, &newest.attachments));
+                    c.last_message_outbound = false;
                 }
             }
             None => items.push(ConversationDto {
@@ -107,6 +109,11 @@ pub async fn merge_conversations(
                 updated_at: newest.received_at,
                 label_ids: Vec::new(),
                 labels_version: 0,
+                assignee_id: None,
+                team_id: None,
+                assignment_version: 0,
+                last_message_outbound: false,
+                last_staff_id: None,
             }),
         }
     }
@@ -117,12 +124,15 @@ pub async fn merge_conversations(
 /// Conversations with unread messages, as the merged list would show them: stored ones with
 /// `unread_count > 0`, plus every conversation with a live pending message (each pending message is
 /// unread), counting a stored conversation in both sets once.
+/// Only those `vis` sees; pending ones only in channels it sees whole (nobody has them yet).
 pub async fn unread_conversations(
     pool: &PgPool,
     store: &Arc<PendingStore>,
-    channels: &[String],
+    scope: &[String],
+    vis: &Visibility,
 ) -> Result<i64, sqlx::Error> {
-    let stored = common::timing::pg(database::read::count_unread_conversations(pool, channels)).await?;
+    let stored = common::timing::pg(database::read::count_unread_for(pool, scope, vis)).await?;
+    let channels = &vis.whole(scope);
     let pending: HashSet<ConvKey> = live_pending(pool, store, channels).await?.iter().map(conv_key).collect();
     if pending.is_empty() {
         return Ok(stored);

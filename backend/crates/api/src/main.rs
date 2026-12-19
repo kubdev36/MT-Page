@@ -1,13 +1,18 @@
-//! `mtm-api` serves HTTP + WebSocket; `mtm-api migrate` applies migrations and exits.
+//! `mtm-api` serves HTTP + WebSocket; `mtm-api migrate` applies migrations and exits;
+//! `mtm-api staff ...` manages the accounts that sign in (ADR-027).
 
+mod assignment;
+mod auth;
 mod conversations;
-mod read_merge;
-mod replies;
 mod health;
 mod labels;
 mod media;
 mod notes;
 mod quick_messages;
+mod read_merge;
+mod replies;
+mod staff_admin;
+mod staff_cli;
 mod state;
 mod webhook;
 mod ws;
@@ -18,8 +23,8 @@ use actix_web::{App, HttpServer, dev::Service, web};
 use anyhow::{Context, Result, bail};
 use common::{AppConfig, QueueWakeup};
 
-use realtime::Hub;
 use crate::state::AppState;
+use realtime::Hub;
 
 #[actix_web::main]
 async fn main() -> Result<()> {
@@ -29,7 +34,8 @@ async fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
         None | Some("serve") => serve(cfg).await,
         Some("migrate") => migrate(&cfg).await,
-        Some(other) => bail!("unknown command '{other}'. Use: serve | migrate"),
+        Some("staff") => staff_cli::run(&cfg, &std::env::args().skip(2).collect::<Vec<_>>()).await,
+        Some(other) => bail!("unknown command '{other}'. Use: serve | migrate | staff"),
     }
 }
 
@@ -62,6 +68,7 @@ async fn sync_notify_trigger(pg: sqlx::PgPool, wakeup: QueueWakeup) {
 }
 
 async fn serve(cfg: AppConfig) -> Result<()> {
+    auth::log_setup(&cfg);
     let pg = database::connect_lazy(&cfg)?;
     let redis = redis::Client::open(cfg.redis_url.as_str()).context("invalid REDIS_URL")?;
     let bind = cfg.api_bind.clone();
@@ -81,12 +88,25 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     let ingest_pg = database::connect_lazy_sized(&cfg, cfg.pg_ingest_connections)?;
     let storage = queue::ingest_storage(&ingest_pg, &cfg);
     let pending = Arc::new(realtime::PendingStore::new(redis.clone()));
-    let waker = (cfg.queue_wakeup == QueueWakeup::Redis).then(|| realtime::QueueWaker::spawn(redis.clone()));
-    let outbound_waker = realtime::QueueWaker::spawn_on(redis.clone(), contracts::OUTBOUND_WAKE_CHANNEL);
+    let waker = (cfg.queue_wakeup == QueueWakeup::Redis)
+        .then(|| realtime::QueueWaker::spawn(redis.clone()));
+    let outbound_waker =
+        realtime::QueueWaker::spawn_on(redis.clone(), contracts::OUTBOUND_WAKE_CHANNEL);
     tokio::spawn(sync_notify_trigger(pg.clone(), cfg.queue_wakeup));
     let media = ::media::MediaStore::new(&cfg.media_dir);
-    let state =
-        web::Data::new(AppState { pg, redis, cfg: Arc::new(cfg), storage, hub, pending, waker, outbound_waker, media });
+    let state = web::Data::new(AppState {
+        pg,
+        redis,
+        cfg: Arc::new(cfg),
+        storage,
+        hub,
+        pending,
+        waker,
+        outbound_waker,
+        media,
+        sessions: auth::SessionCache::default(),
+        visibility: state::VisibilityCache::default(),
+    });
 
     HttpServer::new(move || {
         let pool = state.pg.clone();
@@ -94,6 +114,8 @@ async fn serve(cfg: AppConfig) -> Result<()> {
         App::new()
             .app_data(state.clone())
             .app_data(web::PayloadConfig::new(webhook::MAX_BODY_BYTES))
+            // Inside the timing below, so that refused requests are logged too.
+            .wrap(actix_web::middleware::from_fn(auth::guard))
             .wrap_fn(move |req, srv| {
                 let method = req.method().to_string();
                 let path = req.path().to_string();
@@ -123,12 +145,15 @@ async fn serve(cfg: AppConfig) -> Result<()> {
                 }
             })
             .configure(health::routes)
+            .configure(auth::routes)
             .configure(webhook::routes)
             .configure(conversations::routes)
             .configure(replies::routes)
             .configure(labels::routes)
             .configure(notes::routes)
             .configure(quick_messages::routes)
+            .configure(staff_admin::routes)
+            .configure(assignment::routes)
             .configure(media::routes)
             .configure(ws::routes)
     })

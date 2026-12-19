@@ -37,7 +37,7 @@ async fn receipts_come_in_any_order_count_once_and_need_every_part() {
     persist_one(&pool, &env).await.unwrap();
     let conversation = list_conversations(&pool, &scope, None, 1).await.unwrap().items.remove(0).id;
     let reply = async |client_id: &str| -> i64 {
-        let reply = NewReply { client_message_id: client_id, content: "dạ", attachments: &[], quote: None, trace_id: "t" };
+        let reply = NewReply { client_message_id: client_id, content: "dạ", attachments: &[], quote: None, trace_id: "t", staff_id: None };
         let CreateReply::Created(m) = create_reply(&pool, &scope, conversation, &reply).await.unwrap() else { panic!() };
         sqlx::query!("UPDATE messages SET claimed_by = 'test' WHERE id = $1", m.id).execute(&pool).await.unwrap();
         m.id.unwrap()

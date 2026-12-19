@@ -2,6 +2,7 @@ import { BellOff, Clock, Phone, Pin, Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import type { ConversationDto } from "@/lib/api";
+import { AssignmentTab } from "./AssignmentTab";
 import { Notes } from "./Notes";
 import { SharedMedia } from "./SharedMedia";
 
@@ -21,7 +22,7 @@ const ACTIONS = [
 
 const NOT_BUILT = "Ngoài phạm vi POC";
 
-export function CustomerPanel({ conversation: c }: { conversation: ConversationDto }) {
+export function CustomerPanel({ conversation: c, onAssignee }: { conversation: ConversationDto; onAssignee?: (filter: string) => void }) {
   const [tab, setTab] = useState<TabKey>("customer");
   return (
     <aside className="flex w-[400px] shrink-0 flex-col overflow-y-auto border-l border-slate-200 bg-white">
@@ -34,6 +35,8 @@ export function CustomerPanel({ conversation: c }: { conversation: ConversationD
       </div>
       {tab === "customer" ? (
         <CustomerTab conversation={c} />
+      ) : tab === "assign" ? (
+        <AssignmentTab conversation={c} onAssignee={onAssignee} />
       ) : (
         <p className="p-6 text-center text-xs text-slate-400 italic">Chưa có trong phạm vi POC</p>
       )}

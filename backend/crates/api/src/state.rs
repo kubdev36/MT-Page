@@ -1,8 +1,13 @@
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use common::AppConfig;
 use media::MediaStore;
 use queue::IngestStorage;
+use database::{assignment::{self, Visibility}, staff::Staff};
 use sqlx::PgPool;
 
 use realtime::{Hub, PendingStore, QueueWaker};
@@ -20,7 +25,16 @@ pub struct AppState {
     pub waker: Option<QueueWaker>,
     pub outbound_waker: QueueWaker,
     pub media: MediaStore,
+    pub sessions: crate::auth::SessionCache,
+    pub visibility: VisibilityCache,
 }
+
+/// What each person sees (Chia hội thoại), found again at most every VISIBILITY_FOR: one or two queries less per request.
+/// So a change of the settings reaches another API instance up to this late; this one forgets at once.
+#[derive(Default)]
+pub struct VisibilityCache(Mutex<HashMap<i64, (Instant, Arc<Visibility>)>>);
+
+const VISIBILITY_FOR: Duration = Duration::from_secs(3);
 
 impl AppState {
     /// Empty = every configured channel. Unknown channel = Err (caller answers 403).
@@ -37,5 +51,27 @@ impl AppState {
             scope.push(ch.to_string());
         }
         Ok(scope)
+    }
+
+    /// See [`VisibilityCache`].
+    pub async fn visibility(&self, staff: &Staff) -> Result<Arc<Visibility>, sqlx::Error> {
+        if let Some((at, v)) = self.visibility.0.lock().unwrap_or_else(|e| e.into_inner()).get(&staff.id)
+            && at.elapsed() < VISIBILITY_FOR
+        {
+            return Ok(v.clone());
+        }
+        let v = Arc::new(
+            assignment::visibility(&self.pg, staff.id, staff.can(assignment::VIEW_ALL), &self.cfg.mock_channels).await?,
+        );
+        let mut map = self.visibility.0.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() > 10_000 {
+            map.clear();
+        }
+        map.insert(staff.id, (Instant::now(), v.clone()));
+        Ok(v)
+    }
+
+    pub fn forget_visibility(&self) {
+        self.visibility.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }

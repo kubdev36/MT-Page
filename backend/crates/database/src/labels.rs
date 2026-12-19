@@ -3,14 +3,18 @@
 
 use std::collections::HashMap;
 
-use contracts::{AGENT_SENDER, ConversationDto, LabelDto, LabelEventDto, LabelGroupDto, LabelInput, RealtimeEvent};
+use contracts::{
+    ConversationDto, LabelDto, LabelEventDto, LabelGroupDto, LabelInput, RealtimeEvent,
+};
 use sqlx::{PgPool, Postgres, Transaction};
 
 /// All groups, oldest first, each with its labels in display order.
 pub async fn groups(pool: &PgPool) -> Result<Vec<LabelGroupDto>, sqlx::Error> {
     // One snapshot, or a label could belong to a group that is not listed.
     let mut tx = pool.begin().await?;
-    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
     let groups = sqlx::query!(
         r#"SELECT g.id, g.name,
                   ARRAY(SELECT channel_id FROM label_group_channels c WHERE c.group_id = g.id ORDER BY 1) AS "channels!"
@@ -41,27 +45,49 @@ pub async fn groups(pool: &PgPool) -> Result<Vec<LabelGroupDto>, sqlx::Error> {
     }
     Ok(groups
         .into_iter()
-        .map(|g| LabelGroupDto { labels: by_group.remove(&g.id).unwrap_or_default(), id: g.id, name: g.name, channels: g.channels })
+        .map(|g| LabelGroupDto {
+            labels: by_group.remove(&g.id).unwrap_or_default(),
+            id: g.id,
+            name: g.name,
+            channels: g.channels,
+        })
         .collect())
 }
 
 pub async fn create_group(pool: &PgPool, name: &str) -> Result<i64, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let id = sqlx::query_scalar!("INSERT INTO label_groups (name) VALUES ($1) RETURNING id", name).fetch_one(&mut *tx).await?;
+    let id = sqlx::query_scalar!(
+        "INSERT INTO label_groups (name) VALUES ($1) RETURNING id",
+        name
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     labels_changed(tx).await?;
     Ok(id)
 }
 
 /// Sets the name and all the channels. `false` = no such group.
-pub async fn update_group(pool: &PgPool, id: i64, name: &str, channels: &[String]) -> Result<bool, sqlx::Error> {
+pub async fn update_group(
+    pool: &PgPool,
+    id: i64,
+    name: &str,
+    channels: &[String],
+) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let found = sqlx::query!("UPDATE label_groups SET name = $2 WHERE id = $1", id, name).execute(&mut *tx).await?.rows_affected();
+    let found = sqlx::query!("UPDATE label_groups SET name = $2 WHERE id = $1", id, name)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
     if found == 0 {
         return Ok(false);
     }
-    sqlx::query!("DELETE FROM label_group_channels WHERE group_id = $1 AND channel_id <> ALL($2)", id, channels)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query!(
+        "DELETE FROM label_group_channels WHERE group_id = $1 AND channel_id <> ALL($2)",
+        id,
+        channels
+    )
+    .execute(&mut *tx)
+    .await?;
     // Only those not here yet, so that a channel of another group is a conflict and not silently left out.
     sqlx::query!(
         "INSERT INTO label_group_channels (channel_id, group_id)
@@ -79,13 +105,20 @@ pub async fn update_group(pool: &PgPool, id: i64, name: &str, channels: &[String
 /// With its labels.
 pub async fn delete_group(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let deleted = sqlx::query!("DELETE FROM label_groups WHERE id = $1", id).execute(&mut *tx).await?.rows_affected();
+    let deleted = sqlx::query!("DELETE FROM label_groups WHERE id = $1", id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
     labels_changed(tx).await?;
     Ok(deleted > 0)
 }
 
 /// `None` = no such group.
-pub async fn create_label(pool: &PgPool, group_id: i64, label: &LabelInput) -> Result<Option<i64>, sqlx::Error> {
+pub async fn create_label(
+    pool: &PgPool,
+    group_id: i64,
+    label: &LabelInput,
+) -> Result<Option<i64>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let id = sqlx::query_scalar!(
         "INSERT INTO labels (group_id, name, shortcut, background, color, position, enabled)
@@ -129,16 +162,28 @@ pub async fn update_label(pool: &PgPool, id: i64, label: &LabelInput) -> Result<
 /// Conversations lose them at once: an id without a label means nothing.
 pub async fn delete_labels(pool: &PgPool, ids: &[i64]) -> Result<u64, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let deleted = sqlx::query!("DELETE FROM labels WHERE id = ANY($1)", ids).execute(&mut *tx).await?.rows_affected();
+    let deleted = sqlx::query!("DELETE FROM labels WHERE id = ANY($1)", ids)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
     labels_changed(tx).await?;
     Ok(deleted)
 }
 
 /// Copies to another group, after its own labels. Skips names that it has already; a shortcut in use there is left out.
 /// `None` = no such group.
-pub async fn copy_labels(pool: &PgPool, ids: &[i64], to_group: i64) -> Result<Option<u64>, sqlx::Error> {
+pub async fn copy_labels(
+    pool: &PgPool,
+    ids: &[i64],
+    to_group: i64,
+) -> Result<Option<u64>, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let found = sqlx::query_scalar!("SELECT id FROM label_groups WHERE id = $1 FOR UPDATE", to_group).fetch_optional(&mut *tx).await?;
+    let found = sqlx::query_scalar!(
+        "SELECT id FROM label_groups WHERE id = $1 FOR UPDATE",
+        to_group
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
     if found.is_none() {
         return Ok(None);
     }
@@ -170,7 +215,14 @@ pub enum LabelChange {
     LabelNotUsable,
 }
 
-pub async fn add_label(pool: &PgPool, channels: &[String], conversation_id: i64, label_id: i64) -> Result<LabelChange, sqlx::Error> {
+/// `actor`: the name of who did it, kept in the history as it was then.
+pub async fn add_label(
+    pool: &PgPool,
+    channels: &[String],
+    conversation_id: i64,
+    label_id: i64,
+    actor: &str,
+) -> Result<LabelChange, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = update_conversations!(
         "UPDATE conversations c SET labels_version = c.labels_version + 1,
@@ -185,7 +237,7 @@ pub async fn add_label(pool: &PgPool, channels: &[String], conversation_id: i64,
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(row) = row {
-        return finish_change(tx, row.into(), label_id, "added").await;
+        return finish_change(tx, row.into(), label_id, "added", actor).await;
     }
     Ok(match current(&mut tx, channels, conversation_id).await? {
         None => LabelChange::ConversationNotFound,
@@ -195,7 +247,13 @@ pub async fn add_label(pool: &PgPool, channels: &[String], conversation_id: i64,
 }
 
 /// Also a label that is switched off.
-pub async fn remove_label(pool: &PgPool, channels: &[String], conversation_id: i64, label_id: i64) -> Result<LabelChange, sqlx::Error> {
+pub async fn remove_label(
+    pool: &PgPool,
+    channels: &[String],
+    conversation_id: i64,
+    label_id: i64,
+    actor: &str,
+) -> Result<LabelChange, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = update_conversations!(
         "UPDATE conversations c SET labels_version = c.labels_version + 1, label_ids = array_remove(c.label_ids, $3)
@@ -207,7 +265,7 @@ pub async fn remove_label(pool: &PgPool, channels: &[String], conversation_id: i
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(row) = row {
-        return finish_change(tx, row.into(), label_id, "removed").await;
+        return finish_change(tx, row.into(), label_id, "removed", actor).await;
     }
     Ok(match current(&mut tx, channels, conversation_id).await? {
         None => LabelChange::ConversationNotFound,
@@ -215,8 +273,14 @@ pub async fn remove_label(pool: &PgPool, channels: &[String], conversation_id: i
     })
 }
 
-async fn current(tx: &mut Transaction<'_, Postgres>, channels: &[String], id: i64) -> Result<Option<ConversationDto>, sqlx::Error> {
-    let row = select_conversations!(" WHERE c.id = $1 AND c.channel_id = ANY($2)", id, channels).fetch_optional(&mut **tx).await?;
+async fn current(
+    tx: &mut Transaction<'_, Postgres>,
+    channels: &[String],
+    id: i64,
+) -> Result<Option<ConversationDto>, sqlx::Error> {
+    let row = select_conversations!(" WHERE c.id = $1 AND c.channel_id = ANY($2)", id, channels)
+        .fetch_optional(&mut **tx)
+        .await?;
     Ok(row.map(Into::into))
 }
 
@@ -225,6 +289,7 @@ async fn finish_change(
     conversation: ConversationDto,
     label_id: i64,
     action: &str,
+    actor: &str,
 ) -> Result<LabelChange, sqlx::Error> {
     // Nothing to record for a label that was deleted in the meantime.
     sqlx::query!(
@@ -233,23 +298,38 @@ async fn finish_change(
         conversation.id,
         label_id,
         action,
-        AGENT_SENDER,
+        actor,
     )
     .execute(&mut *tx)
     .await?;
-    let event_id = format!("conversation.labels:{}:{}", conversation.id, conversation.labels_version);
+    let event_id = format!(
+        "conversation.labels:{}:{}",
+        conversation.id, conversation.labels_version
+    );
     let event = RealtimeEvent::ConversationLabels {
         event_id: event_id.clone(),
         channel_id: conversation.channel_id.clone(),
         conversation: conversation.clone(),
     };
-    insert_event(&mut tx, &event_id, "conversation.labels", conversation.id, &event).await?;
+    insert_event(
+        &mut tx,
+        &event_id,
+        "conversation.labels",
+        conversation.id,
+        &event,
+    )
+    .await?;
     tx.commit().await?;
     Ok(LabelChange::Changed(conversation))
 }
 
 /// Newest first. Empty when out of scope.
-pub async fn history(pool: &PgPool, channels: &[String], conversation_id: i64, limit: i64) -> Result<Vec<LabelEventDto>, sqlx::Error> {
+pub async fn history(
+    pool: &PgPool,
+    channels: &[String],
+    conversation_id: i64,
+    limit: i64,
+) -> Result<Vec<LabelEventDto>, sqlx::Error> {
     sqlx::query_as!(
         LabelEventDto,
         "SELECT e.id, e.label_id, e.label_name, e.action, e.actor, e.created_at
@@ -266,8 +346,19 @@ pub async fn history(pool: &PgPool, channels: &[String], conversation_id: i64, l
 
 /// Commits, and tells every client to load the labels again.
 async fn labels_changed(mut tx: Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
-    let event_id = sqlx::query_scalar!(r#"SELECT 'labels.changed:' || gen_random_uuid() AS "id!""#).fetch_one(&mut *tx).await?;
-    insert_event(&mut tx, &event_id, "labels.changed", 0, &RealtimeEvent::LabelsChanged { event_id: event_id.clone() }).await?;
+    let event_id = sqlx::query_scalar!(r#"SELECT 'labels.changed:' || gen_random_uuid() AS "id!""#)
+        .fetch_one(&mut *tx)
+        .await?;
+    insert_event(
+        &mut tx,
+        &event_id,
+        "labels.changed",
+        0,
+        &RealtimeEvent::LabelsChanged {
+            event_id: event_id.clone(),
+        },
+    )
+    .await?;
     tx.commit().await
 }
 

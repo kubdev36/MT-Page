@@ -1,14 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, CircleAlert, Inbox, Mail, Search, Settings, X } from "lucide-react";
+import { ChevronDown, CircleAlert, CornerUpLeft, Hourglass, Inbox, Mail, Search, Settings, Users, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { api, type ConversationDto, convKey, type SearchHit } from "@/lib/api";
+import { api, type ConversationDto, convKey, type Person, type SearchHit } from "@/lib/api";
 import { useDrafts } from "@/lib/drafts";
 import { excerpt, fold } from "@/lib/search";
 import { type LabelFilter, useLabels, withLabels } from "@/lib/labels";
 import { LabelChip } from "../LabelChip";
 import { Avatar } from "./Avatar";
+import { StaffAvatar } from "./StaffAvatar";
 import { relativeTime } from "@/lib/format";
+import { personName, useAssignmentMe, usePeople } from "@/lib/assignment";
 
 /** Shorter texts only look at customers: they are in nearly every message. Same as the backend. */
 const MIN_MESSAGE_CHARS = 3;
@@ -20,6 +22,8 @@ export function ConversationList({
   undelivered,
   labelFilter,
   onLabelFilter,
+  assignee,
+  onAssignee,
   isLoading,
   error,
   selected,
@@ -37,6 +41,9 @@ export function ConversationList({
   undelivered: ReadonlySet<string>;
   labelFilter: LabelFilter;
   onLabelFilter: (f: LabelFilter) => void;
+  /** See AssigneeFilterPanel. */
+  assignee: string;
+  onAssignee: (f: string) => void;
   isLoading: boolean;
   error: Error | null;
   selected: string | null;
@@ -48,6 +55,17 @@ export function ConversationList({
   const [q, setQ] = useState("");
   const drafts = useDrafts();
   const labels = useLabels();
+  const assignment = useAssignmentMe();
+  const people = usePeople();
+  const teamName = (id: number) => assignment?.teams.find((t) => t.id === id)?.name ?? `Nhóm #${id}`;
+  const assigneeLabel =
+    assignee === "me"
+      ? "Hội thoại của tôi"
+      : assignee === "none"
+        ? "Chưa được chia"
+        : assignee.startsWith("team:")
+          ? teamName(Number(assignee.slice(5)))
+          : personName(people.byId, Number(assignee));
   const text = q.trim();
   const searched = useDebounced(text, 250);
   const search = useQuery({
@@ -129,7 +147,18 @@ export function ConversationList({
         </div>
       )}
 
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+      {assignee !== "" && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-slate-200 bg-blue-50 px-3 py-2 text-xs text-slate-600">
+          <span className="mr-1">Nhân viên được phân công:</span>
+          <span className="font-semibold">{assigneeLabel}</span>
+          <button onClick={() => onAssignee("")} className="ml-auto flex items-center gap-0.5 font-medium text-[#3b6fcf] hover:underline">
+            <X className="size-3.5" />
+            Bỏ lọc
+          </button>
+        </div>
+      )}
+
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-[#eceef1] pt-1.5">
         {isLoading && <Hint text="Đang tải hội thoại…" />}
         {error && <Hint text={`Lỗi: ${error.message}`} />}
         {text && !searching && search.error && <Hint text="Chưa tìm được trong tin cũ. Hãy gõ cụ thể hơn hoặc thử lại." />}
@@ -145,23 +174,29 @@ export function ConversationList({
           const active = selected === key;
           const draft = active ? undefined : drafts.get(key);
           const match = text ? excerpt(message?.content ?? c.lastMessagePreview ?? "", text) : null;
+          // A search hit shows that message, whose sender is not known here.
+          const outbound = !message && !!c.lastMessageOutbound;
+          const replier = c.lastStaffId;
           return (
             <button
               key={key}
               onClick={() => onSelect(c, message?.messageKey)}
               className={cn(
-                "flex w-full gap-3 border-b border-slate-200 border-l-4 py-3 pr-3 pl-2 text-left",
-                active ? "border-l-[#3b6fcf] bg-[#dbeafe]" : unread ? "border-l-emerald-500 hover:bg-slate-50" : "border-l-transparent hover:bg-slate-50",
+                "mb-1.5 flex w-full gap-3 border-l-4 py-3 pr-3 pl-2.5 text-left",
+                unread ? "bg-[#e4e7ec]" : "bg-white hover:bg-slate-50",
+                active ? "border-l-[#3b6fcf]" : unread ? "border-l-[#8fb04a]" : "border-l-transparent",
               )}
             >
-              <Avatar id={c.externalCustomerId} size={46} />
+              <div className="flex shrink-0 flex-col items-center gap-1.5">
+                <Avatar id={c.externalCustomerId} size={50} />
+                {assignment?.enabled && (
+                  <Owner c={c} me={assignment.staffId} person={c.assigneeId != null ? people.byId.get(c.assigneeId) : undefined} team={c.teamId != null ? teamName(c.teamId) : null} waiting={assignment.canAssign} />
+                )}
+              </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-start justify-between gap-2">
-                  <span className={cn("truncate text-[15px]", unread ? "font-bold text-zinc-900" : "text-zinc-800")}>
-                    {c.externalCustomerId}
-                  </span>
-                  <span className="shrink-0 pt-0.5 text-xs text-slate-500">{relativeTime(message?.sentAt ?? c.lastMessageAt, now)}</span>
-                </div>
+                <span className={cn("block truncate text-base leading-6", unread ? "font-semibold text-[#f0643c]" : "text-[#4a4f57]")}>
+                  {c.externalCustomerId}
+                </span>
                 <div className="mt-1 flex flex-wrap gap-1 empty:hidden">
                   {undelivered.has(key) && (
                     <Chip className="flex items-center gap-1 bg-red-600">
@@ -170,11 +205,12 @@ export function ConversationList({
                     </Chip>
                   )}
                   {labels.named(c.labelIds).map((l) => (
-                    <LabelChip key={l.id} label={l} />
+                    <LabelChip key={l.id} label={l} className="rounded px-2 py-0.5 text-xs uppercase" />
                   ))}
                 </div>
-                <div className="mt-1.5 flex items-center justify-between gap-2">
-                  <span className={cn("truncate text-sm", unread ? "font-semibold text-zinc-900" : "text-zinc-600")}>
+                <div className="mt-1.5 flex items-center gap-1">
+                  {outbound && !draft && !match && <CornerUpLeft className="size-3.5 shrink-0 text-slate-500" aria-label="Page đã trả lời" />}
+                  <span className={cn("truncate text-sm", unread ? "font-semibold text-zinc-900" : "text-zinc-700")}>
                     {match ? (
                       <>
                         {match[0]}
@@ -194,15 +230,15 @@ export function ConversationList({
                       (message?.content ?? c.lastMessagePreview ?? "—")
                     )}
                   </span>
-                  <span className="flex shrink-0 items-center gap-1.5">
-                    {unread && (
-                      <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-bold text-white tabular-nums">
-                        {c.unreadCount > 99 ? "99+" : c.unreadCount}
-                      </span>
-                    )}
-                    <Mail className={cn("size-4", unread ? "text-[#3b6fcf]" : "text-slate-400")} />
-                  </span>
                 </div>
+              </div>
+              <div className="flex w-[74px] shrink-0 flex-col items-end gap-1.5">
+                <span className="text-xs whitespace-nowrap text-slate-600">{relativeTime(message?.sentAt ?? c.lastMessageAt, now)}</span>
+                <span className="mt-0.5 flex items-center gap-1" title={unread ? `${c.unreadCount} tin chưa đọc` : "Đã đọc"}>
+                  {unread && c.unreadCount > 1 && <span className="text-[11px] font-semibold text-[#f0643c] tabular-nums">{c.unreadCount > 99 ? "99+" : c.unreadCount}</span>}
+                  <Mail className={cn("size-[18px]", unread ? "text-[#f0643c]" : "text-slate-700")} strokeWidth={1.6} />
+                </span>
+                {replier != null && <StaffAvatar person={people.byId.get(replier)} id={replier} size={20} hint="Người trả lời gần nhất" />}
               </div>
             </button>
           );
@@ -217,6 +253,26 @@ export function ConversationList({
     </aside>
   );
 }
+
+/** Who has the conversation (Chia hội thoại), as a small round picture under the customer's; "Chờ chia" only for those who can split. */
+function Owner({ c, me, person, team, waiting }: { c: ConversationDto; me: number; person: Person | undefined; team: string | null; waiting: boolean }) {
+  const dot = "flex size-[22px] items-center justify-center rounded-full ring-2 ring-white";
+  if (c.assigneeId != null)
+    return <StaffAvatar person={person} id={c.assigneeId} size={22} hint={c.assigneeId === me ? "Phụ trách: bạn" : "Phụ trách"} mine={c.assigneeId === me} />;
+  if (team)
+    return (
+      <span className={cn(dot, "bg-violet-100 text-violet-700")} title={`Nhóm phụ trách: ${team}`}>
+        <Users className="size-3" />
+      </span>
+    );
+  if (!waiting || c.id < 0) return null;
+  return (
+    <span className={cn(dot, "bg-amber-100 text-amber-700")} title="Chờ chia: chưa được chia cho ai">
+      <Hourglass className="size-3" />
+    </span>
+  );
+}
+
 
 export function Chip({ className, children }: { className?: string; children: React.ReactNode }) {
   return (

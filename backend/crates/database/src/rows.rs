@@ -15,6 +15,11 @@ pub struct ConversationRow {
     pub updated_at: DateTime<Utc>,
     pub label_ids: Vec<i64>,
     pub labels_version: i32,
+    pub assignee_id: Option<i64>,
+    pub team_id: Option<i64>,
+    pub assignment_version: i32,
+    pub last_message_outbound: bool,
+    pub last_staff_id: Option<i64>,
 }
 
 impl From<ConversationRow> for ConversationDto {
@@ -31,6 +36,11 @@ impl From<ConversationRow> for ConversationDto {
             updated_at: r.updated_at,
             label_ids: r.label_ids,
             labels_version: r.labels_version,
+            assignee_id: r.assignee_id,
+            team_id: r.team_id,
+            assignment_version: r.assignment_version,
+            last_message_outbound: r.last_message_outbound,
+            last_staff_id: r.last_staff_id,
         }
     }
 }
@@ -43,6 +53,7 @@ pub struct MessageRow {
     pub external_conversation_id: String,
     pub external_message_id: String,
     pub sender_id: String,
+    pub staff_id: Option<i64>,
     pub direction: String,
     pub content: String,
     pub attachments: Json<Vec<AttachmentDto>>,
@@ -87,6 +98,7 @@ impl From<MessageRow> for MessageDto {
             external_conversation_id: r.external_conversation_id,
             external_message_id: r.external_message_id,
             sender_id: r.sender_id,
+            staff_id: r.staff_id,
             direction: r.direction,
             content: r.content,
             attachments: r.attachments.0,

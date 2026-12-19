@@ -21,19 +21,26 @@ import Link from "next/link";
 import { TopNav } from "@/components/inbox/TopNav";
 import { alertNewMessage } from "@/lib/alerts";
 import { api } from "@/lib/api";
+import { useCan } from "@/lib/me";
 import { qk, useRealtime } from "@/lib/realtime";
 import { cn } from "@/lib/utils";
+
+/** The right (Phân quyền) needed to change what a page shows. */
+const PAGE_RIGHTS: Record<string, string> = {
+  "/settings/labels": "settings.labels",
+  "/settings/quick-messages": "settings.quick",
+};
 
 /** Those with an address work; the others are out of the POC. */
 const MENU: [LucideIcon, string, string?][] = [
   [UserCog, "Tài khoản cá nhân"],
   [MessageCircleMore, "Hội thoại"],
-  [MessageSquareText, "Chia hội thoại"],
+  [MessageSquareText, "Chia hội thoại", "/settings/assignment"],
   [Tag, "Nhãn hội thoại", "/settings/labels"],
   [Mail, "Tin nhắn nhanh", "/settings/quick-messages"],
   [Newspaper, "Bài viết"],
   [CalendarDays, "Danh sách pages"],
-  [Users, "Nhân viên"],
+  [Users, "Nhân viên", "/settings/staff"],
   [MessageCircle, "Mua sắm trên Messenger"],
   [ArrowLeftRight, "Conversions API"],
   [Megaphone, "Liên kết tài khoản quảng cáo"],
@@ -45,6 +52,8 @@ const MENU: [LucideIcon, string, string?][] = [
 export function SettingsShell({ page, title, children }: { page: string; title: string; children: React.ReactNode }) {
   const { status, lastEventAt } = useRealtime(alertNewMessage);
   const unread = useQuery({ queryKey: qk.unreadCount, queryFn: api.unreadCount });
+  const canChange = useCan(PAGE_RIGHTS[page] ?? "");
+  const readOnly = page in PAGE_RIGHTS && !canChange;
   return (
     <div className="flex h-screen flex-col text-zinc-900">
       <TopNav page="/settings" unread={unread.data?.count ?? 0} status={status} lastEventAt={lastEventAt} />
@@ -74,6 +83,11 @@ export function SettingsShell({ page, title, children }: { page: string; title: 
         </nav>
         <main className="min-w-0 flex-1 overflow-y-auto px-7 py-5">
           <h1 className="mb-3 text-lg font-semibold">{title}</h1>
+          {readOnly && (
+            <p className="mb-3 rounded-md bg-amber-50 px-4 py-2.5 text-amber-800">
+              Nhóm quyền của bạn chỉ được xem mục này: thay đổi sẽ không được lưu.
+            </p>
+          )}
           {children}
         </main>
       </div>

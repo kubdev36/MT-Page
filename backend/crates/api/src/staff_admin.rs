@@ -1,0 +1,508 @@
+//! The staff page (Cài đặt > Nhân viên). Needs the right staff.manage (the director group always has it): 403 otherwise.
+//! `GET /staff` lists the accounts; `POST /staff` adds one (201, 409 username taken); `PUT /staff/{username}`
+//! renames, moves to another permission group, locks or unlocks, sets the login hours (204, 404, 409 on one's own role or lock);
+//! `PUT /staff/{username}/password` sets a new password and signs that person out everywhere (204, 404);
+//! `DELETE /staff/{username}` removes the account and its sessions (204, 404, 409 on one's own).
+//! A lock or a new password reaches a session up to SESSION_CACHE_FOR late, as with the CLI.
+
+use actix_web::{HttpResponse, delete, get, post, put, web};
+use contracts::{LoginHoursDto, PermissionGroupDto, RightDto, StaffDto};
+use database::{
+    permission_groups,
+    staff::{self, AddStaff, GroupRef, Role, SetGroup},
+};
+use serde::Deserialize;
+
+use crate::{
+    auth::{MAX_PASSWORD, MIN_PASSWORD, Me, hash_password},
+    conversations::db_error,
+    staff_cli::clean_username,
+    state::AppState,
+};
+
+const MAX_NAME: usize = 100;
+
+pub fn routes(cfg: &mut web::ServiceConfig) {
+    cfg.service(list)
+        .service(add)
+        .service(update)
+        .service(reset_password)
+        .service(remove)
+        .service(groups)
+        .service(create_group)
+        .service(update_group)
+        .service(delete_group)
+        .service(set_right);
+}
+
+fn refused(me: &Me) -> Option<HttpResponse> {
+    (!me.0.can(permission_groups::STAFF_MANAGE)).then(|| {
+        HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "no right",
+            "message": "Nhóm quyền của bạn không được quản lý nhân viên.",
+        }))
+    })
+}
+
+fn invalid(message: &str) -> HttpResponse {
+    HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid", "message": message }))
+}
+
+fn no_account() -> HttpResponse {
+    HttpResponse::NotFound()
+        .json(serde_json::json!({ "error": "not found", "message": "Không có tài khoản này." }))
+}
+
+fn no_group() -> HttpResponse {
+    HttpResponse::BadRequest().json(serde_json::json!({
+        "error": "group",
+        "message": "Nhóm quyền này không còn hoặc đã ngừng hoạt động.",
+    }))
+}
+
+fn clean_name(raw: &str) -> Result<String, Box<HttpResponse>> {
+    let name = raw.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME {
+        return Err(Box::new(invalid("Tên hiển thị cần 1 đến 100 ký tự.")));
+    }
+    Ok(name.to_string())
+}
+
+/// Argon2 off the request threads.
+async fn hashed(password: String) -> Result<String, Box<HttpResponse>> {
+    let n = password.chars().count();
+    if !(MIN_PASSWORD..=MAX_PASSWORD).contains(&n) {
+        return Err(Box::new(invalid(&format!(
+            "Mật khẩu cần {MIN_PASSWORD} đến {MAX_PASSWORD} ký tự."
+        ))));
+    }
+    match web::block(move || hash_password(&password)).await {
+        Ok(Ok(h)) => Ok(h),
+        _ => Err(Box::new(
+            HttpResponse::InternalServerError().json(serde_json::json!({ "error": "hash" })),
+        )),
+    }
+}
+
+#[get("/staff")]
+async fn list(state: web::Data<AppState>, me: Me) -> HttpResponse {
+    if let Some(r) = refused(&me) {
+        return r;
+    }
+    match staff::list(&state.pg).await {
+        Ok(rows) => {
+            let items: Vec<StaffDto> = rows
+                .into_iter()
+                .map(|s| StaffDto {
+                    id: s.id,
+                    username: s.username,
+                    display_name: s.display_name,
+                    role: Role::parse(&s.role)
+                        .unwrap_or(Role::Agent)
+                        .as_str()
+                        .to_string(),
+                    group_id: s.group_id,
+                    group_name: s.group_name,
+                    locked: s.locked,
+                    last_seen_at: s.last_seen_at,
+                    last_login_at: s.last_login_at,
+                    created_at: s.created_at,
+                    login_hours: LoginHoursDto {
+                        enabled: s.login_hours,
+                        from: s.login_from,
+                        to: s.login_to,
+                    },
+                })
+                .collect();
+            HttpResponse::Ok().json(serde_json::json!({ "items": items }))
+        }
+        Err(e) => db_error("staff.list", e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddInput {
+    username: String,
+    display_name: String,
+    password: String,
+    group_id: i64,
+}
+
+#[post("/staff")]
+async fn add(state: web::Data<AppState>, me: Me, body: web::Json<AddInput>) -> HttpResponse {
+    if let Some(r) = refused(&me) {
+        return r;
+    }
+    let input = body.into_inner();
+    let Ok(username) = clean_username(&input.username) else {
+        return invalid(
+            "Tên đăng nhập cần 3 đến 50 ký tự: chữ thường không dấu, số, dấu chấm, gạch ngang, gạch dưới.",
+        );
+    };
+    let name = match clean_name(&input.display_name) {
+        Ok(v) => v,
+        Err(r) => return *r,
+    };
+    let hash = match hashed(input.password).await {
+        Ok(v) => v,
+        Err(r) => return *r,
+    };
+    match staff::add(
+        &state.pg,
+        &username,
+        &name,
+        &hash,
+        GroupRef::Id(input.group_id),
+    )
+    .await
+    {
+        Ok(AddStaff::Added(id)) => {
+            tracing::info!(
+                stage = "staff.add",
+                by = me.0.id,
+                staff_id = id,
+                group_id = input.group_id,
+                "staff added"
+            );
+            HttpResponse::Created().json(serde_json::json!({ "id": id }))
+        }
+        Ok(AddStaff::UsernameTaken) => HttpResponse::Conflict().json(serde_json::json!({
+            "error": "username taken",
+            "conflict": "username",
+            "message": "Tên đăng nhập này đã có.",
+        })),
+        Ok(AddStaff::NoGroup) => no_group(),
+        Err(e) => db_error("staff.add", e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInput {
+    display_name: Option<String>,
+    group_id: Option<i64>,
+    locked: Option<bool>,
+    login_hours: Option<LoginHoursDto>,
+}
+
+#[put("/staff/{username}")]
+async fn update(
+    state: web::Data<AppState>,
+    me: Me,
+    path: web::Path<String>,
+    body: web::Json<UpdateInput>,
+) -> HttpResponse {
+    if let Some(r) = refused(&me) {
+        return r;
+    }
+    let Ok(username) = clean_username(&path.into_inner()) else {
+        return no_account();
+    };
+    let input = body.into_inner();
+    let name = match input.display_name.as_deref().map(clean_name).transpose() {
+        Ok(v) => v,
+        Err(r) => return *r,
+    };
+    if let Some(h) = &input.login_hours
+        && (!(0..1440).contains(&h.from) || !(0..1440).contains(&h.to) || h.from == h.to)
+    {
+        return invalid("Giờ bắt đầu và giờ kết thúc phải khác nhau.");
+    }
+    // So that there is always a director left to undo it.
+    if username == me.0.username && (input.group_id.is_some() || input.locked == Some(true)) {
+        return HttpResponse::Conflict().json(serde_json::json!({
+            "error": "self",
+            "conflict": "self",
+            "message": "Không tự khóa hay tự đổi nhóm quyền của chính mình được.",
+        }));
+    }
+    let pg = &state.pg;
+    let done = async {
+        if let Some(group_id) = input.group_id {
+            match staff::set_group(pg, &username, GroupRef::Id(group_id)).await? {
+                SetGroup::Done => {}
+                SetGroup::NoAccount => return Ok(Some(false)),
+                SetGroup::NoGroup => return Ok(None),
+            }
+        }
+        if let Some(name) = &name
+            && !staff::rename(pg, &username, name).await?
+        {
+            return Ok(Some(false));
+        }
+        if let Some(h) = &input.login_hours
+            && !staff::set_login_hours(pg, &username, h.enabled, h.from, h.to).await?
+        {
+            return Ok(Some(false));
+        }
+        if let Some(locked) = input.locked
+            && staff::set_locked(pg, &username, locked).await?.is_none()
+        {
+            return Ok(Some(false));
+        }
+        staff::credentials(pg, &username)
+            .await
+            .map(|c| Some(c.is_some()))
+    };
+    match done.await {
+        Ok(Some(true)) => {
+            tracing::info!(stage = "staff.update", by = me.0.id, username, group_id = ?input.group_id, locked = ?input.locked, "staff changed");
+            HttpResponse::NoContent().finish()
+        }
+        Ok(Some(false)) => no_account(),
+        Ok(None) => no_group(),
+        Err(e) => db_error("staff.update", e),
+    }
+}
+
+#[derive(Deserialize)]
+struct PasswordInput {
+    password: String,
+}
+
+#[put("/staff/{username}/password")]
+async fn reset_password(
+    state: web::Data<AppState>,
+    me: Me,
+    path: web::Path<String>,
+    body: web::Json<PasswordInput>,
+) -> HttpResponse {
+    if let Some(r) = refused(&me) {
+        return r;
+    }
+    let Ok(username) = clean_username(&path.into_inner()) else {
+        return no_account();
+    };
+    let hash = match hashed(body.into_inner().password).await {
+        Ok(v) => v,
+        Err(r) => return *r,
+    };
+    match staff::set_password(&state.pg, &username, &hash).await {
+        Ok(true) => {
+            tracing::info!(
+                stage = "staff.password",
+                by = me.0.id,
+                username,
+                "password reset"
+            );
+            HttpResponse::NoContent().finish()
+        }
+        Ok(false) => no_account(),
+        Err(e) => db_error("staff.password", e),
+    }
+}
+
+#[delete("/staff/{username}")]
+async fn remove(state: web::Data<AppState>, me: Me, path: web::Path<String>) -> HttpResponse {
+    if let Some(r) = refused(&me) {
+        return r;
+    }
+    let Ok(username) = clean_username(&path.into_inner()) else {
+        return no_account();
+    };
+    if username == me.0.username {
+        return HttpResponse::Conflict().json(serde_json::json!({
+            "error": "self",
+            "conflict": "self",
+            "message": "Không tự xóa tài khoản của chính mình được.",
+        }));
+    }
+    match staff::delete(&state.pg, &username).await {
+        Ok(true) => {
+            tracing::info!(
+                stage = "staff.delete",
+                by = me.0.id,
+                username,
+                "staff deleted"
+            );
+            HttpResponse::NoContent().finish()
+        }
+        Ok(false) => no_account(),
+        Err(e) => db_error("staff.delete", e),
+    }
+}
+
+// Nhóm quyền. `GET /permission-groups` (with the rights catalog of Phân quyền; PUT
+// /permission-groups/{id}/rights/{key} gives or takes one) (201/409 on POST, 204/400/404/409 on PUT and DELETE). The two built-in
+// groups cannot be renamed, stopped or deleted (409 "built-in"); a group with staff in it cannot be deleted (409
+// "in use"). Needs staff.manage, like the staff list.
+
+const MAX_GROUP_NAME: usize = 50;
+
+fn clean_group_name(raw: &str) -> Result<String, Box<HttpResponse>> {
+    let name = raw.trim();
+    if name.is_empty() || name.chars().count() > MAX_GROUP_NAME {
+        return Err(Box::new(invalid("Tên nhóm quyền cần 1 đến 50 ký tự.")));
+    }
+    Ok(name.to_string())
+}
+
+fn group_answer(change: permission_groups::Change) -> HttpResponse {
+    use permission_groups::Change;
+    let conflict = |code: &str, message: &str| {
+        HttpResponse::Conflict()
+            .json(serde_json::json!({ "error": code, "conflict": code, "message": message }))
+    };
+    match change {
+        Change::Done => HttpResponse::NoContent().finish(),
+        Change::NotFound => HttpResponse::NotFound().json(
+            serde_json::json!({ "error": "not found", "message": "Không có nhóm quyền này." }),
+        ),
+        Change::BuiltIn => conflict("built-in", "Không sửa hay xóa được nhóm quyền mặc định."),
+        Change::NameTaken => conflict("name", "Tên nhóm quyền này đã có."),
+        Change::Kept => conflict("kept", "Nhóm Giám đốc luôn có quyền quản lý nhân viên."),
+        Change::InUse => conflict(
+            "in use",
+            "Nhóm quyền còn nhân viên: hãy chuyển họ sang nhóm khác trước khi xóa.",
+        ),
+    }
+}
+
+#[get("/permission-groups")]
+async fn groups(state: web::Data<AppState>, me: Me) -> HttpResponse {
+    if let Some(r) = refused(&me) {
+        return r;
+    }
+    match permission_groups::list(&state.pg).await {
+        Ok(rows) => {
+            let items: Vec<PermissionGroupDto> = rows
+                .into_iter()
+                .map(|g| PermissionGroupDto {
+                    id: g.id,
+                    name: g.name,
+                    rights: permission_groups::rights_of(&g.kind, g.rights),
+                    kind: g.kind,
+                    active: g.active,
+                    staff_count: g.staff_count,
+                })
+                .collect();
+            let rights: Vec<RightDto> = permission_groups::RIGHTS
+                .iter()
+                .map(|(section, key, label)| RightDto {
+                    section: section.to_string(),
+                    key: key.to_string(),
+                    label: label.to_string(),
+                })
+                .collect();
+            HttpResponse::Ok().json(serde_json::json!({ "items": items, "rights": rights }))
+        }
+        Err(e) => db_error("groups.list", e),
+    }
+}
+
+#[derive(Deserialize)]
+struct GroupInput {
+    name: String,
+}
+
+#[post("/permission-groups")]
+async fn create_group(
+    state: web::Data<AppState>,
+    me: Me,
+    body: web::Json<GroupInput>,
+) -> HttpResponse {
+    if let Some(r) = refused(&me) {
+        return r;
+    }
+    let name = match clean_group_name(&body.name) {
+        Ok(v) => v,
+        Err(r) => return *r,
+    };
+    match permission_groups::create(&state.pg, &name).await {
+        Ok(permission_groups::Create::Created(id)) => {
+            tracing::info!(
+                stage = "groups.create",
+                by = me.0.id,
+                group_id = id,
+                "permission group added"
+            );
+            HttpResponse::Created().json(serde_json::json!({ "id": id }))
+        }
+        Ok(permission_groups::Create::NameTaken) => {
+            group_answer(permission_groups::Change::NameTaken)
+        }
+        Err(e) => db_error("groups.create", e),
+    }
+}
+
+#[derive(Deserialize)]
+struct GroupChange {
+    name: Option<String>,
+    active: Option<bool>,
+}
+
+#[put("/permission-groups/{id}")]
+async fn update_group(
+    state: web::Data<AppState>,
+    me: Me,
+    path: web::Path<i64>,
+    body: web::Json<GroupChange>,
+) -> HttpResponse {
+    if let Some(r) = refused(&me) {
+        return r;
+    }
+    let input = body.into_inner();
+    let name = match input.name.as_deref().map(clean_group_name).transpose() {
+        Ok(v) => v,
+        Err(r) => return *r,
+    };
+    let id = path.into_inner();
+    match permission_groups::update(&state.pg, id, name.as_deref(), input.active).await {
+        Ok(change) => {
+            tracing::info!(stage = "groups.update", by = me.0.id, group_id = id, active = ?input.active, "permission group changed");
+            group_answer(change)
+        }
+        Err(e) => db_error("groups.update", e),
+    }
+}
+
+#[delete("/permission-groups/{id}")]
+async fn delete_group(state: web::Data<AppState>, me: Me, path: web::Path<i64>) -> HttpResponse {
+    if let Some(r) = refused(&me) {
+        return r;
+    }
+    let id = path.into_inner();
+    match permission_groups::delete(&state.pg, id).await {
+        Ok(change) => {
+            tracing::info!(
+                stage = "groups.delete",
+                by = me.0.id,
+                group_id = id,
+                "permission group delete"
+            );
+            group_answer(change)
+        }
+        Err(e) => db_error("groups.delete", e),
+    }
+}
+
+#[derive(Deserialize)]
+struct RightInput {
+    granted: bool,
+}
+
+/// Phân quyền: one checkbox. Saved at once, as on Vpage; a session sees it within SESSION_CACHE_FOR.
+#[put("/permission-groups/{id}/rights/{key}")]
+async fn set_right(
+    state: web::Data<AppState>,
+    me: Me,
+    path: web::Path<(i64, String)>,
+    body: web::Json<RightInput>,
+) -> HttpResponse {
+    if let Some(r) = refused(&me) {
+        return r;
+    }
+    let (id, key) = path.into_inner();
+    if !permission_groups::is_right(&key) {
+        return invalid("Không có quyền này.");
+    }
+    let granted = body.granted;
+    match permission_groups::set_right(&state.pg, id, &key, granted).await {
+        Ok(change) => {
+            tracing::info!(stage = "groups.right", by = me.0.id, group_id = id, right = %key, granted, "right changed");
+            group_answer(change)
+        }
+        Err(e) => db_error("groups.right", e),
+    }
+}

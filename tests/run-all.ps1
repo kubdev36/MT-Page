@@ -30,6 +30,7 @@ $tests = @(
     "failure\t32-labels.ps1",
     "failure\t33-notes.ps1",
     "failure\t34-quick-messages.ps1",
+    "failure\t35-login.ps1",
     "failure\t12-read-merge-pending.ps1",
     "failure\t13-redis-subscriber-drop.ps1",
     "failure\t14-redis-down.ps1"

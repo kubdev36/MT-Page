@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { LinkedText } from "./LinkedText";
 import { PickedFiles } from "./PickedFiles";
 import { Tile } from "./SharedMedia";
+import { useCan } from "@/lib/me";
 
 /** Same limit as the API (domain::MAX_REPLY_CHARS). */
 const MAX_CHARS = 2000;
@@ -34,6 +35,7 @@ export function Notes({ conversation: c }: { conversation: ConversationDto }) {
   const draft = useNoteDraft(c);
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const canWrite = useCan("conversation.notes");
   // Not stored yet: nothing to attach a note to.
   const locked = c.id < 0 || draft.saving;
   const addFiles = (files: File[]) => {
@@ -42,6 +44,8 @@ export function Notes({ conversation: c }: { conversation: ConversationDto }) {
     input.current?.focus(); // Enter saves
   };
   const save = () => void saveNote(qc, c);
+  // Phân quyền: without it the notes are only read.
+  if (!canWrite) return null;
 
   return (
     <div className="border-b border-slate-200 p-2.5">
@@ -168,6 +172,7 @@ function SavedNotes({ conversationId }: { conversationId: number }) {
 
 function Note({ note: n, conversationId }: { note: NoteDto; conversationId: number }) {
   const qc = useQueryClient();
+  const canWrite = useCan("conversation.notes");
   const [removing, setRemoving] = useState<"ask" | "busy" | "failed" | null>(null);
   const remove = async () => {
     setRemoving("busy");
@@ -196,7 +201,7 @@ function Note({ note: n, conversationId }: { note: NoteDto; conversationId: numb
         <span>
           {n.actor === "agent" ? "Nhân viên" : n.actor} · {shortDateTime(n.createdAt)}
         </span>
-        {removing === null ? (
+        {!canWrite ? null : removing === null ? (
           <button
             onClick={() => setRemoving("ask")}
             title="Xóa ghi chú"

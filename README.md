@@ -45,6 +45,8 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 
 **Tin nhắn nhanh:** gõ "/" rồi phím tắt trong ô chat (hoặc bấm nút tin nhắn ở thanh dưới ô chat để tìm), chọn bằng mũi tên và Enter hoặc Tab. Nội dung được chèn vào ô để sửa trước khi gửi; ảnh, file của tin nhắn đi kèm, và các tin nhắn con được gửi ngay sau, theo thứ tự (bấm hình bút để sửa hay bỏ chữ, ảnh của tin con cho riêng lần gửi đó). Tin không có phím tắt được gọi bằng "/" và số thứ tự của nó trong các tin đang bật (ví dụ /2); tắt việc này ở ô "Tắt tự động hiển thị phím tắt theo số thứ tự" của nhóm. Tạo và sửa ở **Cài đặt › Tin nhắn nhanh**: mỗi nhóm dùng cho các page được chọn, có nhập, xuất file Excel (chỉ chữ, không gồm ảnh, file). Từ khóa {FULL_NAME} được thay bằng tên khách, {STAFF_NAME} bằng "Nhân viên" (chưa có đăng nhập), {A|B} bằng một từ chọn ngẫu nhiên. "Ưu tiên gửi: chữ trước" gửi chữ thành tin riêng rồi mới tới ảnh, file. Ảnh, file của tin nhắn nhanh không bao giờ gửi thẳng: mỗi lần gửi, máy chủ tạo một bản sao cho hội thoại đó.
 
+**Chia hội thoại** (ADR-028): bật ở **Cài đặt › Chia hội thoại**, tắt sẵn. Ba chế độ như Vpage: theo nhân viên (theo tỷ lệ, chỉ chia cho người đang online và đã bấm "Bắt đầu nhận hội thoại" ở thanh trên), theo nhóm, và thủ công (trưởng nhóm tự chia). Mỗi chế độ có nhiều cấu hình, một page chỉ nằm trong một cấu hình. Khi bật, nhân viên chỉ thấy hội thoại của mình; trưởng nhóm và nhóm quyền có "Xem tất cả hội thoại" thấy hết. Người phụ trách, chia lại và lịch sử chia ở tab **Chia hội thoại** bên phải khung chat; lọc theo người phụ trách bằng nút hình người ở thanh bên.
+
 **Tin nháp và âm báo:** chữ, ảnh, file đang soạn được giữ khi chuyển hội thoại, nhưng mất khi tải lại trang. Tin mới ở hội thoại khác có âm báo, bật tắt bằng nút chuông; tên tab hiện số hội thoại chưa đọc.
 
 ## Yêu cầu
@@ -57,16 +59,19 @@ Docker Desktop, Rust stable (≥ 1.85, edition 2024), PowerShell hoặc bash. M�
 # 1. Docker (PG 55432, Redis 56379) + build release + migrate + chạy API, worker và nền tảng giả (3002) ở nền
 .\scripts\start-all.ps1
 
-# 2. Giao diện, mở http://localhost:3000
+# 2. Tạo tài khoản để đăng nhập (chạy trong backend/; mật khẩu 8-128 ký tự, gõ khi được hỏi)
+cd backend; .\target\release\mtm-api.exe staff add lan "Trần Ngọc Lan"; cd ..
+
+# 3. Giao diện, mở http://localhost:3000 và đăng nhập
 pnpm install
 pnpm web
 
-# 3. Bắn tin giả rồi kiểm tra (chạy trong backend/)
+# 4. Bắn tin giả rồi kiểm tra (chạy trong backend/)
 cd backend
 .\target\release\mtm-sim.exe send --run demo --count 200 --rate 20 --conversations 10
 .\target\release\mtm-sim.exe verify --run demo
 
-# 4. Trả lời: gõ trong ô nhập của hội thoại (Enter để gửi), hoặc bằng simulator
+# 5. Trả lời: gõ trong ô nhập của hội thoại (Enter để gửi), hoặc bằng simulator
 .\target\release\mtm-sim.exe reply --run demo --count 20 --demo
 .\target\release\mtm-sim.exe verify-out --run demo
 ```
@@ -95,10 +100,25 @@ Tin trả lời có chứa `#reject` sẽ bị nền tảng giả từ chối (4
 
 Muốn xem log trực tiếp thì không dùng `start-all`, mà chạy từng tiến trình trong terminal riêng: `.\target\release\mtm-api.exe serve` và `.\target\release\mtm-worker.exe`. Số đo độ trễ phải lấy từ bản `--release`; bản debug chậm hơn khoảng 30 lần.
 
+## Đăng nhập
+
+Mọi API và WebSocket đều cần đăng nhập (ADR-027), trừ webhook và `/health`. Chưa đăng nhập thì API trả 401 và giao diện chuyển về trang đăng nhập. Tài khoản tạm thời tạo bằng lệnh, sau này sẽ lấy từ ERP:
+
+| Lệnh (trong `backend/`) | Việc |
+|---|---|
+| `mtm-api staff add <tên> "<Tên hiển thị>"` | Tạo tài khoản. Tên đăng nhập 3-50 ký tự `a-z 0-9 . - _`. Mật khẩu đọc từ `MTM_STAFF_PASSWORD` hoặc gõ vào khi được hỏi, không đặt trên dòng lệnh |
+| `mtm-api staff password <tên>` | Đổi mật khẩu; người đó bị đăng xuất ở mọi nơi |
+| `mtm-api staff lock <tên>` / `unlock <tên>` | Khóa, mở khóa; khóa thì bị đăng xuất ngay, WebSocket đang mở bị đóng trong vòng 30 giây |
+| `mtm-api staff list` | Danh sách, lần dùng gần nhất |
+
+Phiên đăng nhập hết khi không dùng 12 giờ, và dài nhất 7 ngày. API nhớ phiên 5 giây để không hỏi DB ở mọi request, nên khóa hay đổi mật khẩu có hiệu lực chậm nhất sau 5 giây. Yêu cầu POST, PUT, DELETE từ trang của site khác bị từ chối (403). Sai mật khẩu 10 lần trong 15 phút thì tên đó bị chặn 15 phút (50 lần với một địa chỉ IP). Tên trong ghi chú, lịch sử nhãn và từ khóa {STAFF_NAME} là tên hiển thị của người đăng nhập. Demo có sẵn tài khoản `lan` và `minh`, mật khẩu `demo-2026`. Test và `mtm-sim` dùng tài khoản `tester` (tạo tự động, xem `Connect-Api` trong `scripts/lib.ps1`).
+
 ## API
 
 | Endpoint | Mô tả |
 |---|---|
+| `POST /auth/login` | Body `{"username","password"}`. 200 kèm cookie `mtm_session` (HttpOnly, SameSite=Lax); 401 sai tên hoặc mật khẩu (cùng một câu trả lời); 403 tài khoản bị khóa; 429 sai quá nhiều lần |
+| `POST /auth/logout`, `GET /auth/me` | Đăng xuất (204); người đang đăng nhập `{"id","username","displayName"}` |
 | `POST /webhooks/mock` | Nhận tin giả. 200 = đã vào hàng đợi bền (`duplicate: true` nếu trùng); 400 sai dữ liệu; 403 kênh ngoài phạm vi; 503 PG lỗi, gửi lại. Ảnh: `"attachments":[{"type":"image","url":"…"}]`, khi đó `content` được để trống. File: `{"type":"file","url":"…","name":"bao-gia.pdf","size":12345}` (`name`, `size` không bắt buộc) |
 | `POST /webhooks/mock/receipts` | Khách đã nhận hoặc đã xem tin của ta. Body `{"platform":"mock","channelId","conversationId","event":"received"\|"seen","messageIds":[...],"at"}`, `messageIds` là mã tin của nền tảng. Ghi DB ngay, báo lại nhiều lần không sao; 503 thì gửi lại |
 | `GET /conversations?channels=&before=&limit=` | Danh sách hội thoại, mới nhất trước, phân trang bằng cursor (mặc định 50, tối đa 200 mỗi trang). Trang đầu có thêm hội thoại chưa ghi xong DB (id âm) |
@@ -132,6 +152,8 @@ Log mặc định là JSON, mỗi dòng một sự kiện. Muốn log dễ đọ
 cd backend
 cargo test --workspace                       # unit test, không cần Docker
 cargo test --workspace -- --include-ignored  # thêm integration test, cần docker compose up
+cd ..
+pnpm --filter mtm-web test                   # test của web app (node --test), vd. trang đăng nhập chỉ quay về trang của mình
 ```
 
 Test end-to-end, test sự cố và đo hiệu năng nằm trong [tests/](tests/README.md). Tải hỗn hợp (webhook + 100 nhân viên dùng inbox + WebSocket, có ngưỡng p95) chạy bằng k6: `.\tests\k6\run-mixed.ps1`.
@@ -167,6 +189,8 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `REDIS_URL` | `redis://127.0.0.1:56379` | |
 | `API_BIND` | `127.0.0.1:3001` | |
 | `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các kênh API chấp nhận (phạm vi) |
+| `COOKIE_SECURE` | `false` | `true` khi giao diện chạy qua https: cookie đăng nhập chỉ đi qua https |
+| `TRUSTED_PROXIES` | (trống) | Địa chỉ IP các proxy được tin header X-Forwarded-For, để giới hạn đăng nhập theo IP đúng người. Trống = không tin ai, dùng IP của kết nối. Chỉ đặt cho proxy tự nối IP nó thấy (nginx với `$proxy_add_x_forwarded_for`); Next một mình thì không, vì nó chuyển nguyên header trình duyệt gửi |
 | `FAULT_SLEEP_AFTER_COMMIT_MS` | (trống) | **Chỉ để test T03**: worker ngủ sau commit, trước ack |
 | `PG_MAX_CONNECTIONS` | `20` | Số kết nối PG của mỗi tiến trình (API, worker) |
 | `PG_INGEST_CONNECTIONS` | `10` | Chỉ ở API: pool riêng cho webhook enqueue, để request đọc chậm không làm webhook hết kết nối |
@@ -221,7 +245,7 @@ POC-MTPAGE/
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify, nền tảng giả, gửi trả lời
 ├── tests/
 │   ├── load/                   # T01, T07, các script đo hiệu năng
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn), T30 (đã nhận, đã xem), T31 (tin chưa hỗ trợ), T32 (nhãn), T33 (ghi chú), T34 (tin nhắn nhanh)
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn), T30 (đã nhận, đã xem), T31 (tin chưa hỗ trợ), T32 (nhãn), T33 (ghi chú), T34 (tin nhắn nhanh), T35 (đăng nhập, nhân viên, phân quyền), T36 (chia hội thoại)
 ├── scripts/                    # start-all, stop-all, reset-db, get-stickers (tải hình sticker của Zalo), get-store-maps (vẽ bản đồ cửa hàng)
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docker-compose.yml

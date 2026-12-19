@@ -261,7 +261,7 @@ async fn a_reply_uses_each_upload_once_and_only_from_its_channel() {
         let (pool, scope) = (pool.clone(), scope.clone());
         async move {
             let reply =
-                NewReply { client_message_id: client_id, content: "", attachments: &images, quote: None, trace_id: "t" };
+                NewReply { client_message_id: client_id, content: "", attachments: &images, quote: None, trace_id: "t", staff_id: None };
             create_reply(&pool, &scope, conversation, &reply).await.unwrap()
         }
     };

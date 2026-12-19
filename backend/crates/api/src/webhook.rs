@@ -220,6 +220,7 @@ fn pending_dto(e: &MessageEnvelope) -> MessageDto {
         external_conversation_id: e.external_conversation_id.clone(),
         external_message_id: e.external_message_id.clone(),
         sender_id: e.external_customer_id.clone(),
+        staff_id: None,
         direction: "inbound".to_string(),
         content: e.content.clone(),
         attachments: e.attachment_dtos(),

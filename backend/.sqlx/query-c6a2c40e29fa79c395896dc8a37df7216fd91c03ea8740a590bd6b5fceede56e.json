@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, config_id, name, ratio FROM assignment_teams ORDER BY config_id, position, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "config_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_teams",
+            "name": "config_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "assignment_teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ratio",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "assignment_teams",
+            "name": "ratio"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "c6a2c40e29fa79c395896dc8a37df7216fd91c03ea8740a590bd6b5fceede56e"
+}

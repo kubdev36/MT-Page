@@ -27,19 +27,30 @@ pub struct MockWebhookRequest {
 
 /// A type we do not know must not lose the customer's message: it becomes [`AttachmentKind::Unsupported`], whatever
 /// its other fields are. A GIF is an image to us.
-fn known_or_unsupported<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<InboundAttachment>, D::Error> {
+fn known_or_unsupported<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<InboundAttachment>, D::Error> {
     let read = |mut a: serde_json::Value| {
         let Some(kind) = a.get("type").and_then(|t| t.as_str()).map(str::to_string) else {
             return serde_json::from_value(a);
         };
         if kind == "gif" {
             a = serde_json::json!({ "type": AttachmentKind::Image, "url": a.get("url") });
-        } else if serde_json::from_value(kind.into()).unwrap_or(AttachmentKind::Unsupported) == AttachmentKind::Unsupported {
-            return Ok(InboundAttachment { kind: AttachmentKind::Unsupported, ..Default::default() });
+        } else if serde_json::from_value(kind.into()).unwrap_or(AttachmentKind::Unsupported)
+            == AttachmentKind::Unsupported
+        {
+            return Ok(InboundAttachment {
+                kind: AttachmentKind::Unsupported,
+                ..Default::default()
+            });
         }
         serde_json::from_value(a)
     };
-    Vec::<serde_json::Value>::deserialize(d)?.into_iter().map(read).collect::<Result<_, _>>().map_err(serde::de::Error::custom)
+    Vec::<serde_json::Value>::deserialize(d)?
+        .into_iter()
+        .map(read)
+        .collect::<Result<_, _>>()
+        .map_err(serde::de::Error::custom)
 }
 
 /// Body of `POST /webhooks/mock/receipts`: what became of our messages on the customer's phone.
@@ -218,7 +229,10 @@ pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
             AttachmentKind::Audio => VOICE_PREVIEW.to_string(),
             AttachmentKind::Unsupported => UNSUPPORTED_PREVIEW.to_string(),
             AttachmentKind::Link => {
-                let shown = a.link.as_ref().map(|l| l.description.as_ref().unwrap_or(&l.url));
+                let shown = a
+                    .link
+                    .as_ref()
+                    .map(|l| l.description.as_ref().unwrap_or(&l.url));
                 format!("[Liên kết] {}", shown.map_or("", String::as_str))
             }
         },
@@ -435,6 +449,9 @@ pub struct MessageDto {
     pub external_conversation_id: String,
     pub external_message_id: String,
     pub sender_id: String,
+    /// Replies: the staff member who sent it from MTMPage. `None` for customer messages and older replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_id: Option<i64>,
     pub direction: String,
     pub content: String,
     #[serde(default)]
@@ -469,6 +486,20 @@ pub struct ConversationDto {
     /// +1 on every change of `label_ids`. Clients keep the highest.
     #[serde(default)]
     pub labels_version: i32,
+    /// Staff in charge (Chia hội thoại). `None` with `team_id` = the team has it; both `None` = waiting.
+    #[serde(default)]
+    pub assignee_id: Option<i64>,
+    #[serde(default)]
+    pub team_id: Option<i64>,
+    /// +1 on every change of the two above. Clients keep the highest; a change must name the one it saw.
+    #[serde(default)]
+    pub assignment_version: i32,
+    /// The last message was sent by the page (shown as a reply arrow).
+    #[serde(default)]
+    pub last_message_outbound: bool,
+    /// Who sent it, when a staff member did.
+    #[serde(default)]
+    pub last_staff_id: Option<i64>,
 }
 
 /// Labels for the channels attached to the group (ADR-023).
@@ -614,6 +645,310 @@ pub struct NoteInput {
     pub attachment_ids: Vec<String>,
 }
 
+/// The person signed in (ADR-027).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeDto {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    /// "director" ("Giám đốc doanh nghiệp") or "agent" ("Nhân viên trực page").
+    pub role: String,
+    /// Keys of the rights of its permission group (Phân quyền).
+    pub rights: Vec<String>,
+}
+
+/// A row of the staff page (Cài đặt > Nhân viên).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaffDto {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    /// "director" (manages staff) or "agent".
+    pub role: String,
+    pub group_id: i64,
+    pub group_name: String,
+    pub locked: bool,
+    pub last_seen_at: Option<DateTime<Utc>>,
+    pub last_login_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub login_hours: LoginHoursDto,
+}
+
+/// A row of Cài đặt > Nhân viên > Nhóm quyền.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionGroupDto {
+    pub id: i64,
+    pub name: String,
+    /// "director", "agent" (the two built-in groups, which cannot be changed) or "custom".
+    pub kind: String,
+    pub active: bool,
+    pub staff_count: i64,
+    /// What the group may do (fixed for the built-in groups).
+    pub rights: Vec<String>,
+}
+
+/// One row of the Phân quyền tab.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RightDto {
+    pub section: String,
+    pub key: String,
+    pub label: String,
+}
+
+/// "Chỉ cho phép đăng nhập theo thời gian bên dưới": minutes after midnight, Vietnam time; from > to wraps past
+/// midnight. Never applies to a director.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginHoursDto {
+    pub enabled: bool,
+    pub from: i16,
+    pub to: i16,
+}
+
+/// Cài đặt > Chia hội thoại: the switches. Durations are minutes; times of day are minutes after midnight,
+/// Vietnam time. Missing fields take their default, so a stored value from an older version still reads.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AssignmentSettings {
+    /// "Bật tính năng chia hội thoại".
+    pub enabled: bool,
+    /// "staff" (Chia theo nhân viên), "team" (Chia theo nhóm) or "manual" (Chia thủ công).
+    pub mode: String,
+    /// "Chỉ chia hội thoại trong khung giờ".
+    pub hours: LoginHoursDto,
+    pub staff: StaffModeSettings,
+    pub team: TeamModeSettings,
+    pub manual: ManualModeSettings,
+}
+
+impl Default for AssignmentSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: "staff".into(),
+            hours: LoginHoursDto { enabled: false, from: 7 * 60, to: 23 * 60 + 55 },
+            staff: StaffModeSettings::default(),
+            team: TeamModeSettings::default(),
+            manual: ManualModeSettings::default(),
+        }
+    }
+}
+
+/// Chia theo nhân viên.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StaffModeSettings {
+    /// "Không chia hội thoại cho nhân viên có số hội thoại [Chưa đọc|Chưa trả lời] vượt quá N".
+    pub limit_enabled: bool,
+    /// "unread" or "unreplied".
+    pub limit_kind: String,
+    pub limit: i32,
+    /// "Chỉ chia hội thoại cho nhân viên đang online", away after `away_minutes` without using the inbox.
+    pub online_only: bool,
+    pub away_minutes: i32,
+    /// "Chuyển hội thoại cho nhân viên khác nếu hội thoại [Chưa trả lời|Chưa đọc] sau N".
+    pub transfer_enabled: bool,
+    pub transfer_kind: String,
+    pub transfer_minutes: i32,
+    /// "Chia hội thoại theo tỉ lệ cho tất cả nhân viên khi không có nhân viên nào online".
+    pub fallback_all: bool,
+    /// "Cho phép nhân viên không nằm trong danh sách xem được tất cả các hội thoại".
+    pub outsiders_see_all: bool,
+    /// "Cho phép nhân viên xem hội thoại của các page không nằm trong cấu hình nào".
+    pub unconfigured_visible: bool,
+    /// "Cho phép nhân viên tự chọn trạng thái Nhận hội thoại/ngừng nhận hội thoại".
+    pub self_status: bool,
+}
+
+impl Default for StaffModeSettings {
+    fn default() -> Self {
+        Self {
+            limit_enabled: false,
+            limit_kind: "unread".into(),
+            limit: 100,
+            online_only: true,
+            away_minutes: 30,
+            transfer_enabled: false,
+            transfer_kind: "unreplied".into(),
+            transfer_minutes: 60,
+            fallback_all: false,
+            outsiders_see_all: false,
+            unconfigured_visible: true,
+            self_status: true,
+        }
+    }
+}
+
+/// Chia theo nhóm.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TeamModeSettings {
+    pub outsiders_see_all: bool,
+    pub unconfigured_visible: bool,
+}
+
+/// Chia thủ công.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ManualModeSettings {
+    /// "Tự động chuyển hội thoại về danh sách chờ Chia nếu nhân viên không trả lời sau N".
+    pub return_enabled: bool,
+    pub return_minutes: i32,
+}
+
+impl Default for ManualModeSettings {
+    fn default() -> Self {
+        Self { return_enabled: false, return_minutes: 20 }
+    }
+}
+
+/// A "Cấu hình" of one mode. `id: None` = new (when saving).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignmentConfigDto {
+    #[serde(default)]
+    pub id: Option<i64>,
+    pub mode: String,
+    pub name: String,
+    pub channels: Vec<String>,
+    #[serde(default)]
+    pub transfer_enabled: bool,
+    #[serde(default)]
+    pub transfer_staff: Vec<i64>,
+    /// In list order ('staff' and 'manual').
+    #[serde(default)]
+    pub members: Vec<AssignmentMemberDto>,
+    /// In list order ('team').
+    #[serde(default)]
+    pub teams: Vec<AssignmentTeamDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignmentMemberDto {
+    pub staff_id: i64,
+    /// Ticked in the list.
+    #[serde(default)]
+    pub member: bool,
+    #[serde(default)]
+    pub leader: bool,
+    #[serde(default)]
+    pub ratio: Option<i32>,
+    #[serde(default)]
+    pub paused: bool,
+    /// Ngày cài đặt. Ignored when saving.
+    #[serde(default)]
+    pub since: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignmentTeamDto {
+    #[serde(default)]
+    pub id: Option<i64>,
+    pub name: String,
+    #[serde(default)]
+    pub ratio: Option<i32>,
+    #[serde(default)]
+    pub members: Vec<TeamMemberDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamMemberDto {
+    pub staff_id: i64,
+    #[serde(default)]
+    pub leader: bool,
+}
+
+/// `GET /assignment` and the body of `PUT /assignment`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignmentSetupDto {
+    pub settings: AssignmentSettings,
+    pub configs: Vec<AssignmentConfigDto>,
+}
+
+/// Someone conversations can be given to, as the inbox shows them.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonDto {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub group_name: String,
+    pub locked: bool,
+    /// The inbox is open and was used within the away time.
+    pub online: bool,
+    pub receiving: bool,
+}
+
+/// One person (or team) in Theo dõi nhân viên / Báo cáo > Lịch sử nhận / chuyển hội thoại.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignmentStatDto {
+    pub id: i64,
+    pub name: String,
+    /// Staff only.
+    pub username: Option<String>,
+    // Đã chia, in the range: conversations given to them (each once, by the first time in the range).
+    /// "Tổng", even if moved on later.
+    pub assigned: i64,
+    /// "Khách hàng mới": the customer first wrote in the range.
+    pub new_customers: i64,
+    /// "Nhận từ nhân viên khác": it came from someone else (a team: from another team).
+    pub from_others: i64,
+    /// They (a member, for a team) answered after it was given.
+    pub handled: i64,
+    // Đã chuyển, in the range: times a conversation was taken from them.
+    /// "Do nhân viên offline / ngoài ca làm việc": the split, because they were no longer there.
+    pub moved_offline: i64,
+    /// "Do quá thời gian không xử lý": the split, not answered in time.
+    pub moved_late: i64,
+    /// "Quản lý chuyển thủ công": by a person (a manager, or they passed it on themselves).
+    pub moved_manual: i64,
+    // Trạng thái, now.
+    /// "Đang phụ trách".
+    pub holding: i64,
+    /// "Đang xử lý": read, the customer waits for an answer.
+    pub processing: i64,
+    /// "Chưa xử lý": not read yet.
+    pub unhandled: i64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignmentStatsDto {
+    pub from: DateTime<Utc>,
+    /// Exclusive.
+    pub to: DateTime<Utc>,
+    /// Of the conversations given in the range: the customer first wrote in the range ("Khách mới") or before it.
+    pub new_customers: i64,
+    pub old_customers: i64,
+    /// Most given first.
+    pub staff: Vec<AssignmentStatDto>,
+    pub teams: Vec<AssignmentStatDto>,
+}
+
+/// One line of a conversation's assignment history.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignmentEventDto {
+    pub id: i64,
+    pub from_staff: Option<String>,
+    pub to_staff: Option<String>,
+    pub from_team: Option<String>,
+    pub to_team: Option<String>,
+    /// `None` = the automatic split.
+    pub by_staff: Option<String>,
+    pub reason: String,
+    pub at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteDto {
@@ -641,6 +976,8 @@ pub struct MatchedMessage {
     pub sent_at: DateTime<Utc>,
 }
 
+// Made, sent and dropped: boxing the big variants would only add allocations.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum RealtimeEvent {
@@ -680,6 +1017,19 @@ pub enum RealtimeEvent {
         channel_id: String,
         conversation_id: i64,
     },
+    /// The conversation was given to someone else (Chia hội thoại). Clients keep the highest `assignmentVersion`.
+    #[serde(rename = "conversation.assignment", rename_all = "camelCase")]
+    ConversationAssignment {
+        event_id: String,
+        channel_id: String,
+        conversation: ConversationDto,
+        /// Who had it, so that they can take it off their list.
+        previous_assignee_id: Option<i64>,
+        previous_team_id: Option<i64>,
+    },
+    /// Cài đặt > Chia hội thoại was saved: who sees what may have changed, load it again.
+    #[serde(rename = "assignment.changed", rename_all = "camelCase")]
+    AssignmentChanged { event_id: String },
     /// Quick messages or their groups changed: load them again.
     #[serde(rename = "quick_messages.changed", rename_all = "camelCase")]
     QuickMessagesChanged { event_id: String },
@@ -699,8 +1049,42 @@ impl RealtimeEvent {
             | Self::MessagePending { channel_id, .. }
             | Self::MessageUpdated { channel_id, .. }
             | Self::ConversationLabels { channel_id, .. }
+            | Self::ConversationAssignment { channel_id, .. }
             | Self::ConversationNotes { channel_id, .. } => Some(channel_id),
-            Self::LabelsChanged { .. } | Self::QuickMessagesChanged { .. } | Self::Resync { .. } => None,
+            Self::AssignmentChanged { .. }
+            | Self::LabelsChanged { .. }
+            | Self::QuickMessagesChanged { .. }
+            | Self::Resync { .. } => None,
+        }
+    }
+}
+
+/// Who, besides those who see a whole channel, an event is for once conversations are assigned.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Audience {
+    /// Everyone who has the channel (or everyone, for events without one).
+    #[default]
+    Channel,
+    /// Only the staff and teams named here, besides those who see the whole channel.
+    Owners { staff: Vec<i64>, teams: Vec<i64> },
+}
+
+impl RealtimeEvent {
+    pub fn audience(&self) -> Audience {
+        let owners = |c: &ConversationDto, staff: Option<i64>, team: Option<i64>| Audience::Owners {
+            staff: c.assignee_id.into_iter().chain(staff).collect(),
+            teams: c.team_id.into_iter().chain(team).collect(),
+        };
+        match self {
+            Self::MessagePersisted { conversation, .. } | Self::ConversationLabels { conversation, .. } => {
+                owners(conversation, None, None)
+            }
+            Self::ConversationAssignment { conversation, previous_assignee_id, previous_team_id, .. } => {
+                owners(conversation, *previous_assignee_id, *previous_team_id)
+            }
+            // Not stored yet, so nobody has it: its stored copy follows within moments.
+            Self::MessagePending { .. } => Audience::Owners { staff: Vec::new(), teams: Vec::new() },
+            _ => Audience::Channel,
         }
     }
 }
@@ -715,7 +1099,11 @@ pub const DONE_TTL_SECS: u64 = 600;
 /// (`provisionalId`): FNV-1a 64, kept below 2^52 so it is exact in JavaScript.
 pub fn provisional_conversation_id(channel_id: &str, external_conversation_id: &str) -> i64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in channel_id.bytes().chain(std::iter::once(b':')).chain(external_conversation_id.bytes()) {
+    for b in channel_id
+        .bytes()
+        .chain(std::iter::once(b':'))
+        .chain(external_conversation_id.bytes())
+    {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
@@ -758,7 +1146,10 @@ mod tests {
             );
             serde_json::from_str::<MockWebhookRequest>(&body).map(|mut r| r.attachments.remove(0))
         };
-        let unsupported = InboundAttachment { kind: AttachmentKind::Unsupported, ..Default::default() };
+        let unsupported = InboundAttachment {
+            kind: AttachmentKind::Unsupported,
+            ..Default::default()
+        };
         for a in [
             r#"{"type":"business_card","payload":{"phone":"0900"}}"#,
             r#"{"type":"unsupported","url":"http://x/a"}"#,
@@ -766,10 +1157,21 @@ mod tests {
         ] {
             assert_eq!(parse(a).unwrap(), unsupported, "{a}");
         }
-        let image = InboundAttachment { url: Some("http://x/a.gif".into()), ..Default::default() };
-        assert_eq!(parse(r#"{"type":"gif","url":"http://x/a.gif","thumbnail":"http://x/a.jpg"}"#).unwrap(), image);
+        let image = InboundAttachment {
+            url: Some("http://x/a.gif".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            parse(r#"{"type":"gif","url":"http://x/a.gif","thumbnail":"http://x/a.jpg"}"#).unwrap(),
+            image
+        );
         // A type we know must still be well formed.
-        for a in [r#"{"url":"http://x/a"}"#, r#"{"type":1}"#, r#"{"type":"image","url":"http://x/a","extra":1}"#, "1"] {
+        for a in [
+            r#"{"url":"http://x/a"}"#,
+            r#"{"type":1}"#,
+            r#"{"type":"image","url":"http://x/a","extra":1}"#,
+            "1",
+        ] {
             assert!(parse(a).is_err(), "{a}");
         }
     }
@@ -779,27 +1181,65 @@ mod tests {
         let job = r#"{"schema_version":1,"trace_id":"t","platform":"mock","channel_id":"c","external_message_id":"m",
             "external_customer_id":"s","external_conversation_id":"v","content":"x","sent_at":"2026-12-08T06:00:00Z",
             "received_at":"2026-12-08T06:00:00Z","raw_payload":{},"source":"mock"}"#;
-        assert!(serde_json::from_str::<MessageEnvelope>(job).expect("old job").attachments.is_empty());
+        assert!(
+            serde_json::from_str::<MessageEnvelope>(job)
+                .expect("old job")
+                .attachments
+                .is_empty()
+        );
     }
 
     #[test]
     fn preview_names_the_attachment_only_without_text() {
-        let image = [AttachmentDto { id: "1".into(), ..Default::default() }];
-        let file = [AttachmentDto { kind: AttachmentKind::File, name: Some("a.pdf".into()), ..image[0].clone() }];
-        let sticker = [AttachmentDto { kind: AttachmentKind::Sticker, ..image[0].clone() }];
+        let image = [AttachmentDto {
+            id: "1".into(),
+            ..Default::default()
+        }];
+        let file = [AttachmentDto {
+            kind: AttachmentKind::File,
+            name: Some("a.pdf".into()),
+            ..image[0].clone()
+        }];
+        let sticker = [AttachmentDto {
+            kind: AttachmentKind::Sticker,
+            ..image[0].clone()
+        }];
         assert_eq!(message_preview("", &file), "[File] a.pdf");
         assert_eq!(message_preview("", &sticker), STICKER_PREVIEW);
-        let location = [AttachmentDto { kind: AttachmentKind::Location, ..image[0].clone() }];
+        let location = [AttachmentDto {
+            kind: AttachmentKind::Location,
+            ..image[0].clone()
+        }];
         assert_eq!(message_preview("", &location), LOCATION_PREVIEW);
         let link = |description: Option<&str>| {
-            let link = Link { url: "https://a.vn/b".into(), description: description.map(Into::into), has_thumbnail: false };
-            [AttachmentDto { kind: AttachmentKind::Link, link: Some(link), ..image[0].clone() }]
+            let link = Link {
+                url: "https://a.vn/b".into(),
+                description: description.map(Into::into),
+                has_thumbnail: false,
+            };
+            [AttachmentDto {
+                kind: AttachmentKind::Link,
+                link: Some(link),
+                ..image[0].clone()
+            }]
         };
-        assert_eq!(message_preview("", &link(Some("iPhone 17"))), "[Liên kết] iPhone 17");
-        assert_eq!(message_preview("", &link(None)), "[Liên kết] https://a.vn/b");
-        let video = [AttachmentDto { kind: AttachmentKind::Video, ..image[0].clone() }];
+        assert_eq!(
+            message_preview("", &link(Some("iPhone 17"))),
+            "[Liên kết] iPhone 17"
+        );
+        assert_eq!(
+            message_preview("", &link(None)),
+            "[Liên kết] https://a.vn/b"
+        );
+        let video = [AttachmentDto {
+            kind: AttachmentKind::Video,
+            ..image[0].clone()
+        }];
         assert_eq!(message_preview("", &video), VIDEO_PREVIEW);
-        let voice = [AttachmentDto { kind: AttachmentKind::Audio, ..image[0].clone() }];
+        let voice = [AttachmentDto {
+            kind: AttachmentKind::Audio,
+            ..image[0].clone()
+        }];
         assert_eq!(message_preview("", &voice), VOICE_PREVIEW);
         assert_eq!(message_preview("", &image), IMAGE_PREVIEW);
         assert_eq!(message_preview("xem giúp mình", &image), "xem giúp mình");
@@ -818,13 +1258,18 @@ mod tests {
         assert_eq!(a, provisional_conversation_id("oa-test-001", "conv-1"));
         assert_ne!(a, provisional_conversation_id("oa-test-001", "conv-2"));
         // Pinned value: the web UI implements the same hash (apps/web/src/lib/api.ts).
-        assert_eq!(provisional_conversation_id("oa-test-001", "conv-1"), PINNED_PROVISIONAL_ID);
+        assert_eq!(
+            provisional_conversation_id("oa-test-001", "conv-1"),
+            PINNED_PROVISIONAL_ID
+        );
     }
     const PINNED_PROVISIONAL_ID: i64 = -2_165_430_096_951_829;
 
     #[test]
     fn realtime_event_has_type_tag() {
-        let ev = RealtimeEvent::Resync { reason: "redis reconnected".into() };
+        let ev = RealtimeEvent::Resync {
+            reason: "redis reconnected".into(),
+        };
         let json = serde_json::to_value(&ev).unwrap();
         assert_eq!(json["type"], "resync");
         assert_eq!(ev.channel_id(), None);

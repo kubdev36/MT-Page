@@ -9,9 +9,10 @@ import { CustomerPanel } from "@/components/inbox/CustomerPanel";
 import { type QuickFilter, SideBar } from "@/components/inbox/SideBar";
 import { TopNav } from "@/components/inbox/TopNav";
 import { alertNewMessage } from "@/lib/alerts";
+import { useAssignmentMe, usePresence } from "@/lib/assignment";
 import { api, CHANNELS, type ConversationDto, convKey, type MessageDto, needsAttention, sortConversations } from "@/lib/api";
 import { type LabelFilter, matchesLabels, useLabels, withLabels } from "@/lib/labels";
-import { applyRead, flattenConversations, qk, resync, useRealtime } from "@/lib/realtime";
+import { applyRead, flattenConversations, LOST_EVENT, qk, resync, useRealtime } from "@/lib/realtime";
 import { useUnsaved } from "@/lib/replies";
 
 const TITLE = "MTMPage POC";
@@ -37,6 +38,16 @@ export default function InboxPage() {
   const labels = useLabels();
   const [chosenLabels, setLabelFilter] = useState<LabelFilter>(null);
   const labelFilter = labels.existing(chosenLabels);
+  // "Tìm theo nhân viên được phân công": "" = all, "me", "none", a staff id or "team:<id>".
+  const [assignee, setAssignee] = useState("");
+  const assignment = useAssignmentMe();
+  usePresence();
+  // The open conversation went to someone else and this person no longer sees it.
+  useEffect(() => {
+    const lost = (e: Event) => setSelection((s) => (s?.id === (e as CustomEvent<number>).detail ? null : s));
+    window.addEventListener(LOST_EVENT, lost);
+    return () => window.removeEventListener(LOST_EVENT, lost);
+  }, []);
 
   const conversations = useInfiniteQuery({
     queryKey: qk.conversations,
@@ -46,12 +57,13 @@ export default function InboxPage() {
   });
   // The list is paged, so the server finds the conversations by label. What is loaded already is checked here.
   const labelParam = Array.isArray(labelFilter) ? labelFilter.join(",") : (labelFilter ?? "");
+  const filtered = labelParam !== "" || assignee !== "";
   const byLabel = useInfiniteQuery({
-    queryKey: [...qk.byLabel, labelParam],
-    queryFn: ({ pageParam }) => api.conversations(pageParam, labelParam),
+    queryKey: [...qk.byLabel, labelParam, assignee],
+    queryFn: ({ pageParam }) => api.conversations(pageParam, labelParam, assignee),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    enabled: labelParam !== "",
+    enabled: filtered,
   });
   // The list is paged, so the header counter comes from the server, not from the loaded pages.
   const unreadCount = useQuery({ queryKey: qk.unreadCount, queryFn: api.unreadCount });
@@ -82,20 +94,21 @@ export default function InboxPage() {
     (c: ConversationDto) =>
       (channel === "all" || c.channelId === channel) &&
       matchesLabels(c, labelFilter, labelIds) &&
+      matchesAssignee(c, assignee, assignment?.staffId) &&
       (filter === "all" || convKey(c) === selectedKey || (filter === "unread" ? c.unreadCount > 0 : attentionKeys.has(convKey(c)))),
     // `labelFilter` is made anew every time: its text stands for it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [channel, filter, selectedKey, attentionKeys, labelParam, labelIds],
+    [channel, filter, selectedKey, attentionKeys, labelParam, labelIds, assignee, assignment?.staffId],
   );
   const items = useMemo(() => {
     const loaded = new Map(all.map((c) => [convKey(c), c]));
     // Those may be far down the paged list.
     const more = filter === "undelivered" ? [...attention.values()] : [];
-    if (labelParam) more.push(...flattenConversations(byLabel.data).map((c) => withLabels(states, c)));
+    if (filtered) more.push(...flattenConversations(byLabel.data).map((c) => withLabels(states, c)));
     for (const c of more) if (!loaded.has(convKey(c))) loaded.set(convKey(c), c);
     return sortConversations([...loaded.values()]).filter(accepts);
-  }, [all, filter, attention, accepts, labelParam, byLabel.data, states]);
-  const list = labelParam ? byLabel : conversations;
+  }, [all, filter, attention, accepts, filtered, byLabel.data, states]);
+  const list = filtered ? byLabel : conversations;
   const selected = all.find((c) => convKey(c) === selectedKey) ?? (selection && withLabels(states, selection));
   // Opening a conversation reads it, and so does a message that arrives while it is open and the tab is in view.
   // Provisional (negative id): not in PG yet, nothing to mark as read. `updatedAt`: a pending message counts as
@@ -129,6 +142,8 @@ export default function InboxPage() {
           undelivered={attention.size}
           labelFilter={labelFilter}
           onLabelFilter={setLabelFilter}
+          assignee={assignee}
+          onAssignee={setAssignee}
         />
         <ConversationList
           items={items}
@@ -137,6 +152,8 @@ export default function InboxPage() {
           undelivered={attentionKeys}
           labelFilter={labelFilter}
           onLabelFilter={setLabelFilter}
+          assignee={assignee}
+          onAssignee={setAssignee}
           isLoading={list.isLoading}
           error={list.error as Error | null}
           hasMore={list.hasNextPage && filter !== "undelivered"}
@@ -151,7 +168,7 @@ export default function InboxPage() {
         {selected ? (
           <>
             <ChatPanel key={selected.id} conversation={selected} goTo={goTo} />
-            <CustomerPanel key={`p${selected.id}`} conversation={selected} />
+            <CustomerPanel key={`p${selected.id}`} conversation={selected} onAssignee={setAssignee} />
           </>
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-[#eceff1] text-slate-500">
@@ -162,4 +179,13 @@ export default function InboxPage() {
       </div>
     </div>
   );
+}
+
+/** See the filter of InboxPage. */
+function matchesAssignee(c: ConversationDto, filter: string, me: number | undefined) {
+  if (filter === "") return true;
+  if (filter === "none") return c.assigneeId == null && c.teamId == null;
+  if (filter === "me") return me !== undefined && c.assigneeId === me;
+  if (filter.startsWith("team:")) return c.teamId === Number(filter.slice(5));
+  return c.assigneeId === Number(filter);
 }

@@ -9,7 +9,7 @@ use contracts::{AttachmentDto, AttachmentKind, SendReplyRequest};
 use database::outbound::{self, CreateReply, NewReply, ReplyChange};
 use serde::Deserialize;
 
-use crate::{conversations::{db_error, forbidden, not_found}, state::AppState, webhook::trace_id_from};
+use crate::{auth::Me, conversations::{db_error, forbidden, not_found}, state::AppState, webhook::trace_id_from};
 
 pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.service(send_reply).service(retry_reply).service(confirm_reply).service(dismiss_reply);
@@ -26,6 +26,7 @@ async fn send_reply(
     state: web::Data<AppState>,
     path: web::Path<i64>,
     q: web::Query<ScopeQuery>,
+    me: Me,
     body: web::Bytes,
 ) -> HttpResponse {
     let trace_id = trace_id_from(&req);
@@ -63,6 +64,7 @@ async fn send_reply(
             attachments: &attachments,
             quote: input.quote_message_id,
             trace_id: &trace_id,
+            staff_id: Some(me.0.id),
         },
     ))
     .await

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE assignment_configs SET mode = $2, name = $3, position = $4, channels = $5,\n                         transfer_enabled = $6, transfer_staff = $7\n                     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Int4",
+        "TextArray",
+        "Bool",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d5d58d8384ef51b3c0c590a04e5c092f505219ef1c27f4e80395f7ba0c417106"
+}

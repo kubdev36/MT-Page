@@ -1,6 +1,7 @@
 //! Supervisor: an apalis worker goes `Dead` on the first failed fetch (e.g. PG restart). We rebuild
 //! it after a backoff with a NEW name (ADR-001 rule 1), so its claimed jobs are recovered by the orphan timeout.
 
+mod assigner;
 mod batch;
 mod cleanup;
 mod dispatcher;
@@ -59,6 +60,7 @@ async fn main() -> Result<()> {
     let wake = wakeup::spawn_source(&cfg, redis.clone(), pool.clone());
 
     let outbox_notify_for_sender = outbox_notify.clone();
+    tokio::spawn(assigner::run(pool.clone(), assigner::every(), outbox_notify.clone(), shutdown_rx.clone()));
     let redis_for_sender = redis.clone();
     tokio::spawn(dispatcher::run(pool.clone(), redis, outbox_notify, shutdown_rx.clone()));
     tokio::spawn(cleanup::run(pool.clone(), cfg.clone(), shutdown_rx.clone()));

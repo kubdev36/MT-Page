@@ -1,5 +1,7 @@
 // Shapes mirror backend/crates/contracts (camelCase JSON).
 
+import { loginUrl } from "./next-path";
+
 export type MessageDto = {
   messageKey: string; // "<channelId>:<externalMessageId>" — stable identity, used to upsert
   id: number | null;
@@ -8,6 +10,8 @@ export type MessageDto = {
   externalConversationId: string;
   externalMessageId: string;
   senderId: string;
+  /** Replies sent from MTMPage: the staff member who sent it. Absent for customer messages and older replies. */
+  staffId?: number;
   direction: "inbound" | "outbound";
   content: string;
   /** Absent from a backend older than images. */
@@ -78,6 +82,15 @@ export type ConversationDto = {
   labelIds: number[];
   /** +1 on every change of labelIds; keep the highest seen. */
   labelsVersion: number;
+  /** Chia hội thoại: the staff member in charge; only teamId = the team has it; neither = waiting. */
+  assigneeId?: number | null;
+  teamId?: number | null;
+  /** +1 on every change of the two above; keep the highest seen. */
+  assignmentVersion?: number;
+  /** The last message was sent by the page: shown with a reply arrow. */
+  lastMessageOutbound?: boolean;
+  /** The staff member who sent it. */
+  lastStaffId?: number | null;
 };
 
 /** Labels for the channels attached to the group. A channel uses one group. */
@@ -164,10 +177,38 @@ export type RealtimeEvent =
   // Labels or groups were edited: load them again.
   | { type: "labels.changed"; eventId: string }
   | { type: "quick_messages.changed"; eventId: string }
+  // The conversation went to someone else (Chia hội thoại).
+  | {
+      type: "conversation.assignment";
+      eventId: string;
+      channelId: string;
+      conversation: ConversationDto;
+      previousAssigneeId: number | null;
+      previousTeamId: number | null;
+    }
+  // Cài đặt > Chia hội thoại was saved: who sees what may have changed.
+  | { type: "assignment.changed"; eventId: string }
   | { type: "resync"; reason: string };
 
-export const CHANNELS = (process.env.NEXT_PUBLIC_CHANNELS ?? "oa-test-001,oa-test-002,oa-test-003").split(",");
-export const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? "ws://127.0.0.1:3001/ws";
+export const CHANNELS = (
+  process.env.NEXT_PUBLIC_CHANNELS ?? "oa-test-001,oa-test-002,oa-test-003"
+).split(",");
+/**
+ * The API on port 3001 of the host the page came from: the login cookie is sent with the socket only when the
+ * host names match (ports do not count for cookies).
+ */
+export const wsUrl = () =>
+  process.env.NEXT_PUBLIC_WS_URL ??
+  // A page over https may only open wss://, and a Secure cookie only travels on it.
+  `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.hostname}:3001/ws`;
+
+/** Signed out, or the session ran out: to the login page, then back here. */
+export function toLogin() {
+  if (window.location.pathname === "/login") return;
+  window.location.assign(
+    loginUrl(window.location.pathname + window.location.search),
+  );
+}
 
 /** `status` 0 = no answer (network error). */
 export class HttpError extends Error {
@@ -192,10 +233,16 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
   } catch (e) {
     throw new HttpError(0, `network error: ${(e as Error).message}`);
   }
+  if (res.status === 401 && path !== "/auth/login") toLogin();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new HttpError(res.status, `${res.status} ${body.error ?? res.statusText}`, body.conflict);
+    throw new HttpError(
+      res.status,
+      body.message ?? `${res.status} ${body.error ?? res.statusText}`,
+      body.conflict,
+    );
   }
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
@@ -207,11 +254,269 @@ const withBody = (method: "POST" | "PUT", body: unknown): RequestInit => ({
 
 const scope = () => `channels=${encodeURIComponent(CHANNELS.join(","))}`;
 
+/** "director": Giám đốc doanh nghiệp, "agent": Nhân viên trực page. */
+export type Role = "director" | "agent";
+
+/** `rights`: keys of the rights of its group (Phân quyền), e.g. "conversation.reply". */
+export type Me = {
+  id: number;
+  username: string;
+  displayName: string;
+  role: Role;
+  rights: string[];
+};
+
+/** A row of Cài đặt > Nhân viên. */
+export type StaffMember = {
+  id: number;
+  username: string;
+  displayName: string;
+  role: Role;
+  groupId: number;
+  groupName: string;
+  locked: boolean;
+  lastSeenAt: string | null;
+  lastLoginAt: string | null;
+  createdAt: string;
+  loginHours: LoginHours;
+};
+
+/** Minutes after midnight, Vietnam time; from > to wraps past midnight. Never applies to a director. */
+export type LoginHours = { enabled: boolean; from: number; to: number };
+
+export type StaffChange = {
+  displayName?: string;
+  groupId?: number;
+  locked?: boolean;
+  loginHours?: LoginHours;
+};
+
+/** Cài đặt > Nhân viên > Nhóm quyền. "director" and "agent" are the two built-in groups, which cannot be changed. */
+export type PermissionGroup = {
+  id: number;
+  name: string;
+  kind: "director" | "agent" | "custom";
+  active: boolean;
+  staffCount: number;
+  /** What the group may do (fixed for the built-in groups). */
+  rights: string[];
+};
+
+/** A row of the Phân quyền tab. */
+export type Right = { section: string; key: string; label: string };
+
+/** Chia hội thoại: "staff" = Chia theo nhân viên, "team" = Chia theo nhóm, "manual" = Chia thủ công. */
+export type AssignMode = "staff" | "team" | "manual";
+/** "unread" = Chưa đọc, "unreplied" = Chưa trả lời. */
+export type WaitKind = "unread" | "unreplied";
+
+/** Cài đặt > Chia hội thoại. Durations in minutes; times of day in minutes after midnight, Vietnam time. */
+export type AssignmentSettings = {
+  enabled: boolean;
+  mode: AssignMode;
+  hours: LoginHours;
+  staff: {
+    limitEnabled: boolean;
+    limitKind: WaitKind;
+    limit: number;
+    onlineOnly: boolean;
+    awayMinutes: number;
+    transferEnabled: boolean;
+    transferKind: WaitKind;
+    transferMinutes: number;
+    fallbackAll: boolean;
+    outsidersSeeAll: boolean;
+    unconfiguredVisible: boolean;
+    selfStatus: boolean;
+  };
+  team: { outsidersSeeAll: boolean; unconfiguredVisible: boolean };
+  manual: { returnEnabled: boolean; returnMinutes: number };
+};
+
+/** `member`: ticked in the list. `leader`: Trưởng nhóm, or "Được phép chia hội thoại" in manual mode. */
+export type AssignmentMember = {
+  staffId: number;
+  member: boolean;
+  leader: boolean;
+  ratio: number | null;
+  paused: boolean;
+  since?: string | null;
+};
+
+export type AssignmentTeam = {
+  id?: number | null;
+  name: string;
+  ratio: number | null;
+  members: { staffId: number; leader: boolean }[];
+};
+
+/** A "Cấu hình". `id` null = new. */
+export type AssignmentConfig = {
+  id?: number | null;
+  mode: AssignMode;
+  name: string;
+  channels: string[];
+  transferEnabled: boolean;
+  transferStaff: number[];
+  members: AssignmentMember[];
+  teams: AssignmentTeam[];
+};
+
+export type AssignmentSetup = { settings: AssignmentSettings; configs: AssignmentConfig[] };
+
+/** Someone conversations can go to. */
+export type Person = {
+  id: number;
+  username: string;
+  displayName: string;
+  groupName: string;
+  locked: boolean;
+  online: boolean;
+  receiving: boolean;
+};
+
+/** What the inbox needs to know about the person signed in. */
+export type AssignmentMe = {
+  staffId: number;
+  enabled: boolean;
+  mode: AssignMode;
+  /** Shows "Bắt đầu / Ngừng nhận hội thoại". */
+  selfStatus: boolean;
+  receiving: boolean;
+  canAssign: boolean;
+  /** Theo dõi nhân viên and Báo cáo > Chia hội thoại are open to them. Absent from an older backend. */
+  seesStats?: boolean;
+  visibility: { all: boolean; channels: string[]; teams: number[] };
+  teams: { id: number; name: string }[];
+};
+
+/** One person or team. Đã chia and Đã chuyển are of the range; Trạng thái is now. */
+export type AssignmentStat = {
+  id: number;
+  name: string;
+  /** Staff only. */
+  username: string | null;
+  /** Đã chia > Tổng: given in the range, even if moved on later. */
+  assigned: number;
+  /** Đã chia > Khách hàng mới. */
+  newCustomers: number;
+  /** Đã chia > Nhận từ nhân viên khác. */
+  fromOthers: number;
+  /** Answered after it was given. */
+  handled: number;
+  /** Đã chuyển > Do nhân viên offline / ngoài ca làm việc. */
+  movedOffline: number;
+  /** Đã chuyển > Do quá thời gian không xử lý. */
+  movedLate: number;
+  /** Đã chuyển > Quản lý chuyển thủ công. */
+  movedManual: number;
+  /** Trạng thái > Đang phụ trách. */
+  holding: number;
+  /** Trạng thái > Đang xử lý: read, the customer waits for an answer. */
+  processing: number;
+  /** Trạng thái > Chưa xử lý: not read yet. */
+  unhandled: number;
+};
+
+export type AssignmentStats = {
+  from: string;
+  to: string;
+  newCustomers: number;
+  oldCustomers: number;
+  staff: AssignmentStat[];
+  teams: AssignmentStat[];
+};
+
+export type AssignmentEvent = {
+  id: number;
+  fromStaff: string | null;
+  toStaff: string | null;
+  fromTeam: string | null;
+  toTeam: string | null;
+  /** null = the automatic split. */
+  byStaff: string | null;
+  reason: "auto" | "returning" | "reclaim" | "return" | "manual" | "transfer";
+  at: string;
+};
+
+export type ConversationAssignment = {
+  conversation: ConversationDto;
+  /** "transfer": only to the ones in `to`. */
+  can: "any" | "transfer" | "none";
+  to: number[];
+  history: AssignmentEvent[];
+};
+
 export const api = {
-  /** `labels`: ids separated by commas (any of them) or "none". Those answers have stored conversations only. */
-  conversations: (before?: string | null, labels?: string) =>
+  assignmentSetup: () => http<AssignmentSetup & { channels: string[] }>("/assignment"),
+  saveAssignment: (setup: AssignmentSetup) =>
+    http<AssignmentSetup & { channels: string[] }>("/assignment", withBody("PUT", setup)),
+  assignmentMe: () => http<AssignmentMe>("/assignment/me"),
+  setReceiving: (receiving: boolean) => http<void>("/assignment/me/receiving", withBody("PUT", { receiving })),
+  presence: (active: boolean) => http<void>("/assignment/presence", withBody("POST", { active })),
+  people: () => http<{ items: Person[] }>("/assignment/people").then((r) => r.items),
+  conversationAssignment: (id: number) => http<ConversationAssignment>(`/conversations/${id}/assignment`),
+  /** Days "YYYY-MM-DD", Vietnam time, both included. `channels` absent: every page the person may see. */
+  assignmentStats: (from: string, to: string, channels?: string[]) =>
+    http<AssignmentStats>(
+      `/assignment/stats?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` +
+        (channels ? `&channels=${encodeURIComponent(channels.join(","))}` : ""),
+    ),
+  assign: (id: number, to: { staffId?: number | null; teamId?: number | null }, version: number) =>
+    http<ConversationDto>(`/conversations/${id}/assignment`, withBody("POST", { ...to, version })),
+  /** `staffIds` empty = "Chia theo tỉ lệ đã cài đặt". */
+  split: (conversationIds: number[], staffIds: number[]) =>
+    http<{ items: { id: number; conversation?: ConversationDto; error?: string }[] }>(
+      "/assignment/split",
+      withBody("POST", { conversationIds, staffIds }),
+    ),
+  login: (username: string, password: string) =>
+    http<Me>("/auth/login", withBody("POST", { username, password })),
+  logout: () => http<void>("/auth/logout", { method: "POST" }),
+  me: () => http<Me>("/auth/me"),
+  staff: () => http<{ items: StaffMember[] }>("/staff").then((r) => r.items),
+  addStaff: (input: {
+    username: string;
+    displayName: string;
+    password: string;
+    groupId: number;
+  }) => http<{ id: number }>("/staff", withBody("POST", input)),
+  updateStaff: (username: string, change: StaffChange) =>
+    http<void>(
+      `/staff/${encodeURIComponent(username)}`,
+      withBody("PUT", change),
+    ),
+  permissionGroups: () =>
+    http<{ items: PermissionGroup[]; rights: Right[] }>(
+      "/permission-groups",
+    ).then((r) => r.items),
+  permissions: () =>
+    http<{ items: PermissionGroup[]; rights: Right[] }>("/permission-groups"),
+  setRight: (groupId: number, key: string, granted: boolean) =>
+    http<void>(
+      `/permission-groups/${groupId}/rights/${encodeURIComponent(key)}`,
+      withBody("PUT", { granted }),
+    ),
+  createGroup: (name: string) =>
+    http<{ id: number }>("/permission-groups", withBody("POST", { name })),
+  updateGroup: (id: number, change: { name?: string; active?: boolean }) =>
+    http<void>(`/permission-groups/${id}`, withBody("PUT", change)),
+  deleteGroup: (id: number) =>
+    http<void>(`/permission-groups/${id}`, { method: "DELETE" }),
+  deleteStaff: (username: string) =>
+    http<void>(`/staff/${encodeURIComponent(username)}`, { method: "DELETE" }),
+  resetPassword: (username: string, password: string) =>
+    http<void>(
+      `/staff/${encodeURIComponent(username)}/password`,
+      withBody("PUT", { password }),
+    ),
+  /**
+   * `labels`: ids separated by commas (any of them) or "none". `assignee`: a staff id, "me", "team:<id>" or "none".
+   * Those answers have stored conversations only.
+   */
+  conversations: (before?: string | null, labels?: string, assignee?: string) =>
     http<Page<ConversationDto>>(
-      `/conversations?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}${labels ? `&labels=${labels}` : ""}`,
+      `/conversations?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}${labels ? `&labels=${labels}` : ""}${assignee ? `&assignee=${encodeURIComponent(assignee)}` : ""}`,
     ),
   messages: (conversationId: number, before?: string | null) =>
     http<Page<MessageDto>>(

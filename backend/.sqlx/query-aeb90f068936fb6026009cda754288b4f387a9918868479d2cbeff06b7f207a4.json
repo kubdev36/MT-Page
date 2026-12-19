@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO assignment_team_members (team_id, staff_id, leader)\n             SELECT $1, * FROM UNNEST($2::int8[], $3::bool[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array",
+        "BoolArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aeb90f068936fb6026009cda754288b4f387a9918868479d2cbeff06b7f207a4"
+}

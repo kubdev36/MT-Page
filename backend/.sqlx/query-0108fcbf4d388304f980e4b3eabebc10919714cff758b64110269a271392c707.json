@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO assignment_members (config_id, staff_id, position, member, leader, ratio, paused, since)\n         SELECT $1, * FROM UNNEST($2::int8[], $3::int4[], $4::bool[], $5::bool[], $6::int4[], $7::bool[], $8::timestamptz[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array",
+        "Int4Array",
+        "BoolArray",
+        "BoolArray",
+        "Int4Array",
+        "BoolArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0108fcbf4d388304f980e4b3eabebc10919714cff758b64110269a271392c707"
+}

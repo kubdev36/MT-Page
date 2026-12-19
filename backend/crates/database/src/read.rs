@@ -5,6 +5,7 @@ use contracts::{ConversationDto, MessageDto};
 use sqlx::PgPool;
 
 use crate::{
+    assignment::Visibility,
     ingest::DEFAULT_READER,
     rows::{ConversationRow, MessageRow},
 };
@@ -39,6 +40,37 @@ impl ConversationCursor {
     }
 }
 
+/// "Tìm theo nhân viên được phân công".
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum AssigneeFilter {
+    #[default]
+    Any,
+    /// Neither a staff member nor a team has it.
+    Unassigned,
+    Staff(i64),
+    Team(i64),
+}
+
+impl AssigneeFilter {
+    fn staff(self) -> Option<i64> {
+        match self {
+            Self::Staff(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn team(self) -> Option<i64> {
+        match self {
+            Self::Team(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn unassigned(self) -> bool {
+        self == Self::Unassigned
+    }
+}
+
 pub struct ConversationPage {
     pub items: Vec<ConversationDto>,
     pub next_cursor: Option<String>,
@@ -46,15 +78,31 @@ pub struct ConversationPage {
 
 /// Most recent first. A conversation that gets a new message while the client pages moves above the
 /// cursor, so it is never served twice by the DB; the client gets it from the realtime event.
+/// Every conversation of the scope, whoever has it.
 pub async fn list_conversations(
     pool: &PgPool,
     channels: &[String],
     before: Option<&ConversationCursor>,
     limit: i64,
 ) -> Result<ConversationPage, sqlx::Error> {
+    list_conversations_for(pool, channels, &Visibility::everything(0), AssigneeFilter::Any, before, limit).await
+}
+
+/// [`list_conversations`] of those `vis` sees and `who` keeps.
+pub async fn list_conversations_for(
+    pool: &PgPool,
+    channels: &[String],
+    vis: &Visibility,
+    who: AssigneeFilter,
+    before: Option<&ConversationCursor>,
+    limit: i64,
+) -> Result<ConversationPage, sqlx::Error> {
     // The ORDER BY expression must stay identical to idx_conversations_recent.
     let rows = select_conversations!(
         " WHERE c.channel_id = ANY($1)
+            AND ($5 OR c.channel_id = ANY($6) OR c.assignee_id = $7 OR c.team_id = ANY($8))
+            AND ($9::int8 IS NULL OR c.assignee_id = $9) AND ($10::int8 IS NULL OR c.team_id = $10)
+            AND (NOT $11 OR (c.assignee_id IS NULL AND c.team_id IS NULL))
             AND ($2::text IS NULL
                  OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))
           ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC
@@ -63,6 +111,13 @@ pub async fn list_conversations(
         before.map(ConversationCursor::sql_at),
         before.map_or(0, |c| c.id),
         limit,
+        vis.all,
+        &vis.channels,
+        vis.staff_id,
+        &vis.teams,
+        who.staff(),
+        who.team(),
+        who.unassigned(),
     )
     .fetch_all(pool)
     .await?;
@@ -86,8 +141,24 @@ pub async fn list_labelled(
     before: Option<&ConversationCursor>,
     limit: i64,
 ) -> Result<ConversationPage, sqlx::Error> {
+    list_labelled_for(pool, channels, &Visibility::everything(0), AssigneeFilter::Any, label_ids, before, limit).await
+}
+
+/// [`list_labelled`] of those `vis` sees and `who` keeps.
+pub async fn list_labelled_for(
+    pool: &PgPool,
+    channels: &[String],
+    vis: &Visibility,
+    who: AssigneeFilter,
+    label_ids: &[i64],
+    before: Option<&ConversationCursor>,
+    limit: i64,
+) -> Result<ConversationPage, sqlx::Error> {
     let rows = select_conversations!(
         " WHERE c.channel_id = ANY($1) AND c.label_ids && $5 AND c.label_ids <> '{}'
+            AND ($6 OR c.channel_id = ANY($7) OR c.assignee_id = $8 OR c.team_id = ANY($9))
+            AND ($10::int8 IS NULL OR c.assignee_id = $10) AND ($11::int8 IS NULL OR c.team_id = $11)
+            AND (NOT $12 OR (c.assignee_id IS NULL AND c.team_id IS NULL))
             AND ($2::text IS NULL
                  OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))
           ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC
@@ -97,6 +168,13 @@ pub async fn list_labelled(
         before.map_or(0, |c| c.id),
         limit,
         label_ids,
+        vis.all,
+        &vis.channels,
+        vis.staff_id,
+        &vis.teams,
+        who.staff(),
+        who.team(),
+        who.unassigned(),
     )
     .fetch_all(pool)
     .await?;
@@ -110,8 +188,23 @@ pub async fn list_unlabelled(
     before: Option<&ConversationCursor>,
     limit: i64,
 ) -> Result<ConversationPage, sqlx::Error> {
+    list_unlabelled_for(pool, channels, &Visibility::everything(0), AssigneeFilter::Any, before, limit).await
+}
+
+/// [`list_unlabelled`] of those `vis` sees and `who` keeps.
+pub async fn list_unlabelled_for(
+    pool: &PgPool,
+    channels: &[String],
+    vis: &Visibility,
+    who: AssigneeFilter,
+    before: Option<&ConversationCursor>,
+    limit: i64,
+) -> Result<ConversationPage, sqlx::Error> {
     let rows = select_conversations!(
         " WHERE c.channel_id = ANY($1) AND NOT c.label_ids && ARRAY(SELECT id FROM labels)
+            AND ($5 OR c.channel_id = ANY($6) OR c.assignee_id = $7 OR c.team_id = ANY($8))
+            AND ($9::int8 IS NULL OR c.assignee_id = $9) AND ($10::int8 IS NULL OR c.team_id = $10)
+            AND (NOT $11 OR (c.assignee_id IS NULL AND c.team_id IS NULL))
             AND ($2::text IS NULL
                  OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))
           ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC
@@ -120,6 +213,13 @@ pub async fn list_unlabelled(
         before.map(ConversationCursor::sql_at),
         before.map_or(0, |c| c.id),
         limit,
+        vis.all,
+        &vis.channels,
+        vis.staff_id,
+        &vis.teams,
+        who.staff(),
+        who.team(),
+        who.unassigned(),
     )
     .fetch_all(pool)
     .await?;
@@ -233,9 +333,19 @@ fn message_page(rows: Vec<MessageRow>, limit: i64) -> MessagePage {
 
 /// Conversations with unread messages in scope (uses `idx_conversations_unread`).
 pub async fn count_unread_conversations(pool: &PgPool, channels: &[String]) -> Result<i64, sqlx::Error> {
+    count_unread_for(pool, channels, &Visibility::everything(0)).await
+}
+
+/// [`count_unread_conversations`] of those `vis` sees.
+pub async fn count_unread_for(pool: &PgPool, channels: &[String], vis: &Visibility) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar!(
-        r#"SELECT count(*) AS "count!" FROM conversations WHERE channel_id = ANY($1) AND unread_count > 0"#,
+        r#"SELECT count(*) AS "count!" FROM conversations WHERE channel_id = ANY($1) AND unread_count > 0
+             AND ($2 OR channel_id = ANY($3) OR assignee_id = $4 OR team_id = ANY($5))"#,
         channels,
+        vis.all,
+        &vis.channels,
+        vis.staff_id,
+        &vis.teams,
     )
     .fetch_one(pool)
     .await

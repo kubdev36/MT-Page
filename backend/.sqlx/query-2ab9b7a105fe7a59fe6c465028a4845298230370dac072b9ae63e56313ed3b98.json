@@ -1,0 +1,121 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH given AS (\n               SELECT DISTINCT ON (e.conversation_id, e.to_team) e.conversation_id, e.to_team AS who, e.at,\n                      e.from_team AS came_from\n               FROM assignment_events e JOIN conversations c ON c.id = e.conversation_id\n               WHERE e.to_team IS NOT NULL AND e.at >= $1 AND e.at < $2 AND ($3 OR c.channel_id = ANY($4))\n               ORDER BY e.conversation_id, e.to_team, e.at, e.id\n           ), got AS (\n               SELECT g.who,\n                      count(*) AS assigned,\n                      count(*) FILTER (WHERE (SELECT min(m.sent_at) FROM messages m\n                                              WHERE m.conversation_id = g.conversation_id AND m.direction = 'inbound') >= $1)\n                          AS new_customers,\n                      count(*) FILTER (WHERE g.came_from IS NOT NULL AND g.came_from <> g.who) AS from_others,\n                      count(*) FILTER (WHERE EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = g.conversation_id\n                                                     AND m.staff_id IS NOT NULL AND m.sent_at >= g.at)) AS handled\n               FROM given g\n               GROUP BY g.who\n           ), moved AS (\n               SELECT e.from_team AS who,\n                      count(*) FILTER (WHERE e.by_staff IS NULL AND e.reason IN ('auto', 'returning')) AS offline,\n                      count(*) FILTER (WHERE e.by_staff IS NULL AND e.reason IN ('reclaim', 'return')) AS late,\n                      count(*) FILTER (WHERE e.by_staff IS NOT NULL) AS manual\n               FROM assignment_events e JOIN conversations c ON c.id = e.conversation_id\n               WHERE e.from_team IS NOT NULL AND e.to_team IS DISTINCT FROM e.from_team\n                 AND e.at >= $1 AND e.at < $2 AND ($3 OR c.channel_id = ANY($4))\n               GROUP BY e.from_team\n           ), held AS (\n               SELECT c.team_id AS who, count(*) AS holding,\n                      count(*) FILTER (WHERE lm.direction = 'inbound' AND c.unread_count = 0) AS processing,\n                      count(*) FILTER (WHERE c.unread_count > 0) AS unhandled\n               FROM conversations c LEFT JOIN messages lm ON lm.id = c.last_message_id\n               WHERE c.team_id IS NOT NULL AND ($3 OR c.channel_id = ANY($4))\n               GROUP BY c.team_id\n           )\n           SELECT t.id AS \"id!\", t.name AS \"name!\", NULL::text AS \"username?\",\n                  COALESCE(g.assigned, 0) AS \"assigned!\", COALESCE(g.new_customers, 0) AS \"new_customers!\",\n                  COALESCE(g.from_others, 0) AS \"from_others!\", COALESCE(g.handled, 0) AS \"handled!\",\n                  COALESCE(m.offline, 0) AS \"moved_offline!\", COALESCE(m.late, 0) AS \"moved_late!\",\n                  COALESCE(m.manual, 0) AS \"moved_manual!\",\n                  COALESCE(h.holding, 0) AS \"holding!\", COALESCE(h.processing, 0) AS \"processing!\",\n                  COALESCE(h.unhandled, 0) AS \"unhandled!\"\n           FROM assignment_teams t\n           LEFT JOIN got g ON g.who = t.id\n           LEFT JOIN moved m ON m.who = t.id\n           LEFT JOIN held h ON h.who = t.id\n           WHERE g.who IS NOT NULL OR m.who IS NOT NULL OR h.who IS NOT NULL OR t.id = ANY($5)\n           ORDER BY 4 DESC, 11 DESC, t.name, t.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "assignment_teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "assignment_teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "username?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "assigned!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "new_customers!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "from_others!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "handled!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "moved_offline!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "moved_late!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "moved_manual!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "holding!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "processing!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "unhandled!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "Bool",
+        "TextArray",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "2ab9b7a105fe7a59fe6c465028a4845298230370dac072b9ae63e56313ed3b98"
+}

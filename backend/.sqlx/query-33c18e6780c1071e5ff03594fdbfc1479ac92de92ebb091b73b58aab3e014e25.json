@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n             count(*) FILTER (WHERE username = $1) AS \"by_user!\",\n             count(*) FILTER (WHERE ip = $2) AS \"by_ip!\"\n           FROM login_events\n           WHERE result = 'wrong' AND created_at > now() - make_interval(mins => $3)\n             AND (username = $1 OR ip = $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "by_user!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "by_ip!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "33c18e6780c1071e5ff03594fdbfc1479ac92de92ebb091b73b58aab3e014e25"
+}

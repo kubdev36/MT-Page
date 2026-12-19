@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM permission_group_rights WHERE group_id = $1 AND \"right\" = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8944c865f012a4df557116bb9331e678ebcbe30c69c1b0e19c475da25c792bce"
+}

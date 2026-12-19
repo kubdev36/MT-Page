@@ -171,7 +171,7 @@ async fn mark_read_writes_only_when_something_is_unread() {
     assert!(mark_read(&pool, &["other".to_string()], id).await.unwrap().is_none(), "out of scope");
 
     // An agent reply moves the last message without touching unread: the watermark must still follow it.
-    let reply = NewReply { client_message_id: "cm-1", content: "hi", attachments: &[], quote: None, trace_id: "trace-r" };
+    let reply = NewReply { client_message_id: "cm-1", content: "hi", attachments: &[], quote: None, trace_id: "trace-r", staff_id: None };
     let reply = create_reply(&pool, &scope, id, &reply).await.unwrap();
     let CreateReply::Created(reply) = reply else { panic!("reply not created") };
     mark_read(&pool, &scope, id).await.unwrap().expect("in scope");

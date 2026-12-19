@@ -1,7 +1,8 @@
 // Mixed load: inbound webhooks + agents working the inbox + WebSocket clients, all at once.
 // Run through tests\k6\run-mixed.ps1, which also checks the run with `mtm-sim verify`.
 //   k6 run -e RUN=k6-xxx tests/k6/mixed.js
-//   env: API, RUN, RATE (msg/s, 50), DURATION (5m), CONVS (50), AGENTS (100), WS (20), CHANNELS
+//   env: API, RUN, RATE (msg/s, 50), DURATION (5m), CONVS (50), AGENTS (100), WS (20), CHANNELS,
+//        MTM_USER, MTM_PASSWORD (the account of scripts/lib.ps1 Connect-Api; all agents share its session)
 import http from "k6/http";
 import ws from "k6/ws";
 import exec from "k6/execution";
@@ -62,7 +63,14 @@ export const options = {
 
 // Shared by every VU (init code runs once per VU, setup once per test).
 export function setup() {
-  return { base: Date.now() };
+  const login = http.post(`${API}/auth/login`, JSON.stringify({ username: __ENV.MTM_USER || "tester", password: __ENV.MTM_PASSWORD || "tester-password-1" }), JSON_HEADERS);
+  if (login.status !== 200) throw new Error(`login: ${login.status} ${login.body}`);
+  return { base: Date.now(), session: login.cookies.mtm_session[0].value };
+}
+
+// k6 empties each VU's cookie jar after every iteration: put the session of setup() back each time.
+function signIn(data) {
+  http.cookieJar().set(API, "mtm_session", data.session);
 }
 
 // Message n goes to conversation n % CONVS; sentAt follows n, so "newest" is well defined.
@@ -93,7 +101,8 @@ export function inbound(data) {
 }
 
 // One pass of an agent: list, unread badge, open a conversation, read it, sometimes reply.
-export function agent() {
+export function agent(data) {
+  signIn(data);
   const list = http.get(`${API}/conversations?${SCOPE}&limit=50`, { tags: { name: "list" } });
   check(list, { "list 200": (r) => r.status === 200 });
   const unread = http.get(`${API}/conversations/unread-count?${SCOPE}`, { tags: { name: "unread" } });
@@ -124,7 +133,7 @@ export function agent() {
 export function wsClient(data) {
   const url = `${API.replace(/^http/, "ws")}/ws?${SCOPE}`;
   const remaining = durationMs(DURATION) - (Date.now() - data.base);
-  const res = ws.connect(url, null, (socket) => {
+  const res = ws.connect(url, { headers: { Cookie: `mtm_session=${data.session}` } }, (socket) => {
     const measures = exec.scenario.iterationInTest < MEASURING_CLIENTS;
     socket.on("message", (text) => {
       wsEvents.add(1);

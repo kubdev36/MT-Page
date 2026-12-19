@@ -174,6 +174,7 @@ pub(crate) fn persisted_event(
             external_conversation_id: env.external_conversation_id.clone(),
             external_message_id: env.external_message_id.clone(),
             sender_id: env.external_customer_id.clone(),
+            staff_id: None,
             direction: "inbound".to_string(),
             content: env.content.clone(),
             attachments: env.attachment_dtos(),

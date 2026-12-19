@@ -35,6 +35,8 @@ pub struct NewReply<'a> {
     /// Our id of the message to quote.
     pub quote: Option<i64>,
     pub trace_id: &'a str,
+    /// The signed-in staff member who sent it.
+    pub staff_id: Option<i64>,
 }
 
 /// Idempotent on [`NewReply::client_message_id`].
@@ -44,7 +46,7 @@ pub async fn create_reply(
     conversation_id: i64,
     reply: &NewReply<'_>,
 ) -> Result<CreateReply, sqlx::Error> {
-    let &NewReply { client_message_id, content, attachments, quote, trace_id } = reply;
+    let &NewReply { client_message_id, content, attachments, quote, trace_id, staff_id } = reply;
     let mut tx = pool.begin().await?;
     // Lock the conversation row first, like ingest does, so a reply and an inbound batch serialize without a lock cycle.
     let channel_id = sqlx::query_scalar!(
@@ -85,11 +87,11 @@ pub async fn create_reply(
     let inserted = sqlx::query_scalar!(
         "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction, content,
                                sent_at, received_at, persisted_at, source, trace_id, raw_payload,
-                               delivery_status, next_attempt_at, attachments, quoted_id)
+                               delivery_status, next_attempt_at, attachments, quoted_id, staff_id)
          -- clock_timestamp(), not now(): taken AFTER the conversation lock, so two replies of one
          -- conversation get increasing sent_at in the order they were stored (= sending order).
          VALUES ($1, $2, $3, $4, 'outbound', $5, clock_timestamp(), clock_timestamp(), clock_timestamp(), 'agent',
-                 $6, $7, 'sending', now(), $8, $9)
+                 $6, $7, 'sending', now(), $8, $9, $10)
          ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING
          RETURNING id",
         channel_id,
@@ -101,6 +103,7 @@ pub async fn create_reply(
         raw,
         Json(attachments) as _,
         quoted_id,
+        staff_id,
     )
     .fetch_optional(&mut *tx)
     .await?;
@@ -136,6 +139,7 @@ pub async fn create_reply(
              last_message_at = CASE WHEN c.last_message_at IS NULL
                  OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)
                  THEN m.sent_at ELSE c.last_message_at END,
+             last_staff_id = COALESCE(m.staff_id, c.last_staff_id),
              updated_at = now()
          FROM messages m
          WHERE c.id = $1 AND m.id = $2",

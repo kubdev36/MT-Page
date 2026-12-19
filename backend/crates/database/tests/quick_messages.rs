@@ -113,6 +113,6 @@ async fn a_quick_picture_is_seen_everywhere_and_only_sent_as_a_copy() {
     assert!(media::quick_source(&pool, &upload).await.unwrap().is_none());
 
     let attachments = media::uploads(&pool, std::slice::from_ref(&picture)).await.unwrap().unwrap();
-    let new = NewReply { client_message_id: "quick-reply-1", content: "", attachments: &attachments, quote: None, trace_id: "t" };
+    let new = NewReply { client_message_id: "quick-reply-1", content: "", attachments: &attachments, quote: None, trace_id: "t", staff_id: None };
     assert!(matches!(create_reply(&pool, &scope, conversation, &new).await.unwrap(), CreateReply::InvalidAttachment));
 }

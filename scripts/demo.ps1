@@ -44,6 +44,9 @@ try {
             $files = Start-Process node -ArgumentList "`"$tool`" files" -WindowStyle Hidden -PassThru
             Set-Content $pidFile $files.Id
             Start-Api | Out-Null; Start-Worker | Out-Null; Start-DemoPlatform; Wait-Ready
+            Write-Step "accounts"
+            Push-Location $Backend; try { node $tool accounts "$Bin\mtm-api.exe" } finally { Pop-Location }
+            if ($LASTEXITCODE) { throw "accounts failed" }
             Write-Step "conversations"
             node $tool seed
             if ($LASTEXITCODE) { throw "seed failed" }

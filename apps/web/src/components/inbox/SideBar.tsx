@@ -21,6 +21,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { LabelFilter } from "@/lib/labels";
 import { cn } from "@/lib/utils";
+import { AssigneeFilterPanel } from "./AssigneeFilterPanel";
 import { LabelFilterPanel } from "./LabelFilterPanel";
 
 export type QuickFilter = "all" | "unread" | "undelivered";
@@ -34,6 +35,8 @@ export function SideBar({
   undelivered,
   labelFilter,
   onLabelFilter,
+  assignee,
+  onAssignee,
 }: {
   filter: QuickFilter;
   onFilter: (f: QuickFilter) => void;
@@ -42,8 +45,12 @@ export function SideBar({
   undelivered: number;
   labelFilter: LabelFilter;
   onLabelFilter: (f: LabelFilter) => void;
+  /** See AssigneeFilterPanel. */
+  assignee: string;
+  onAssignee: (f: string) => void;
 }) {
   const [choosing, setChoosing] = useState(false);
+  const [choosingAssignee, setChoosingAssignee] = useState(false);
   const items: { icon: LucideIcon; title: string; onClick?: () => void; active?: boolean; count?: number }[] = [
     { icon: RefreshCw, title: "Tải lại", onClick: onRefresh },
     { icon: Funnel, title: "Bộ lọc (ngoài POC)" },
@@ -56,13 +63,29 @@ export function SideBar({
       count: undelivered,
     },
     { icon: MessagesSquare, title: "Tất cả hội thoại", onClick: () => onFilter("all"), active: filter === "all" },
-    { icon: Users, title: "Nhóm (ngoài POC)" },
+    {
+      icon: Users,
+      title: "Tìm theo nhân viên được phân công",
+      onClick: () => {
+        setChoosing(false);
+        setChoosingAssignee((open) => !open);
+      },
+      active: choosingAssignee || assignee !== "",
+    },
     { icon: EyeOff, title: "Đã ẩn (ngoài POC)" },
     { icon: Megaphone, title: "Quảng cáo (ngoài POC)" },
     { icon: Phone, title: "Có SĐT (ngoài POC)" },
     { icon: Reply, title: "Chưa trả lời (ngoài POC)" },
     { icon: Calendar, title: "Lịch hẹn (ngoài POC)" },
-    { icon: Tag, title: LABEL_TITLE, onClick: () => setChoosing((open) => !open), active: choosing || labelFilter !== null },
+    {
+      icon: Tag,
+      title: LABEL_TITLE,
+      onClick: () => {
+        setChoosingAssignee(false);
+        setChoosing((open) => !open);
+      },
+      active: choosing || labelFilter !== null,
+    },
     { icon: ShoppingCart, title: "Có đơn (ngoài POC)" },
     { icon: ListChecks, title: "Công việc (ngoài POC)" },
   ];
@@ -89,6 +112,7 @@ export function SideBar({
         </button>
       ))}
       {choosing && <LabelFilterPanel filter={labelFilter} onFilter={onLabelFilter} onClose={() => setChoosing(false)} />}
+      {choosingAssignee && <AssigneeFilterPanel filter={assignee} onFilter={onAssignee} onClose={() => setChoosingAssignee(false)} />}
       <div className="flex-1" />
       <Link href="/settings/labels" title="Cài đặt" className="flex size-10 items-center justify-center rounded-md hover:bg-white/10 hover:text-white">
         <Settings className="size-5" />

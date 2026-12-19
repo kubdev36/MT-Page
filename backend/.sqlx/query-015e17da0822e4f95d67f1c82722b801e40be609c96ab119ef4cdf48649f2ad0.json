@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE staff SET login_hours = $2, login_from = $3, login_to = $4 WHERE username = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "Int2",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "015e17da0822e4f95d67f1c82722b801e40be609c96ab119ef4cdf48649f2ad0"
+}
