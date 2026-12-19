@@ -103,6 +103,9 @@ pub struct Inner {
     media: HashMap<String, web::Bytes>,
     receipts_url: Option<String>,
     rng: u64,
+    /// Part of every id handed out: the counters start again at 1 on each start, while the database keeps
+    /// what earlier runs were told (receipts are stored by provider id, so a reused id inherits them).
+    boot: String,
 }
 
 impl Inner {
@@ -163,6 +166,7 @@ pub fn new_state(args: &PlatformArgs) -> Shared {
         media: HashMap::new(),
         receipts_url: args.receipts_url.clone(),
         rng: Utc::now().timestamp_nanos_opt().unwrap_or(1) as u64 | 1,
+        boot: format!("{:x}", Utc::now().timestamp_millis()),
     }))
 }
 
@@ -334,7 +338,7 @@ async fn upload(state: Shared, body: web::Bytes) -> HttpResponse {
     }
     let mut s = state.lock().unwrap();
     s.counters.image_uploads += 1;
-    let media_id = format!("up-{:07}", s.counters.image_uploads);
+    let media_id = format!("up-{}-{:07}", s.boot, s.counters.image_uploads);
     s.media.insert(media_id.clone(), body);
     HttpResponse::Ok().json(PlatformUploadResponse { media_id })
 }
@@ -406,7 +410,7 @@ async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendReque
     } else {
         s.counters.delivered += 1;
         let seq = s.counters.delivered;
-        let id = format!("pm-{seq:07}");
+        let id = format!("pm-{}-{seq:07}", s.boot);
         let i = s.deliveries.len();
         s.deliveries.push(Delivery {
             seq,
