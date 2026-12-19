@@ -5,10 +5,10 @@ $run = New-RunId "t01"
 Wait-Ready
 
 Write-Step "T01 ${run}: $Count messages @ $Rate/s, with WebSocket listener"
-$listener = Start-Job -ArgumentList $Bin, $Backend, $run, $Count {
-    param($bin, $dir, $run, $count)
+$listener = Start-Job -ArgumentList $SimExe, $Backend, $run, $Count {
+    param($sim, $dir, $run, $count)
     Set-Location $dir
-    & "$bin\mtm-sim.exe" listen --run $run --seconds 120 --expect $count 2>&1
+    & $sim listen --run $run --seconds 120 --expect $count 2>&1
 }
 Wait-Listener $listener
 Invoke-Sim @("send", "--run", $run, "--count", $Count, "--rate", $Rate, "--conversations", $Conversations) | Out-Null

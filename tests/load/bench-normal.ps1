@@ -15,15 +15,15 @@ $rows = foreach ($rep in 1..$Repeat) {
     Restart-Worker
     $run = New-RunId "normal"
     Write-Step "run $rep @ $Rate req/s x $Seconds s run=$run"
-    $listener = Start-Job -ArgumentList $Bin, $Backend, $run, $count, ($Seconds + 60) {
-        param($bin, $dir, $run, $count, $secs)
+    $listener = Start-Job -ArgumentList $SimExe, $Backend, $run, $count, ($Seconds + 60) {
+        param($sim, $dir, $run, $count, $secs)
         Set-Location $dir
-        & "$bin\mtm-sim.exe" listen --run $run --expect $count --seconds $secs 2>&1
+        & $sim listen --run $run --expect $count --seconds $secs 2>&1
     }
     Wait-Listener $listener
     Push-Location $Backend
-    $send = (& "$Bin\mtm-sim.exe" send --run $run --count $count --rate $Rate --conversations $Conversations 2>&1 | ForEach-Object { "$_" }) -join "`n"
-    $verify = (& "$Bin\mtm-sim.exe" verify --run $run --wait 60 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    $send = (& $SimExe send --run $run --count $count --rate $Rate --conversations $Conversations 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    $verify = (& $SimExe verify --run $run --wait 60 2>&1 | ForEach-Object { "$_" }) -join "`n"
     Pop-Location
     $listen = ((Receive-Job $listener -Wait -AutoRemoveJob) | ForEach-Object { "$_" }) -join "`n"
     [pscustomobject]@{

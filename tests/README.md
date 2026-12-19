@@ -4,7 +4,8 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 
 ```powershell
 .\scripts\start-all.ps1           # build, migrate, chạy API + worker + nền tảng giả
-.\tests\run-all.ps1               # chạy toàn bộ T01–T32, in bảng PASS/FAIL
+.\tests\run-all.ps1               # chạy toàn bộ T01–T36 (khoảng 25 phút), in bảng PASS/FAIL
+.\tests\run-all.ps1 -Only core   # chỉ bộ chính (khoảng 8 phút), như CI chạy ở mỗi lần push
 # Chỉ còn một chế độ xử lý: write-behind (ADR-010)
 .\tests\failure\t02-kill-worker.ps1 -Count 5000   # chạy 1 bài, đổi tham số
 ```
@@ -54,3 +55,20 @@ Nền tảng giả (`mtm-sim platform`) còn có **API kiểu Zalo OA**, viết 
 Chạy test trên một bộ riêng: đặt `MTM_BIN` (thư mục chứa file chạy riêng), `MTM_API`, `MTM_PLATFORM`, `MTM_DB`, `MTM_LOGS` cùng các biến của backend (`DATABASE_URL`, `REDIS_URL`, `API_BIND`, `PLATFORM_URL`). Các bài chỉ tắt API và worker chạy từ `MTM_BIN`, nên có `MTM_BIN` riêng thì bộ chính không bị ảnh hưởng.
 
 Mỗi bài thoát với exit code 0 (PASS) hoặc 1 (FAIL). Log nằm ở `backend/logs/`, tập ID đã nhận 200 ở `backend/runs/<run>/accepted.txt`.
+
+## Chạy trên CI
+
+Workflow [`.github/workflows/e2e.yml`](../.github/workflows/e2e.yml) chạy chính các script này trên Ubuntu với PowerShell 7: `docker compose up`, build release, `scripts/start-all.ps1 -NoBuild -NoStickers`, rồi `tests/run-all.ps1`. Mỗi lần push lên `main` và mỗi pull request chạy bộ chính (`-Only core`); mỗi đêm (02:00 giờ Việt Nam) và khi bấm chạy tay thì chạy toàn bộ. Khi có bài FAIL, log trong `backend/logs/` và `backend/runs/` được lưu lại thành artifact 7 ngày.
+
+Vì vậy script phải chạy được cả trên Windows PowerShell 5.1 lẫn PowerShell 7 trên Linux. Khi viết bài mới, dùng các biến và hàm của `scripts/lib.ps1` thay cho thứ chỉ có trên Windows:
+
+| Thay cho | Dùng |
+|---|---|
+| `curl.exe` | `& $Curl` |
+| `-o NUL` | `-o $NullOut` |
+| `"$Bin\mtm-sim.exe"`, `mtm-api.exe`, `mtm-worker.exe` | `$SimExe`, `$ApiExe`, `$WorkerExe` |
+| `cmd /c "..."` | `Invoke-Shell "..."` |
+| `Start-Process ... -WindowStyle Hidden` | `Start-Hidden` (hoặc splat `@Hidden`) |
+| Đường dẫn truyền cho chương trình ngoài (curl, node, ffmpeg) | `Join-Path`, không ghép bằng `\` |
+
+Trong `Start-Job`, script block không thấy biến của script: truyền `$SimExe` qua `-ArgumentList` như các bài hiện có.

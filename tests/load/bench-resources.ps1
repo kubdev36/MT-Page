@@ -55,16 +55,16 @@ $rows = foreach ($rep in 1..$Repeat) {
 
     $run = New-RunId "res"
     Write-Step "run ${rep}: load $Rate req/s x $Seconds s ($count messages) run=$run"
-    $listener = Start-Job -ArgumentList $Bin, $Backend, $run, ($Seconds + 60) {
-        param($bin, $dir, $run, $secs)
+    $listener = Start-Job -ArgumentList $SimExe, $Backend, $run, ($Seconds + 60) {
+        param($sim, $dir, $run, $secs)
         Set-Location $dir
-        & "$bin\mtm-sim.exe" listen --run $run --seconds $secs 2>&1
+        & $sim listen --run $run --seconds $secs 2>&1
     }
     Wait-Listener $listener
-    $sender = Start-Job -ArgumentList $Bin, $Backend, $run, $count, $Rate, $Conversations {
-        param($bin, $dir, $run, $count, $rate, $conv)
+    $sender = Start-Job -ArgumentList $SimExe, $Backend, $run, $count, $Rate, $Conversations {
+        param($sim, $dir, $run, $count, $rate, $conv)
         Set-Location $dir
-        & "$bin\mtm-sim.exe" send --run $run --count $count --rate $rate --conversations $conv --concurrency 128 2>&1
+        & $sim send --run $run --count $count --rate $rate --conversations $conv --concurrency 128 2>&1
     }
     # Busy while the sender runs, then until the worker has drained the queue.
     $load = Measure-Window $Seconds { ($sender.State -eq "Running") -or ((Get-Backlog) -gt 0) }

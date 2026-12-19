@@ -23,7 +23,7 @@ function Get-Links {
         $a = $_.attachments[0]; "$($_.state) $($a.type) $($a.link.url) [$($a.link.description)] $($a.link.hasThumbnail)"
     }) -join "|"
 }
-function Get-Status([string]$Url) { curl.exe -s -o NUL -w "%{http_code}" $Url }
+function Get-Status([string]$Url) { & $Curl -s -o $NullOut -w "%{http_code}" $Url }
 function Get-MediaId([string]$Id) { Invoke-Psql "SELECT d.id FROM media d JOIN messages m ON m.id = d.message_id WHERE m.external_message_id = '$run-$Id'" }
 
 $accepted = 0

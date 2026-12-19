@@ -75,21 +75,21 @@ function Invoke-LoadRun([int]$Rate, [int]$Count, [hashtable]$WorkerEnv = @{}, [i
     Write-Step "$label @ $Rate req/s, $Count msgs, worker env: $(($WorkerEnv.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ') run=$run"
 
     $before = Reset-PgLoad
-    $listener = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, ([int]($Count / [math]::Max(1, $Rate)) + 90) {
-        param($bin, $dir, $run, $count, $secs)
+    $listener = Start-Job -ArgumentList $SimExe, $Backend, $run, $Count, ([int]($Count / [math]::Max(1, $Rate)) + 90) {
+        param($sim, $dir, $run, $count, $secs)
         Set-Location $dir
-        & "$bin\mtm-sim.exe" listen --run $run --expect $count --seconds $secs 2>&1
+        & $sim listen --run $run --expect $count --seconds $secs 2>&1
     }
     Wait-Listener $listener
     Push-Location $Backend
-    $send = (& "$Bin\mtm-sim.exe" send --run $run --count $Count --rate $Rate --conversations $Conversations --concurrency 128 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    $send = (& $SimExe send --run $run --count $Count --rate $Rate --conversations $Conversations --concurrency 128 2>&1 | ForEach-Object { "$_" }) -join "`n"
     Pop-Location
     $drained = Wait-Drained $run
     $load = Get-PgLoad $before $Count
     Push-Location $Backend
-    $verify = (& "$Bin\mtm-sim.exe" verify --run $run --wait 60 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    $verify = (& $SimExe verify --run $run --wait 60 2>&1 | ForEach-Object { "$_" }) -join "`n"
     $listen = ((Receive-Job $listener -Wait -AutoRemoveJob) | ForEach-Object { "$_" }) -join "`n"
-    $stagesText = (& "$Bin\mtm-sim.exe" stages --run $run 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    $stagesText = (& $SimExe stages --run $run 2>&1 | ForEach-Object { "$_" }) -join "`n"
     Pop-Location
     $stages = @(ConvertFrom-Stages $stagesText)
     $ok = ($verify -match "RESULT PASS") -and ($listen -match "RESULT PASS") -and $drained

@@ -53,8 +53,8 @@ try {
 
     Write-Step "C. a file of a quick message"
     $pdf = Join-Path $tmp "a.pdf"
-    do { $code = curl.exe -s -o $pdf -w "%{http_code}" "$PlatformUrl/files/$run-a.pdf" } while ($code -ne "200")
-    $quickFile, $childFile = 1..2 | ForEach-Object { (curl.exe -s -X POST -H "Expect:" --data-binary "@$pdf" "$ApiUrl/quick-messages/media?type=file&name=a.pdf" | ConvertFrom-Json).id }
+    do { $code = & $Curl -s -o $pdf -w "%{http_code}" "$PlatformUrl/files/$run-a.pdf" } while ($code -ne "200")
+    $quickFile, $childFile = 1..2 | ForEach-Object { (& $Curl -s -X POST -H "Expect:" --data-binary "@$pdf" "$ApiUrl/quick-messages/media?type=file&name=a.pdf" | ConvertFrom-Json).id }
     $twiceInOne = (Send-Json "Post" "/quick-message-groups/$g1/messages" (New-Quick "p2" "P2" @($quickFile) @(@{ content = "child"; attachmentIds = @($quickFile) }))).Status
     $withFile = Send-Json "Post" "/quick-message-groups/$g1/messages" ((New-Quick "price" "Price" @($quickFile) @(@{ content = "child"; attachmentIds = @($childFile) })) + @{ textFirst = $true })
     $sent = Send-Json "Post" "/webhooks/mock" @{
@@ -74,7 +74,7 @@ try {
     $reply = (Send-Json "Post" "/conversations/$id/messages" @{ clientMessageId = "$run-r1"; content = "x"; attachmentIds = @($copy1.Body.id) }).Status
     $reuse = (Send-Json "Post" "/conversations/$id/messages" @{ clientMessageId = "$run-r2"; content = "x"; attachmentIds = @($copy1.Body.id) }).Status
     $still = (Get-Group $g1).messages | Where-Object { $_.shortcut -eq "price" }
-    $download = curl.exe -s -o NUL -w "%{http_code}" "$ApiUrl/media/$quickFile"
+    $download = & $Curl -s -o $NullOut -w "%{http_code}" "$ApiUrl/media/$quickFile"
     Write-Host "same file twice=$twiceInOne message=$($withFile.Status) direct=$direct copies=$($copy1.Status),$($copy2.Status) different=$($copy1.Body.id -ne $copy2.Body.id) copy of a copy=$unknown reply=$reply reuse=$reuse kept=$($still.attachments[0].id -eq $quickFile),$($still.children[0].attachments[0].id -eq $childFile) download=$download text first=$($still.textFirst)"
 
     Write-Step "D. copy and delete"

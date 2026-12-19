@@ -55,7 +55,7 @@ Write-Host "cleanup rounds: $($rounds.Count), outbox events deleted: $deleted, m
 
 Write-Step "replay the same $Count messages: no new message, no event comes back"
 Push-Location $Backend
-$replay = (& "$Bin\mtm-sim.exe" send --run $run --count $Count --rate 200 --conversations 10 2>&1 | ForEach-Object { "$_" }) -join "`n"
+$replay = (& $SimExe send --run $run --count $Count --rate 200 --conversations 10 2>&1 | ForEach-Object { "$_" }) -join "`n"
 Pop-Location
 Write-Host $replay
 $newOnReplay = [int]([regex]::Match($replay, "200 new=(\d+)").Groups[1].Value)

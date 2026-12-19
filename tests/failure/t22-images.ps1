@@ -17,7 +17,7 @@ $ofRun = "FROM media d JOIN messages m ON m.id = d.message_id WHERE m.external_m
 
 function Get-Hash([string]$Url) {
     $file = Join-Path $tmp "download"
-    $code = curl.exe -s -o $file -w "%{http_code}" $Url
+    $code = & $Curl -s -o $file -w "%{http_code}" $Url
     if ($code -ne "200") { return "HTTP $code" }
     (Get-FileHash $file -Algorithm SHA256).Hash
 }
@@ -29,7 +29,7 @@ function Wait-NoPending([string]$Like, [int]$Seconds) {
 function Send-Json([string]$Url, $Body) {
     $file = Join-Path $tmp "body.json"
     [IO.File]::WriteAllText($file, ($Body | ConvertTo-Json -Depth 5 -Compress))
-    curl.exe -s -w "\n%{http_code}" -X POST -H "Content-Type: application/json" --data-binary "@$file" $Url
+    & $Curl -s -w "\n%{http_code}" -X POST -H "Content-Type: application/json" --data-binary "@$file" $Url
 }
 
 try {
@@ -80,8 +80,8 @@ try {
     Set-Platform @{ failRate = 0.3; lostResponseRate = 0.2 }
     for ($i = 0; $i -lt $Replies; $i++) {
         $file = Join-Path $tmp "reply$i.png"
-        do { $code = curl.exe -s -o $file -w "%{http_code}" "$PlatformUrl/images/$run-reply$i.png" } while ($code -ne "200")
-        $upload = curl.exe -s -X POST --data-binary "@$file" "$ApiUrl/conversations/$conv/media" | ConvertFrom-Json
+        do { $code = & $Curl -s -o $file -w "%{http_code}" "$PlatformUrl/images/$run-reply$i.png" } while ($code -ne "200")
+        $upload = & $Curl -s -X POST --data-binary "@$file" "$ApiUrl/conversations/$conv/media" | ConvertFrom-Json
         $lastUpload = $upload.id
         $hashes["out-$run-img$i"] = (Get-FileHash $file -Algorithm SHA256).Hash
         $body = @{ clientMessageId = "$run-img$i"; content = ""; attachmentIds = @($upload.id) }
@@ -105,8 +105,8 @@ try {
     Write-Step "D. refused uploads"
     $text = Join-Path $tmp "fake.png"; [IO.File]::WriteAllText($text, "<svg onload='alert(1)'/>")
     $big = Join-Path $tmp "big.png"; $f = [IO.File]::Create($big); $f.SetLength(10MB + 1); $f.Close()
-    $notImage = curl.exe -s -o NUL -w "%{http_code}" -X POST --data-binary "@$text" "$ApiUrl/conversations/$conv/media"
-    $tooBig = curl.exe -s -o NUL -w "%{http_code}" -X POST -H "Expect:" --data-binary "@$big" "$ApiUrl/conversations/$conv/media"
+    $notImage = & $Curl -s -o $NullOut -w "%{http_code}" -X POST --data-binary "@$text" "$ApiUrl/conversations/$conv/media"
+    $tooBig = & $Curl -s -o $NullOut -w "%{http_code}" -X POST -H "Expect:" --data-binary "@$big" "$ApiUrl/conversations/$conv/media"
     $reused = (Send-Json "$ApiUrl/conversations/$conv/messages" @{ clientMessageId = "$run-reuse"; content = ""; attachmentIds = @($lastUpload) })[-1]
     Write-Host "not an image=$notImage too big=$tooBig reused=$reused"
 
@@ -141,7 +141,7 @@ try {
         if ($eid -eq "missing") { if ($copy -eq "HTTP 410") { $stickerGone++ } }
         elseif ($copy -eq (Get-Hash "$PlatformUrl/api/emoticon/oasticker?eid=$eid&size=130")) { $stickerSame++ }
     }
-    $stickerUpload = curl.exe -s -o NUL -w "%{http_code}" -X POST --data-binary "@$text" "$ApiUrl/conversations/$conv/media?type=sticker"
+    $stickerUpload = & $Curl -s -o $NullOut -w "%{http_code}" -X POST --data-binary "@$text" "$ApiUrl/conversations/$conv/media?type=sticker"
     Write-Host "accepted=$stickerOk waiting=$stickerRows shown=$($shown.Count) identical=$stickerSame gone=$stickerGone preview=$stickerPreview upload=$stickerUpload"
 
     Write-Step "F. $Replies sticker replies, each posted twice, 30 % errors, 20 % lost answers"

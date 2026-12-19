@@ -29,12 +29,12 @@ $null = Invoke-Psql "DELETE FROM login_events WHERE ip IN ('127.0.0.1', '::1')"
 
 function Add-Staff([string]$Name, [string]$Pass = $Password) {
     Push-Location $Backend
-    try { $env:MTM_STAFF_PASSWORD = $Pass; & "$Bin\mtm-api.exe" staff add $Name "Tester $Name" *> $null; if ($LASTEXITCODE) { throw "cannot add $Name" } }
+    try { $env:MTM_STAFF_PASSWORD = $Pass; & $ApiExe staff add $Name "Tester $Name" *> $null; if ($LASTEXITCODE) { throw "cannot add $Name" } }
     finally { Remove-Item env:MTM_STAFF_PASSWORD -ErrorAction SilentlyContinue; Pop-Location }
 }
 function Invoke-StaffCli([string[]]$CliArgs, [string]$Pass = $null) {
     Push-Location $Backend
-    try { if ($Pass) { $env:MTM_STAFF_PASSWORD = $Pass }; & "$Bin\mtm-api.exe" staff @CliArgs *> $null; $LASTEXITCODE }
+    try { if ($Pass) { $env:MTM_STAFF_PASSWORD = $Pass }; & $ApiExe staff @CliArgs *> $null; $LASTEXITCODE }
     finally { Remove-Item env:MTM_STAFF_PASSWORD -ErrorAction SilentlyContinue; Pop-Location }
 }
 # -q: without the cookie that Connect-Api put in .curlrc. Answers @{ Status; Cookie; Body }.
@@ -43,14 +43,14 @@ function Invoke-Login([string]$User, [string]$Pass, [switch]$Direct, [string]$Co
     $body = Join-Path ([IO.Path]::GetTempPath()) "$run-login.json"
     [IO.File]::WriteAllText($body, (@{ username = $User; password = $Pass } | ConvertTo-Json -Compress))
     $via = if ($Direct) { @() } else { @("-H", "X-Forwarded-For: $FromIp", "-H", "X-Forwarded-Host: localhost:3000") }
-    $out = curl.exe -q -s -i -X POST -H "Content-Type: application/json" @via @(if ($Cookie) { "-H", "Cookie: mtm_session=$Cookie" }) --data-binary "@$body" "$ApiUrl/auth/login"
+    $out = & $Curl -q -s -i -X POST -H "Content-Type: application/json" @via @(if ($Cookie) { "-H", "Cookie: mtm_session=$Cookie" }) --data-binary "@$body" "$ApiUrl/auth/login"
     $status = [int](($out | Select-Object -First 1) -split " ")[1]
     $cookie = ($out | Where-Object { $_ -match "^set-cookie: mtm_session=" } | Select-Object -First 1)
     @{ Status = $status; Cookie = $cookie; Token = if ($cookie -match "mtm_session=([^;]+)") { $Matches[1] } else { $null }; Body = $out[-1] }
 }
 function Get-Code([string]$Path, [string]$Token = $null, [string]$Method = "GET") {
     $cookie = if ($Token) { @("-H", "Cookie: mtm_session=$Token") } else { @() }
-    curl.exe -q -s -o NUL -w "%{http_code}" -X $Method @cookie "$ApiUrl$Path"
+    & $Curl -q -s -o $NullOut -w "%{http_code}" -X $Method @cookie "$ApiUrl$Path"
 }
 
 $user = "$run-a"
@@ -69,7 +69,7 @@ Write-Step "B sign in"
 $wrong = Invoke-Login $user "not-the-password"
 $unknown = Invoke-Login "$run-nobody" $Password
 $ok = Invoke-Login $user.ToUpper() $Password
-$me = curl.exe -q -s -H "Cookie: mtm_session=$($ok.Token)" "$ApiUrl/auth/me" | ConvertFrom-Json
+$me = & $Curl -q -s -H "Cookie: mtm_session=$($ok.Token)" "$ApiUrl/auth/me" | ConvertFrom-Json
 Write-Host "wrong=$($wrong.Status) $($wrong.Body) unknown=$($unknown.Status) $($unknown.Body) ok=$($ok.Status) me=$($me.username)/$($me.displayName)"
 Write-Host "cookie: $($ok.Cookie)"
 $sameAnswer = $wrong.Status -eq 401 -and $unknown.Status -eq 401 -and $wrong.Body -eq $unknown.Body -and -not $wrong.Token
@@ -112,7 +112,7 @@ $hookFile = Join-Path ([IO.Path]::GetTempPath()) "$run-hook.json"
     platform = "mock"; channelId = "oa-test-001"; messageId = "$run-m1"; senderId = "$run-x"; conversationId = "$run-x"
     content = "hi"; sentAt = (Get-Date).ToUniversalTime().ToString("o")
 } | ConvertTo-Json -Compress))
-$sent = curl.exe -q -s -o NUL -w "%{http_code}" -X POST -H "Content-Type: application/json" --data-binary "@$hookFile" "$ApiUrl/webhooks/mock"
+$sent = & $Curl -q -s -o $NullOut -w "%{http_code}" -X POST -H "Content-Type: application/json" --data-binary "@$hookFile" "$ApiUrl/webhooks/mock"
 $deadline = (Get-Date).AddSeconds(30)
 while (-not ($id = Invoke-Psql "SELECT id FROM conversations WHERE external_conversation_id = '$run-x'")) {
     if ((Get-Date) -gt $deadline) { throw "conversation not stored" }
@@ -120,7 +120,7 @@ while (-not ($id = Invoke-Psql "SELECT id FROM conversations WHERE external_conv
 }
 $noteFile = Join-Path ([IO.Path]::GetTempPath()) "$run-note.json"
 [IO.File]::WriteAllText($noteFile, (@{ clientNoteId = "$run-note-1"; content = "call back" } | ConvertTo-Json -Compress))
-$note = curl.exe -q -s -X POST -H "Cookie: mtm_session=$($withNew.Token)" -H "Content-Type: application/json" --data-binary "@$noteFile" "$ApiUrl/conversations/$id/notes" | ConvertFrom-Json
+$note = & $Curl -q -s -X POST -H "Cookie: mtm_session=$($withNew.Token)" -H "Content-Type: application/json" --data-binary "@$noteFile" "$ApiUrl/conversations/$id/notes" | ConvertFrom-Json
 Write-Host "webhook=$sent note by '$($note.actor)'"
 $byName = $note.actor -eq "Tester $user"
 
@@ -162,10 +162,10 @@ $null = Invoke-StaffCli @("unlock", $user)
 Write-Step "G forged address, other site"
 $recorded = Invoke-Psql "SELECT ip FROM login_events WHERE username = '$guessed' ORDER BY id DESC LIMIT 1"
 $withNew2 = (Invoke-Login $user "t35-password-2").Token
-$readFrom = { param($Origin) curl.exe -q -s -o NUL -w "%{http_code}" -X POST -H "Cookie: mtm_session=$withNew2" -H "Origin: $Origin" -H "X-Forwarded-Host: localhost:3000" "$ApiUrl/conversations/$id/read" }
+$readFrom = { param($Origin) & $Curl -q -s -o $NullOut -w "%{http_code}" -X POST -H "Cookie: mtm_session=$withNew2" -H "Origin: $Origin" -H "X-Forwarded-Host: localhost:3000" "$ApiUrl/conversations/$id/read" }
 $fromEvil = & $readFrom "http://evil.example"
 $fromOurs = & $readFrom "http://localhost:3000"
-$loginFromEvil = curl.exe -q -s -o NUL -w "%{http_code}" -X POST -H "Origin: http://evil.example" -H "Content-Type: application/json" --data-binary "@$noteFile" "$ApiUrl/auth/login"
+$loginFromEvil = & $Curl -q -s -o $NullOut -w "%{http_code}" -X POST -H "Origin: http://evil.example" -H "Content-Type: application/json" --data-binary "@$noteFile" "$ApiUrl/auth/login"
 Write-Host "sent X-Forwarded-For $FromIp, recorded '$recorded' | read from another site=$fromEvil, from ours=$fromOurs, login from another site=$loginFromEvil"
 # Neither the made-up address nor Next's: not known, so NULL.
 $guarded = $recorded -ne $FromIp -and -not $recorded -and $fromEvil -eq "403" -and $fromOurs -eq "200" -and $loginFromEvil -eq "403"
@@ -183,8 +183,8 @@ $flooded = "$run-f"
 Add-Staff $flooded
 $floodBody = Join-Path ([IO.Path]::GetTempPath()) "$run-flood.json"
 [IO.File]::WriteAllText($floodBody, (@{ username = $flooded; password = "wrong-password" } | ConvertTo-Json -Compress))
-$urls = 1..30 | ForEach-Object { "-o", "NUL", "$ApiUrl/auth/login" }
-$floodCodes = curl.exe -q -s -Z --parallel-max 30 -w "%{http_code}`n" -X POST -H "Content-Type: application/json" --data-binary "@$floodBody" @urls
+$urls = 1..30 | ForEach-Object { "-o", $NullOut, "$ApiUrl/auth/login" }
+$floodCodes = & $Curl -q -s -Z --parallel-max 30 -w "%{http_code}`n" -X POST -H "Content-Type: application/json" --data-binary "@$floodBody" @urls
 $tried = [int](Invoke-Psql "SELECT count(*) FROM login_events WHERE username = '$flooded' AND result = 'wrong'")
 $grouped = ($floodCodes | Group-Object | ForEach-Object { "$($_.Name)x$($_.Count)" }) -join " "
 Write-Host "vietnamese password: cli ok, login=$($vietLogin.Status) | 30 at once: $grouped, passwords tried=$tried"
@@ -213,7 +213,7 @@ $again = Invoke-Login $user "t35-password-2" -Cookie $first
 $firstAfter = Get-Code "/auth/me" $first
 $againWorks = Get-Code "/auth/me" $again.Token
 $null = Invoke-StaffCli @("lock", $user)   # ends every session of $user, as running out would
-$lateLogout = curl.exe -q -s -i -X POST -H "Cookie: mtm_session=$($again.Token)" "$ApiUrl/auth/logout"
+$lateLogout = & $Curl -q -s -i -X POST -H "Cookie: mtm_session=$($again.Token)" "$ApiUrl/auth/logout"
 $lateStatus = [int](($lateLogout | Select-Object -First 1) -split " ")[1]
 $lateCookie = $lateLogout | Where-Object { $_ -match "^set-cookie: mtm_session=;" } | Select-Object -First 1
 $null = Invoke-StaffCli @("unlock", $user)
@@ -227,20 +227,20 @@ $agent = Invoke-Login $hoursUser $Password -Direct
 $agentStaff = Get-Code "/staff" $agent.Token
 $lockBody = Join-Path ([IO.Path]::GetTempPath()) "$run-lock.json"
 [IO.File]::WriteAllText($lockBody, '{"locked":true}')
-$selfLock = curl.exe -s -o NUL -w "%{http_code}" -X PUT -H "Content-Type: application/json" --data-binary "@$lockBody" "$ApiUrl/staff/$TestUser"
+$selfLock = & $Curl -s -o $NullOut -w "%{http_code}" -X PUT -H "Content-Type: application/json" --data-binary "@$lockBody" "$ApiUrl/staff/$TestUser"
 # A window that starts an hour from now (Vietnam time) and lasts an hour: now is outside it.
 $vnNow = [DateTime]::UtcNow.AddHours(7)
 $from = ($vnNow.Hour * 60 + $vnNow.Minute + 60) % 1440
 $to = ($from + 60) % 1440
 $hoursBody = Join-Path ([IO.Path]::GetTempPath()) "$run-hours.json"
 [IO.File]::WriteAllText($hoursBody, "{""loginHours"":{""enabled"":true,""from"":$from,""to"":$to}}")
-$setHours = curl.exe -s -o NUL -w "%{http_code}" -X PUT -H "Content-Type: application/json" --data-binary "@$hoursBody" "$ApiUrl/staff/$hoursUser"
+$setHours = & $Curl -s -o $NullOut -w "%{http_code}" -X PUT -H "Content-Type: application/json" --data-binary "@$hoursBody" "$ApiUrl/staff/$hoursUser"
 Start-Sleep -Seconds 6
 $openAfter = Get-Code "/auth/me" $agent.Token
 $outside = Invoke-Login $hoursUser $Password -Direct
 Write-Host "agent /staff=$agentStaff, director locks himself=$selfLock, set hours=$setHours, open session after=$openAfter, login outside hours=$($outside.Status) $($outside.Body)"
-$selfDelete = curl.exe -s -o NUL -w "%{http_code}" -X DELETE "$ApiUrl/staff/$TestUser"
-$deleted = curl.exe -s -o NUL -w "%{http_code}" -X DELETE "$ApiUrl/staff/$hoursUser"
+$selfDelete = & $Curl -s -o $NullOut -w "%{http_code}" -X DELETE "$ApiUrl/staff/$TestUser"
+$deleted = & $Curl -s -o $NullOut -w "%{http_code}" -X DELETE "$ApiUrl/staff/$hoursUser"
 $afterDelete = Invoke-Login $hoursUser $Password -Direct
 Write-Host "director deletes himself=$selfDelete, deletes $hoursUser=$deleted, login after=$($afterDelete.Status)"
 $staffPage = $selfDelete -eq "409" -and $deleted -eq "204" -and $afterDelete.Status -eq 401 -and $agent.Status -eq 200 -and $agentStaff -eq "403" -and $selfLock -eq "409" -and $setHours -eq "204" -and $openAfter -eq "401" -and $outside.Status -eq 403 -and $outside.Body -match '"hours"'
@@ -250,7 +250,7 @@ function Send-Json([string]$Method, [string]$Path, [string]$Json, [string]$Token
     $file = Join-Path ([IO.Path]::GetTempPath()) "$run-body.json"
     [IO.File]::WriteAllText($file, $Json)
     $who = if ($Token) { @("-q", "-H", "Cookie: mtm_session=$Token") } else { @() }
-    curl.exe @who -s -o NUL -w "%{http_code}" -X $Method -H "Content-Type: application/json" --data-binary "@$file" "$ApiUrl$Path"
+    & $Curl @who -s -o $NullOut -w "%{http_code}" -X $Method -H "Content-Type: application/json" --data-binary "@$file" "$ApiUrl$Path"
 }
 $groupName = "$run-group"
 $null = Send-Json "POST" "/permission-groups" "{""name"":""$groupName""}"

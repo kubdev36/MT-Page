@@ -7,10 +7,10 @@ $run = New-RunId "t11"
 Wait-Ready
 
 Write-Step "T11 ${run}: $Count messages @ $Rate/s, client drops WS after $DisconnectAfter msgs for ${OfflineSec}s"
-$client = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $DisconnectAfter, $OfflineSec {
-    param($bin, $dir, $run, $count, $after, $offline)
+$client = Start-Job -ArgumentList $SimExe, $Backend, $run, $Count, $DisconnectAfter, $OfflineSec {
+    param($sim, $dir, $run, $count, $after, $offline)
     Set-Location $dir
-    & "$bin\mtm-sim.exe" listen --run $run --seconds 90 --expect $count --disconnect-after $after --offline-secs $offline 2>&1
+    & $sim listen --run $run --seconds 90 --expect $count --disconnect-after $after --offline-secs $offline 2>&1
     "EXIT=$LASTEXITCODE"
 }
 Wait-Listener $client

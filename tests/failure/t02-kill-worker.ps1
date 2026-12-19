@@ -12,10 +12,10 @@ Start-Sleep 2
 Write-Host "worker restarted with FLUSH_INTERVAL_MS=3000 so batches stay in RAM ~3 s"
 
 Write-Step "T02 ${run}: $Count messages @ $Rate/s, kill worker at ${KillAfterSec}s"
-$sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate {
-    param($bin, $dir, $run, $count, $rate)
+$sender = Start-Job -ArgumentList $SimExe, $Backend, $run, $Count, $Rate {
+    param($sim, $dir, $run, $count, $rate)
     Set-Location $dir
-    & "$bin\mtm-sim.exe" send --run $run --count $count --rate $rate --conversations 50 2>&1
+    & $sim send --run $run --count $count --rate $rate --conversations 50 2>&1
 }
 function Get-InRam { [int]("$(Invoke-Psql "SELECT count(*) FROM apalis.jobs j WHERE j.idempotency_key LIKE '%:$run-%' AND j.status = 'Running' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.channel_id || ':' || m.external_message_id = j.idempotency_key)")".Trim()) }
 Start-Sleep $KillAfterSec

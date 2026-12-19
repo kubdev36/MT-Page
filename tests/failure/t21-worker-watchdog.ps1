@@ -19,10 +19,10 @@ $lock = Start-Job -ArgumentList $hung, $HoldSec, $DbName {
     docker exec mtmpage_poc_pg psql -U poc -d $db -c "BEGIN; SELECT 1 FROM apalis.workers WHERE id = '$id' FOR UPDATE; SELECT pg_sleep($secs); COMMIT;" 2>&1
 }
 Start-Sleep 1
-$sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate {
-    param($bin, $dir, $run, $count, $rate)
+$sender = Start-Job -ArgumentList $SimExe, $Backend, $run, $Count, $Rate {
+    param($sim, $dir, $run, $count, $rate)
     Set-Location $dir
-    & "$bin\mtm-sim.exe" send --run $run --count $count --rate $rate --conversations 10 2>&1
+    & $sim send --run $run --count $count --rate $rate --conversations 10 2>&1
 }
 
 $started = Get-Date

@@ -51,7 +51,7 @@ $rows = foreach ($v in $Variants) {
         $api = Get-Process mtm-api | Select-Object -First 1
         $cpu0 = $api.TotalProcessorTime.TotalSeconds; $t0 = Get-Date
         Push-Location $Backend
-        $send = (& "$Bin\mtm-sim.exe" send --run $run --count $count --rate $rate --conversations 200 --concurrency 256 2>&1 | ForEach-Object { "$_" }) -join "`n"
+        $send = (& $SimExe send --run $run --count $count --rate $rate --conversations 200 --concurrency 256 2>&1 | ForEach-Object { "$_" }) -join "`n"
         Pop-Location
         $api = Get-Process mtm-api | Select-Object -First 1
         $apiCpu = 100 * ($api.TotalProcessorTime.TotalSeconds - $cpu0) / ((Get-Date) - $t0).TotalSeconds

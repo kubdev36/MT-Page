@@ -14,10 +14,10 @@ $procs = @{}
 foreach ($t in $tags) { $procs[$t] = Start-Worker $t }
 Start-Sleep 3
 
-$sender = Start-Job -ArgumentList $Bin, $Backend, $run, $Count, $Rate, $Conversations {
-    param($bin, $dir, $run, $count, $rate, $conv)
+$sender = Start-Job -ArgumentList $SimExe, $Backend, $run, $Count, $Rate, $Conversations {
+    param($sim, $dir, $run, $count, $rate, $conv)
     Set-Location $dir
-    & "$bin\mtm-sim.exe" send --run $run --count $count --rate $rate --conversations $conv --dup-each 1 --shuffle 2>&1
+    & $sim send --run $run --count $count --rate $rate --conversations $conv --dup-each 1 --shuffle 2>&1
 }
 Start-Sleep $KillAfterSec
 

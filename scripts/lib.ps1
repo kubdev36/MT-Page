@@ -3,20 +3,42 @@
 # Not "Stop": in Windows PowerShell 5.1 any stderr line of a native tool (docker/cargo progress output)
 # becomes a terminating error when output is redirected. Native failures are checked via $LASTEXITCODE.
 $ErrorActionPreference = "Continue"
-$Root    = Resolve-Path "$PSScriptRoot\.."
+# Windows PowerShell 5.1 (the developer machines) or PowerShell 7 on Linux (CI). $IsWindows is not defined in 5.1.
+$OnWindows = $PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows
+$Exe     = if ($OnWindows) { ".exe" } else { "" }
+# Windows PowerShell has a `curl` alias for Invoke-WebRequest: the real one is curl.exe.
+$Curl    = if ($OnWindows) { "curl.exe" } else { "curl" }
+$NullOut = if ($OnWindows) { "NUL" } else { "/dev/null" }
+$Root    = Resolve-Path (Join-Path $PSScriptRoot "..")
 $Backend = Join-Path $Root "backend"
 # MTM_* overrides let a test run against a second stack (other ports and database) next to the main one.
-$Bin     = if ($env:MTM_BIN) { $env:MTM_BIN } else { Join-Path $Backend "target\release" }
+$Bin     = if ($env:MTM_BIN) { $env:MTM_BIN } else { Join-Path (Join-Path $Backend "target") "release" }
 $Logs    = if ($env:MTM_LOGS) { $env:MTM_LOGS } else { Join-Path $Backend "logs" }
 $ApiUrl  = if ($env:MTM_API) { $env:MTM_API } else { "http://127.0.0.1:3001" }
 $DbName  = if ($env:MTM_DB) { $env:MTM_DB } else { "mtmpage" }
 $Redis   = if ($env:MTM_REDIS) { $env:MTM_REDIS } else { "mtmpage_poc_redis" }
-$env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
+$ApiExe    = Join-Path $Bin "mtm-api$Exe"
+$WorkerExe = Join-Path $Bin "mtm-worker$Exe"
+$SimExe    = Join-Path $Bin "mtm-sim$Exe"
+# Background programs get no console window on Windows; -WindowStyle does not exist elsewhere.
+$Hidden  = if ($OnWindows) { @{ WindowStyle = "Hidden" } } else { @{} }
+if ($OnWindows) { $env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path }
 # A PROCESSING_MODE left in this shell by an older script makes the API and worker refuse to start.
 Remove-Item env:PROCESSING_MODE -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $Logs | Out-Null
 
 function Write-Step($text) { Write-Host "`n==> $text" -ForegroundColor Cyan }
+
+# A command line for the system shell, e.g. "docker start x 2>&1": cmd on Windows, where PowerShell 5.1 would turn
+# the stderr lines of a native tool into red error records, sh elsewhere.
+function Invoke-Shell([string]$Command) {
+    if ($OnWindows) { cmd /c $Command } else { sh -c $Command }
+}
+
+# A program in the background, without a window; returns the process.
+function Start-Hidden([string]$FilePath, [string]$ArgumentList) {
+    Start-Process -FilePath $FilePath -ArgumentList $ArgumentList @Hidden -PassThru
+}
 
 function Build-Release {
     Write-Step "cargo build --release"
@@ -25,15 +47,15 @@ function Build-Release {
 }
 
 function Start-Api {
-    Start-Process -FilePath "$Bin\mtm-api.exe" -ArgumentList serve -WorkingDirectory $Backend -WindowStyle Hidden `
-        -RedirectStandardOutput "$Logs\api.out.log" -RedirectStandardError "$Logs\api.err.log" -PassThru
+    Start-Process -FilePath $ApiExe -ArgumentList serve -WorkingDirectory $Backend @Hidden `
+        -RedirectStandardOutput (Join-Path $Logs "api.out.log") -RedirectStandardError (Join-Path $Logs "api.err.log") -PassThru
 }
 
 function Start-Worker([string]$Tag = "main", [hashtable]$Env = @{}) {
     foreach ($k in $Env.Keys) { Set-Item "env:$k" $Env[$k] }
     try {
-        Start-Process -FilePath "$Bin\mtm-worker.exe" -WorkingDirectory $Backend -WindowStyle Hidden `
-            -RedirectStandardOutput "$Logs\worker.$Tag.out.log" -RedirectStandardError "$Logs\worker.$Tag.err.log" -PassThru
+        Start-Process -FilePath $WorkerExe -WorkingDirectory $Backend @Hidden `
+            -RedirectStandardOutput (Join-Path $Logs "worker.$Tag.out.log") -RedirectStandardError (Join-Path $Logs "worker.$Tag.err.log") -PassThru
     } finally {
         foreach ($k in $Env.Keys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
     }
@@ -74,23 +96,32 @@ function Stop-Backend {
 $PlatformUrl = if ($env:MTM_PLATFORM) { $env:MTM_PLATFORM } else { "http://127.0.0.1:3002" }
 
 function Stop-Platform {
-    Get-NetTCPConnection -State Listen -LocalPort ([uri]$PlatformUrl).Port -ErrorAction SilentlyContinue |
-        ForEach-Object { Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue } |
-        Where-Object { $_.Name -eq "mtm-sim" } | Stop-Process -Force -ErrorAction SilentlyContinue
+    if ($OnWindows) {
+        Get-NetTCPConnection -State Listen -LocalPort ([uri]$PlatformUrl).Port -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue } |
+            Where-Object { $_.Name -eq "mtm-sim" } | Stop-Process -Force -ErrorAction SilentlyContinue
+    } else {
+        # No Get-NetTCPConnection: find it by its command line, `mtm-sim platform --bind <host:port> ...`.
+        $bind = "--bind $(([uri]$PlatformUrl).Authority)"
+        Get-Process mtm-sim -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -like "* platform *" -and $_.CommandLine -like "*$bind*" } |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # e.g. Start-Platform @("--fail-rate", "0.3"). Recorded deliveries start empty.
 function Start-Platform([string[]]$PlatformArgs = @()) {
     Stop-Platform
     Start-Sleep -Milliseconds 300
-    Start-Process -FilePath "$Bin\mtm-sim.exe" -ArgumentList (@("platform", "--bind", ([uri]$PlatformUrl).Authority) + $PlatformArgs) -WorkingDirectory $Backend `
-        -WindowStyle Hidden -RedirectStandardOutput "$Logs\platform.out.log" -RedirectStandardError "$Logs\platform.err.log" | Out-Null
+    $errLog = Join-Path $Logs "platform.err.log"
+    Start-Process -FilePath $SimExe -ArgumentList (@("platform", "--bind", ([uri]$PlatformUrl).Authority) + $PlatformArgs) -WorkingDirectory $Backend `
+        @Hidden -RedirectStandardOutput (Join-Path $Logs "platform.out.log") -RedirectStandardError $errLog | Out-Null
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $deadline) {
-        if ((curl.exe -s -o NUL -w "%{http_code}" "$PlatformUrl/health") -eq "200") { return }
+        if ((& $Curl -s -o $NullOut -w "%{http_code}" "$PlatformUrl/health") -eq "200") { return }
         Start-Sleep -Milliseconds 200
     }
-    throw "mock platform not up after 10 s (see $Logs\platform.err.log)"
+    throw "mock platform not up after 10 s (see $errLog)"
 }
 
 # Live change, e.g. Set-Platform @{ down = $true } or @{ failRate = 0.3 }.
@@ -101,11 +132,11 @@ function Set-Platform([hashtable]$Behaviour) {
 function Wait-Ready([int]$Seconds = 30) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
-        $code = curl.exe -s -o NUL -w "%{http_code}" "$ApiUrl/health/ready"
+        $code = & $Curl -s -o $NullOut -w "%{http_code}" "$ApiUrl/health/ready"
         if ($code -eq "200") { Connect-Api; return }
         Start-Sleep -Milliseconds 500
     }
-    throw "API not ready after $Seconds s (see $Logs\api.out.log)"
+    throw "API not ready after $Seconds s (see $(Join-Path $Logs 'api.out.log'))"
 }
 
 # Scripts and tests sign in like the web app does (ADR-027), all with this account.
@@ -113,16 +144,16 @@ $TestUser = "tester"
 $TestPassword = "tester-password-1"
 
 # Makes the account if it is not there, signs in, and makes every later call carry the cookie:
-# Invoke-RestMethod and Invoke-WebRequest through $PSDefaultParameterValues, curl.exe through
-# CURL_HOME\.curlrc, mtm-sim through MTM_USER and MTM_PASSWORD.
+# Invoke-RestMethod and Invoke-WebRequest through $PSDefaultParameterValues, curl through
+# CURL_HOME/.curlrc, mtm-sim through MTM_USER and MTM_PASSWORD.
 function Connect-Api {
     Push-Location $Backend
     try {
         $env:MTM_STAFF_PASSWORD = $TestPassword
-        & "$Bin\mtm-api.exe" staff add $TestUser "Tester" --if-missing *> $null
+        & $ApiExe staff add $TestUser "Tester" --if-missing *> $null
         if ($LASTEXITCODE) { throw "cannot make the account $TestUser" }
         # Tests also manage staff (the staff settings page), which needs the director role.
-        & "$Bin\mtm-api.exe" staff role $TestUser director *> $null
+        & $ApiExe staff role $TestUser director *> $null
         if ($LASTEXITCODE) { throw "cannot make $TestUser a director" }
     } finally { Remove-Item env:MTM_STAFF_PASSWORD -ErrorAction SilentlyContinue; Pop-Location }
     foreach ($c in "Invoke-RestMethod", "Invoke-WebRequest") { $global:PSDefaultParameterValues.Remove("${c}:WebSession") }
@@ -142,7 +173,7 @@ function Connect-Api {
 # Runs from backend/ so runs/<id>/ lands in backend/runs.
 function Invoke-Sim([string[]]$SimArgs) {
     Push-Location $Backend
-    try { & "$Bin\mtm-sim.exe" --api $ApiUrl @SimArgs | Out-Host; return ($LASTEXITCODE -eq 0) } finally { Pop-Location }
+    try { & $SimExe --api $ApiUrl @SimArgs | Out-Host; return ($LASTEXITCODE -eq 0) } finally { Pop-Location }
 }
 
 function New-RunId([string]$Test) { "$Test-" + (Get-Date -Format "MMddHHmmss") }
