@@ -92,7 +92,34 @@ export type ConversationDto = {
   lastMessageOutbound?: boolean;
   /** The staff member who sent it. */
   lastStaffId?: number | null;
+  /** Thông tin khách hàng: shown in place of externalCustomerId when set. */
+  customerName?: string | null;
+  /** Typed by a staff member, or the newest one the customer wrote. */
+  customerPhone?: string | null;
 };
+
+/** The customer of a conversation. `phoneByStaff`: typed by a staff member, kept until cleared. */
+export type CustomerDto = {
+  id: number;
+  channelId: string;
+  externalCustomerId: string;
+  name: string | null;
+  phone: string | null;
+  phoneByStaff: boolean;
+  email: string | null;
+  emailByStaff: boolean;
+  address: string | null;
+  /** Every phone the customer wrote, newest first, at most 20. */
+  phones: { phone: string; firstSeenAt: string }[];
+  createdAt: string;
+};
+
+/** All at once: an empty or absent field is cleared. */
+export type CustomerInput = { name: string | null; phone: string | null; email: string | null; address: string | null };
+
+/** The name a staff member gave the customer, else their id on the channel. */
+export const customerLabel = (c: Pick<ConversationDto, "customerName" | "externalCustomerId">) =>
+  c.customerName || c.externalCustomerId;
 
 /** Labels for the channels attached to the group. A channel uses one group. */
 export type LabelGroup = { id: number; name: string; channels: string[]; labels: Label[] };
@@ -173,6 +200,8 @@ export type RealtimeEvent =
   // Agent reply status change: upsert, keeping the highest delivery.version.
   | { type: "message.updated"; eventId: string; channelId: string; message: MessageDto }
   | { type: "conversation.labels"; eventId: string; channelId: string; conversation: ConversationDto }
+  // A staff member changed the customer's name, phone, email or address.
+  | { type: "customer.updated"; eventId: string; channelId: string; conversation: ConversationDto }
   // A note was added or deleted.
   | { type: "conversation.notes"; eventId: string; channelId: string; conversationId: number }
   // Labels or groups were edited: load them again.
@@ -614,6 +643,9 @@ export const api = {
   /** A copy of a quick message's picture or file, for one reply or note. */
   copyMedia: (conversationId: number, from: string) =>
     http<{ id: string }>(`/conversations/${conversationId}/media/copy?${scope()}&from=${encodeURIComponent(from)}`, { method: "POST" }),
+  customer: (conversationId: number) => http<CustomerDto>(`/conversations/${conversationId}/customer?${scope()}`),
+  updateCustomer: (conversationId: number, input: CustomerInput) =>
+    http<CustomerDto>(`/conversations/${conversationId}/customer?${scope()}`, withBody("PUT", input)),
   /** Newest first. */
   notes: (conversationId: number) => http<{ items: NoteDto[] }>(`/conversations/${conversationId}/notes?${scope()}`),
   createNote: (conversationId: number, note: NoteInput) =>

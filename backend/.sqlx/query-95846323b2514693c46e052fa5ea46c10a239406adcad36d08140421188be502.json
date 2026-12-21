@@ -1,0 +1,45 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE customers cu SET\n               name = $3,\n               phone_by_staff = CASE WHEN $4::text IS NULL THEN false\n                                     WHEN $4 IS DISTINCT FROM cu.phone THEN true ELSE cu.phone_by_staff END,\n               phone = $4,\n               phone_at = CASE WHEN $4::text IS NULL THEN NULL ELSE cu.phone_at END,\n               email_by_staff = CASE WHEN $5::text IS NULL THEN false\n                                     WHEN $5 IS DISTINCT FROM cu.email THEN true ELSE cu.email_by_staff END,\n               email = $5,\n               email_at = CASE WHEN $5::text IS NULL THEN NULL ELSE cu.email_at END,\n               address = $6,\n               updated_at = now()\n           FROM conversations c\n           WHERE c.id = $1 AND c.channel_id = ANY($2) AND cu.id = c.customer_id\n           RETURNING cu.id, cu.updated_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "customers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "customers",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "95846323b2514693c46e052fa5ea46c10a239406adcad36d08140421188be502"
+}

@@ -3,12 +3,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssignmentMe } from "./api.ts";
-import { provisionalId } from "./api.ts";
+import { customerLabel, provisionalId } from "./api.ts";
 import {
   canSee,
   flattenConversations,
+  mayHoldContact,
   upsertMessage,
   withAssignment,
+  withCustomer,
   withPendingMessage,
   withRead,
   withStoredMessage,
@@ -123,6 +125,21 @@ test("a mark-as-read answer takes its unread count, unless the list is newer", (
   // A message came after the answer was made: keep the list's count.
   const stale = withRead(data, conv(1, { unreadCount: 0, updatedAt: at(4) }));
   assert.equal(items(stale)[0][0].unreadCount, 3);
+});
+
+test("a change of the customer takes their name and phone, in place, and nothing else", () => {
+  const data = pages([conv(1, { unreadCount: 3, customerName: "Cũ", customerPhone: "0909123456" }), conv(2)]);
+  const next = withCustomer(data, conv(1, { unreadCount: 0, customerName: "Chị Lan" }));
+  const [first, second] = items(next)[0];
+  assert.deepEqual([first.id, first.unreadCount, first.customerName, first.customerPhone], [1, 3, "Chị Lan", null]);
+  assert.equal(second, data.pages[0].items[1]);
+  assert.equal(customerLabel(first), "Chị Lan");
+  assert.equal(customerLabel(second), second.externalCustomerId);
+});
+
+test("a text that may hold a phone or email reloads the customer details, others do not", () => {
+  for (const s of ["sdt 0909.123.456", "+84 909 123 456", "0909-123-456", "mail lan@gmail.com"]) assert.ok(mayHoldContact(s), s);
+  for (const s of ["giá 1.250.000đ?", "còn hàng không", "", null, "mã đơn 12345"]) assert.ok(!mayHoldContact(s), String(s));
 });
 
 // ------------------------------------------------------------------------------------------------------------

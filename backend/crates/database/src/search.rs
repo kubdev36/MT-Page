@@ -25,13 +25,18 @@ pub async fn search(pool: &PgPool, channels: &[String], text: &str) -> Result<Ve
         .execute(&mut *tx)
         .await?;
 
+    // By the customer's id or name, or by phone when the text is only a phone or a part of one.
     let customers: Vec<ConversationDto> = select_conversations!(
-        " WHERE c.channel_id = ANY($1) AND search_text(cu.external_customer_id) LIKE '%' || search_text($2) || '%'
+        " WHERE c.channel_id = ANY($1)
+            AND (search_text(cu.external_customer_id) LIKE '%' || search_text($2) || '%'
+                 OR search_text(cu.name) LIKE '%' || search_text($2) || '%'
+                 OR cu.phone LIKE '%' || $4::text || '%')
           ORDER BY c.last_message_at DESC NULLS LAST, c.id DESC
           LIMIT $3",
         channels,
         pattern,
         MAX_CUSTOMERS,
+        phone_part(text),
     )
     .fetch_all(&mut *tx)
     .await?
@@ -92,6 +97,22 @@ pub async fn search(pool: &PgPool, channels: &[String], text: &str) -> Result<Ve
 }
 
 /// `%` and `_` typed by the agent are ordinary characters.
+/// The digits of a text that is only a phone, or a part of one (4 digits or more), `+84` read as `0`.
+fn phone_part(text: &str) -> Option<String> {
+    if !text
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '.' | '-' | '+'))
+    {
+        return None;
+    }
+    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+    let digits = match text.trim_start().strip_prefix("+84") {
+        Some(_) => format!("0{}", &digits[2..]),
+        None => digits,
+    };
+    (digits.len() >= 4).then_some(digits)
+}
+
 fn escape_like(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {

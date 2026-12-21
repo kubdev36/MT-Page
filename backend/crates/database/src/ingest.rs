@@ -92,6 +92,8 @@ pub async fn persist_one_at(
     };
     let (message_id, persisted_at) = (row.id, row.persisted_at);
     crate::media::insert_pending(&mut tx, &[(message_id, env)]).await?;
+    // Before the conversation is read back: its event carries the phone the customer just wrote.
+    crate::contacts::note(&mut tx, &[(message_id, env)]).await?;
 
     // Unread +1 unless below the read watermark; last message only moves forward by (sent_at, external_message_id).
     // All SET expressions see the OLD row values, so the CASE conditions are consistent.

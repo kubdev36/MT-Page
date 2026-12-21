@@ -1,0 +1,195 @@
+//! Thông tin khách hàng: the phones and emails customers write, taken as they are stored, and the details a staff
+//! member types in (`PUT /conversations/{id}/customer`).
+
+use chrono::{DateTime, Utc};
+use contracts::{CustomerDto, CustomerInput, CustomerPhoneDto, MessageEnvelope, RealtimeEvent};
+use sqlx::{PgPool, Postgres, Transaction};
+
+use crate::labels::insert_event;
+
+/// In the transaction that stores the messages, before the conversations are read back for their events (which then
+/// carry the new phone): every phone a customer wrote goes to `customer_phones`; the last one of the newest message
+/// becomes the customer's phone, and the same for the email, unless a staff member typed one, or the customer
+/// already wrote a newer one (a message arriving late).
+pub(crate) async fn note(
+    tx: &mut Transaction<'_, Postgres>,
+    stored: &[(i64, &MessageEnvelope)],
+) -> Result<(), sqlx::Error> {
+    let mut p = Found::default();
+    let mut e = Found::default();
+    for &(id, env) in stored {
+        for (pos, phone) in domain::find_phones(&env.content).into_iter().enumerate() {
+            p.push(id, env, phone, pos);
+        }
+        for (pos, email) in domain::find_emails(&env.content).into_iter().enumerate() {
+            e.push(id, env, email, pos);
+        }
+    }
+    if !p.message.is_empty() {
+        sqlx::query!(
+            "WITH found AS (
+                 SELECT cu.id AS customer_id, t.message_id, t.value, t.sent_at, t.pos
+                 FROM UNNEST($1::int8[], $2::text[], $3::text[], $4::text[], $5::timestamptz[], $6::int4[])
+                     AS t(message_id, channel_id, sender, value, sent_at, pos)
+                 JOIN customers cu ON cu.channel_id = t.channel_id AND cu.external_customer_id = t.sender
+             ), seen AS (
+                 INSERT INTO customer_phones (customer_id, phone, first_message_id, first_seen_at)
+                 SELECT DISTINCT ON (customer_id, value) customer_id, value, message_id, sent_at
+                 FROM found ORDER BY customer_id, value, sent_at, message_id
+                 ON CONFLICT (customer_id, phone) DO UPDATE
+                     SET first_message_id = EXCLUDED.first_message_id, first_seen_at = EXCLUDED.first_seen_at
+                     WHERE EXCLUDED.first_seen_at < customer_phones.first_seen_at
+             )
+             UPDATE customers cu SET phone = l.value, phone_at = l.sent_at, updated_at = now()
+             FROM (SELECT DISTINCT ON (customer_id) customer_id, value, sent_at
+                   FROM found ORDER BY customer_id, sent_at DESC, message_id DESC, pos DESC) l
+             WHERE cu.id = l.customer_id AND NOT cu.phone_by_staff
+               AND (cu.phone_at IS NULL OR l.sent_at >= cu.phone_at)",
+            &p.message,
+            &p.channel as &[&str],
+            &p.sender as &[&str],
+            &p.value,
+            &p.sent_at,
+            &p.pos,
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    if !e.message.is_empty() {
+        sqlx::query!(
+            "UPDATE customers cu SET email = l.value, email_at = l.sent_at, updated_at = now()
+             FROM (SELECT DISTINCT ON (cu.id) cu.id AS customer_id, t.value, t.sent_at
+                   FROM UNNEST($1::int8[], $2::text[], $3::text[], $4::text[], $5::timestamptz[], $6::int4[])
+                       AS t(message_id, channel_id, sender, value, sent_at, pos)
+                   JOIN customers cu ON cu.channel_id = t.channel_id AND cu.external_customer_id = t.sender
+                   ORDER BY cu.id, t.sent_at DESC, t.message_id DESC, t.pos DESC) l
+             WHERE cu.id = l.customer_id AND NOT cu.email_by_staff
+               AND (cu.email_at IS NULL OR l.sent_at >= cu.email_at)",
+            &e.message,
+            &e.channel as &[&str],
+            &e.sender as &[&str],
+            &e.value,
+            &e.sent_at,
+            &e.pos,
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Columns for UNNEST: one row per phone (or email) found.
+#[derive(Default)]
+struct Found<'a> {
+    message: Vec<i64>,
+    channel: Vec<&'a str>,
+    sender: Vec<&'a str>,
+    value: Vec<String>,
+    sent_at: Vec<DateTime<Utc>>,
+    pos: Vec<i32>,
+}
+
+impl<'a> Found<'a> {
+    fn push(&mut self, message_id: i64, env: &'a MessageEnvelope, value: String, pos: usize) {
+        self.message.push(message_id);
+        self.channel.push(&env.channel_id);
+        self.sender.push(&env.external_customer_id);
+        self.value.push(value);
+        self.sent_at.push(env.sent_at);
+        self.pos.push(i32::try_from(pos).unwrap_or(i32::MAX));
+    }
+}
+
+/// The customer of a conversation in `channels`; `None` = no such conversation there.
+pub async fn get(pool: &PgPool, channels: &[String], conversation_id: i64) -> Result<Option<CustomerDto>, sqlx::Error> {
+    let Some(row) = sqlx::query!(
+        r#"SELECT cu.id, cu.channel_id, cu.external_customer_id, cu.name, cu.phone, cu.phone_by_staff,
+                  cu.email, cu.email_by_staff, cu.address, cu.created_at
+           FROM conversations c JOIN customers cu ON cu.id = c.customer_id
+           WHERE c.id = $1 AND c.channel_id = ANY($2)"#,
+        conversation_id,
+        channels,
+    )
+    .fetch_optional(pool)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let phones = sqlx::query_as!(
+        CustomerPhoneDto,
+        "SELECT phone, first_seen_at FROM customer_phones WHERE customer_id = $1 ORDER BY first_seen_at DESC LIMIT 20",
+        row.id,
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(Some(CustomerDto {
+        id: row.id,
+        channel_id: row.channel_id,
+        external_customer_id: row.external_customer_id,
+        name: row.name,
+        phone: row.phone,
+        phone_by_staff: row.phone_by_staff,
+        email: row.email,
+        email_by_staff: row.email_by_staff,
+        address: row.address,
+        phones,
+        created_at: row.created_at,
+    }))
+}
+
+/// A staff member's details, cleaned (`domain::clean_customer`), all at once: an empty one is cleared. A phone or
+/// email counts as typed by staff only when it changes; cleared, the customer's next one is taken again. Each
+/// conversation of the customer gets a `customer.updated` event. `None` = no such conversation in `channels`.
+pub async fn update(
+    pool: &PgPool,
+    channels: &[String],
+    conversation_id: i64,
+    input: &CustomerInput,
+) -> Result<Option<CustomerDto>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let Some(customer) = sqlx::query!(
+        r#"UPDATE customers cu SET
+               name = $3,
+               phone_by_staff = CASE WHEN $4::text IS NULL THEN false
+                                     WHEN $4 IS DISTINCT FROM cu.phone THEN true ELSE cu.phone_by_staff END,
+               phone = $4,
+               phone_at = CASE WHEN $4::text IS NULL THEN NULL ELSE cu.phone_at END,
+               email_by_staff = CASE WHEN $5::text IS NULL THEN false
+                                     WHEN $5 IS DISTINCT FROM cu.email THEN true ELSE cu.email_by_staff END,
+               email = $5,
+               email_at = CASE WHEN $5::text IS NULL THEN NULL ELSE cu.email_at END,
+               address = $6,
+               updated_at = now()
+           FROM conversations c
+           WHERE c.id = $1 AND c.channel_id = ANY($2) AND cu.id = c.customer_id
+           RETURNING cu.id, cu.updated_at"#,
+        conversation_id,
+        channels,
+        input.name,
+        input.phone,
+        input.email,
+        input.address,
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let conversations = select_conversations!(" WHERE c.customer_id = $1", customer.id)
+        .fetch_all(&mut *tx)
+        .await?;
+    let stamp = customer.updated_at.timestamp_micros();
+    for row in conversations {
+        let conversation = contracts::ConversationDto::from(row);
+        let id = conversation.id;
+        let event_id = format!("customer.updated:{id}:{stamp}");
+        let event = RealtimeEvent::CustomerUpdated {
+            event_id: event_id.clone(),
+            channel_id: conversation.channel_id.clone(),
+            conversation,
+        };
+        insert_event(&mut tx, &event_id, "customer.updated", id, &event).await?;
+    }
+    tx.commit().await?;
+    get(pool, channels, conversation_id).await
+}

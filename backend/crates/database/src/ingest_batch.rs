@@ -149,6 +149,8 @@ pub async fn persist_batch_at(
     if !new_rows.is_empty() {
         let stored: Vec<(i64, &MessageEnvelope)> = new_rows.iter().map(|(&i, &(id, _))| (id, &envs[i])).collect();
         crate::media::insert_pending(&mut tx, &stored).await?;
+        // Before the conversations are read back: their events carry the phone the customer just wrote.
+        crate::contacts::note(&mut tx, &stored).await?;
         // After the insert: the quoted message may be in the same batch.
         let mut quotes = quotes(&mut tx, &stored).await?;
 

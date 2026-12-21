@@ -122,6 +122,8 @@ pub async fn merge_conversations(
                 assignment_version: 0,
                 last_message_outbound: false,
                 last_staff_id: None,
+                customer_name: None,
+                customer_phone: None,
             }),
         }
     }

@@ -927,6 +927,7 @@ dependencies = [
  "chrono",
  "common",
  "contracts",
+ "domain",
  "serde_json",
  "sqlx",
  "tokio",

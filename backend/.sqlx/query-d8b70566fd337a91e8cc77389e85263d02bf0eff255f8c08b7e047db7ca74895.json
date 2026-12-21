@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH found AS (\n                 SELECT cu.id AS customer_id, t.message_id, t.value, t.sent_at, t.pos\n                 FROM UNNEST($1::int8[], $2::text[], $3::text[], $4::text[], $5::timestamptz[], $6::int4[])\n                     AS t(message_id, channel_id, sender, value, sent_at, pos)\n                 JOIN customers cu ON cu.channel_id = t.channel_id AND cu.external_customer_id = t.sender\n             ), seen AS (\n                 INSERT INTO customer_phones (customer_id, phone, first_message_id, first_seen_at)\n                 SELECT DISTINCT ON (customer_id, value) customer_id, value, message_id, sent_at\n                 FROM found ORDER BY customer_id, value, sent_at, message_id\n                 ON CONFLICT (customer_id, phone) DO UPDATE\n                     SET first_message_id = EXCLUDED.first_message_id, first_seen_at = EXCLUDED.first_seen_at\n                     WHERE EXCLUDED.first_seen_at < customer_phones.first_seen_at\n             )\n             UPDATE customers cu SET phone = l.value, phone_at = l.sent_at, updated_at = now()\n             FROM (SELECT DISTINCT ON (customer_id) customer_id, value, sent_at\n                   FROM found ORDER BY customer_id, sent_at DESC, message_id DESC, pos DESC) l\n             WHERE cu.id = l.customer_id AND NOT cu.phone_by_staff\n               AND (cu.phone_at IS NULL OR l.sent_at >= cu.phone_at)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TimestamptzArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d8b70566fd337a91e8cc77389e85263d02bf0eff255f8c08b7e047db7ca74895"
+}

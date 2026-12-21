@@ -22,6 +22,8 @@ pub struct ConversationRow {
     pub assignment_version: i32,
     pub last_message_outbound: bool,
     pub last_staff_id: Option<i64>,
+    pub customer_name: Option<String>,
+    pub customer_phone: Option<String>,
 }
 
 impl From<ConversationRow> for ConversationDto {
@@ -43,6 +45,8 @@ impl From<ConversationRow> for ConversationDto {
             assignment_version: r.assignment_version,
             last_message_outbound: r.last_message_outbound,
             last_staff_id: r.last_staff_id,
+            customer_name: r.customer_name,
+            customer_phone: r.customer_phone,
         }
     }
 }

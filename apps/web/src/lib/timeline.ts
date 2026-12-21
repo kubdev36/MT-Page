@@ -144,6 +144,19 @@ export function withRead(data: ConversationPages, conv: ConversationDto): Conver
 }
 
 /**
+ * Might the server have taken a phone or email from this text (domain::contacts)? Loose on purpose: a miss would
+ * leave the customer details stale, a false hit costs one request.
+ */
+export const mayHoldContact = (content: string | null | undefined) => !!content && /\d(?:[ .-]?\d){8}|@/.test(content);
+
+/** A staff member changed the customer: only the name and phone, wherever the conversation is listed. */
+export function withCustomer(data: ConversationPages, conv: ConversationDto): ConversationPages {
+  return mapItems(data, (c) =>
+    c.id === conv.id ? { ...c, customerName: conv.customerName ?? null, customerPhone: conv.customerPhone ?? null } : c,
+  );
+}
+
+/**
  * A conversation changed hands. Someone who no longer sees it loses it from the list; someone who now sees it gets
  * it first; otherwise the list takes its new owner, unless it already has a newer assignment (events may cross).
  */

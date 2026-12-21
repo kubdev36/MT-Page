@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, CircleAlert, CornerUpLeft, Hourglass, Inbox, Mail, Search, Settings, Users, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { api, type ConversationDto, convKey, type Person, type SearchHit } from "@/lib/api";
+import { api, type ConversationDto, convKey, customerLabel, type Person, type SearchHit } from "@/lib/api";
 import { useDrafts } from "@/lib/drafts";
 import { excerpt, fold } from "@/lib/search";
 import { type LabelFilter, useLabels, withLabels } from "@/lib/labels";
@@ -100,7 +100,7 @@ export function ConversationList({
     const current = new Map(loaded.map((c) => [convKey(c), c]));
     const found = new Set(hits.map((h) => convKey(h.conversation)));
     return [
-      ...items.filter((c) => !found.has(convKey(c)) && (has(c.externalCustomerId) || has(c.lastMessagePreview))).map((conversation) => ({ conversation })),
+      ...items.filter((c) => !found.has(convKey(c)) && (has(c.externalCustomerId) || has(c.customerName ?? null) || has(c.customerPhone ?? null) || has(c.lastMessagePreview))).map((conversation) => ({ conversation })),
       ...hits.map((h) => ({ ...h, conversation: withLabels(labels.states, current.get(convKey(h.conversation)) ?? h.conversation) })).filter((h) => accepts(h.conversation)),
     ];
   }, [items, loaded, accepts, text, searched, search.data, labels.states]);
@@ -195,7 +195,7 @@ export function ConversationList({
               </div>
               <div className="min-w-0 flex-1">
                 <span className={cn("block truncate text-base leading-6", unread ? "font-semibold text-[#f0643c]" : "text-[#4a4f57]")}>
-                  {c.externalCustomerId}
+                  {customerLabel(c)}
                 </span>
                 <div className="mt-1 flex flex-wrap gap-1 empty:hidden">
                   {undelivered.has(key) && (

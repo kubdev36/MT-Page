@@ -1,4 +1,4 @@
-import { type ConversationDto, mediaUrl, messagePreview, type QuotedMessage, stickerUrl } from "@/lib/api";
+import { type ConversationDto, customerLabel, mediaUrl, messagePreview, type QuotedMessage, stickerUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 // Which messages can be quoted and how: canQuote, quoteOf and findQuoted in lib/chat.ts.
@@ -21,7 +21,7 @@ export function QuotedText({ quoted, conversation }: { quoted?: QuotedMessage; c
         />
       )}
       <span className="min-w-0 text-left text-[13px] leading-[18px]">
-        <span className="block truncate font-medium text-slate-800">{inbound ? conversation.externalCustomerId : "Nhân viên"}</span>
+        <span className="block truncate font-medium text-slate-800">{inbound ? customerLabel(conversation) : "Nhân viên"}</span>
         <span className="line-clamp-2 break-words text-slate-500">{messagePreview(quoted)}</span>
       </span>
     </span>

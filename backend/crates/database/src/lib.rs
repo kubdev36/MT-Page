@@ -42,7 +42,8 @@ macro_rules! select_conversations {
                     c.unread_count AS "unread_count!", c.updated_at AS "updated_at!",
                     c.label_ids AS "label_ids!", c.labels_version AS "labels_version!",
                     c.assignee_id AS "assignee_id?", c.team_id AS "team_id?", c.assignment_version AS "assignment_version!",
-                    COALESCE(m.direction = 'outbound', false) AS "last_message_outbound!", c.last_staff_id AS "last_staff_id?"
+                    COALESCE(m.direction = 'outbound', false) AS "last_message_outbound!", c.last_staff_id AS "last_staff_id?",
+                    cu.name AS "customer_name?", cu.phone AS "customer_phone?"
              FROM conversations c
              JOIN customers cu ON cu.id = c.customer_id
              LEFT JOIN messages m ON m.id = c.last_message_id"#
@@ -65,13 +66,16 @@ macro_rules! update_conversations {
                      c.unread_count, c.updated_at, c.label_ids, c.labels_version,
                      c.assignee_id, c.team_id, c.assignment_version,
                      COALESCE((SELECT direction = 'outbound' FROM messages WHERE id = c.last_message_id), false) AS "last_message_outbound!",
-                     c.last_staff_id"#
+                     c.last_staff_id,
+                     (SELECT name FROM customers WHERE id = c.customer_id) AS "customer_name?",
+                     (SELECT phone FROM customers WHERE id = c.customer_id) AS "customer_phone?""#
             $(, $arg)*
         )
     };
 }
 
 pub mod assignment;
+pub mod contacts;
 pub mod errors;
 pub mod ingest;
 pub mod ingest_batch;

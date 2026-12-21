@@ -245,6 +245,7 @@ pub fn required_right(method: &str, path: &str) -> Need {
         ("POST", ["conversations", _, "notes"]) | ("DELETE", ["conversations", _, "notes", _]) => {
             Need::Right("conversation.notes")
         }
+        ("PUT", ["conversations", _, "customer"]) => Need::Right("customer.edit"),
         ("POST", ["label-groups"])
         | ("PUT" | "DELETE", ["label-groups", _])
         | ("POST", ["label-groups", _, "copy" | "labels"])
@@ -737,6 +738,7 @@ mod tests {
             ("PUT", "/conversations/5/labels/3", "conversation.labels"),
             ("DELETE", "/conversations/5/labels/3", "conversation.labels"),
             ("POST", "/conversations/5/notes", "conversation.notes"),
+            ("PUT", "/conversations/5/customer", "customer.edit"),
             ("DELETE", "/conversations/5/notes/9", "conversation.notes"),
             ("POST", "/label-groups", "settings.labels"),
             ("PUT", "/label-groups/2", "settings.labels"),
