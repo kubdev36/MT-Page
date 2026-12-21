@@ -10,6 +10,7 @@ pub const RIGHTS: &[(&str, &str, &str)] = &[
     ("Quản lý hội thoại", "conversation.reply", "Trả lời khách hàng"),
     ("Quản lý hội thoại", "conversation.labels", "Gắn/gỡ nhãn hội thoại"),
     ("Quản lý hội thoại", "conversation.notes", "Thêm/xóa ghi chú"),
+    ("Quản lý hội thoại", "customer.edit", "Sửa thông tin khách hàng"),
     (
         "Quản lý hội thoại",
         "conversation.all",

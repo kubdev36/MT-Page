@@ -495,6 +495,12 @@ pub struct ConversationDto {
     /// Who sent it, when a staff member did.
     #[serde(default)]
     pub last_staff_id: Option<i64>,
+    /// Typed by a staff member; `None` = show `external_customer_id`.
+    #[serde(default)]
+    pub customer_name: Option<String>,
+    /// The main phone, `0` and the digits: typed by a staff member, else the last one the customer wrote.
+    #[serde(default)]
+    pub customer_phone: Option<String>,
 }
 
 /// Labels for the channels attached to the group (ADR-023).
@@ -1020,6 +1026,47 @@ pub struct NoteDto {
     pub created_at: DateTime<Utc>,
 }
 
+/// `PUT /conversations/{id}/customer`: the customer's details, all of them (an absent or empty one is cleared).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CustomerInput {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub address: Option<String>,
+}
+
+/// `GET /conversations/{id}/customer`: the customer of a conversation.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomerDto {
+    pub id: i64,
+    pub channel_id: String,
+    pub external_customer_id: String,
+    pub name: Option<String>,
+    pub phone: Option<String>,
+    /// The phone was typed by a staff member: a number the customer writes later does not replace it.
+    pub phone_by_staff: bool,
+    pub email: Option<String>,
+    pub email_by_staff: bool,
+    pub address: Option<String>,
+    /// Every phone the customer wrote, newest first.
+    pub phones: Vec<CustomerPhoneDto>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomerPhoneDto {
+    pub phone: String,
+    /// When the customer first wrote it.
+    pub first_seen_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchHit {
@@ -1089,6 +1136,14 @@ pub enum RealtimeEvent {
         #[serde(default)]
         team_id: Option<i64>,
     },
+    /// The customer's details changed (a staff member, or a phone or email the customer wrote): `conversation`
+    /// carries the new name and phone; load the customer again.
+    #[serde(rename = "customer.updated", rename_all = "camelCase")]
+    CustomerUpdated {
+        event_id: String,
+        channel_id: String,
+        conversation: ConversationDto,
+    },
     /// The conversation was given to someone else (Chia hội thoại). Clients keep the highest `assignmentVersion`.
     #[serde(rename = "conversation.assignment", rename_all = "camelCase")]
     ConversationAssignment {
@@ -1121,6 +1176,7 @@ impl RealtimeEvent {
             | Self::MessagePending { channel_id, .. }
             | Self::MessageUpdated { channel_id, .. }
             | Self::ConversationLabels { channel_id, .. }
+            | Self::CustomerUpdated { channel_id, .. }
             | Self::ConversationAssignment { channel_id, .. }
             | Self::ConversationNotes { channel_id, .. } => Some(channel_id),
             Self::AssignmentChanged { .. }
@@ -1148,9 +1204,9 @@ impl RealtimeEvent {
             teams: c.team_id.into_iter().chain(team).collect(),
         };
         match self {
-            Self::MessagePersisted { conversation, .. } | Self::ConversationLabels { conversation, .. } => {
-                owners(conversation, None, None)
-            }
+            Self::MessagePersisted { conversation, .. }
+            | Self::ConversationLabels { conversation, .. }
+            | Self::CustomerUpdated { conversation, .. } => owners(conversation, None, None),
             Self::ConversationAssignment {
                 conversation,
                 previous_assignee_id,

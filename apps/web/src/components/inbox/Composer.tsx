@@ -1,7 +1,7 @@
 import { Reply, Send, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type ConversationDto, convKey, MAX_ATTACHMENTS, type MessageDto, type QuickMessage } from "@/lib/api";
+import { type ConversationDto, convKey, customerLabel, MAX_ATTACHMENTS, type MessageDto, type QuickMessage } from "@/lib/api";
 import { appendLine, finishEditing, insertText, MAX_REPLY_CHARS, planSend, quoteOf, slashToken } from "@/lib/chat";
 import { draftOf, type Following, publishDrafts, saveDraft } from "@/lib/drafts";
 import { addPicked, fromServer, type PickedFile } from "@/lib/files";
@@ -131,7 +131,7 @@ export function Composer({
   };
   // Into the input, in place of the "/shortcut" typed or where the caret is: the agent can change it before sending.
   const insertQuick = (m: QuickMessage) => {
-    const fill = (s: string) => fillQuick(s, { staff: me?.displayName ?? "Nhân viên", customer: conversation.externalCustomerId });
+    const fill = (s: string) => fillQuick(s, { staff: me?.displayName ?? "Nhân viên", customer: customerLabel(conversation) });
     const from = token ? token.start : (input.current?.selectionStart ?? text.length);
     const to = token ? caret : (input.current?.selectionEnd ?? text.length);
     const inserted = insertText(text, from, to, fill(m.content));

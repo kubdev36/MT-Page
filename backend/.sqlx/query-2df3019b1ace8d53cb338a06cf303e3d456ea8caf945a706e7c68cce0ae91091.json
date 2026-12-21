@@ -1,0 +1,208 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE conversations c SET\n             last_message_id = CASE WHEN c.last_message_at IS NULL\n                 OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)\n                 THEN m.id ELSE c.last_message_id END,\n             last_message_external_id = CASE WHEN c.last_message_at IS NULL\n                 OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)\n                 THEN m.external_message_id ELSE c.last_message_external_id END,\n             last_message_at = CASE WHEN c.last_message_at IS NULL\n                 OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)\n                 THEN m.sent_at ELSE c.last_message_at END,\n             last_staff_id = COALESCE(m.staff_id, c.last_staff_id),\n             updated_at = now()\n         FROM messages m\n         WHERE c.id = $1 AND m.id = $2 RETURNING c.id, c.channel_id, c.external_conversation_id,\n                     (SELECT external_customer_id FROM customers WHERE id = c.customer_id) AS \"external_customer_id!\",\n                     c.last_message_at, c.last_message_external_id,\n                     (SELECT message_preview(content, attachments) FROM messages WHERE id = c.last_message_id) AS last_message_preview,\n                     c.unread_count, c.updated_at, c.label_ids, c.labels_version,\n                     c.assignee_id, c.team_id, c.assignment_version,\n                     COALESCE((SELECT direction = 'outbound' FROM messages WHERE id = c.last_message_id), false) AS \"last_message_outbound!\",\n                     c.last_staff_id,\n                     (SELECT name FROM customers WHERE id = c.customer_id) AS \"customer_name?\",\n                     (SELECT phone FROM customers WHERE id = c.customer_id) AS \"customer_phone?\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "channel_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "external_conversation_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "external_conversation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "external_customer_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "last_message_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "last_message_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "last_message_external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "last_message_external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "last_message_preview",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "unread_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "unread_count"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "label_ids",
+        "type_info": "Int8Array",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "label_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "labels_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "labels_version"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "assignee_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "assignee_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "team_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "assignment_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "assignment_version"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "last_message_outbound!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 15,
+        "name": "last_staff_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "last_staff_id"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "customer_name?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "customer_phone?",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      true,
+      true,
+      null,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      null,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "2df3019b1ace8d53cb338a06cf303e3d456ea8caf945a706e7c68cce0ae91091"
+}

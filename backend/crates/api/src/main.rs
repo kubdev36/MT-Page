@@ -5,6 +5,7 @@
 mod assignment;
 mod auth;
 mod conversations;
+mod customers;
 mod health;
 mod labels;
 mod media;
@@ -168,6 +169,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
             .configure(replies::routes)
             .configure(labels::routes)
             .configure(notes::routes)
+            .configure(customers::routes)
             .configure(quick_messages::routes)
             .configure(staff_admin::routes)
             .configure(assignment::routes)

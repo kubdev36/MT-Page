@@ -23,7 +23,9 @@ import {
   findMessage,
   type MessagePages,
   upsertMessage,
+  mayHoldContact,
   withAssignment,
+  withCustomer,
   withPendingMessage,
   withRead,
   withStoredMessage,
@@ -39,6 +41,8 @@ export const qk = {
   /** Pages of api.shared. */
   shared: (id: number) => ["shared", id] as const,
   notes: (id: number) => ["notes", id] as const,
+  /** api.customer of one conversation. */
+  customer: (id: number) => ["customer", id] as const,
   unreadCount: ["unread-count"] as const,
   undelivered: ["undelivered"] as const,
   labelGroups: ["label-groups"] as const,
@@ -112,6 +116,13 @@ export function applyRead(qc: QueryClient, conv: ConversationDto) {
   }
 }
 
+/** The customer's name or phone changed: in every list, and their details are loaded again. */
+export function applyCustomer(qc: QueryClient, conv: ConversationDto) {
+  change<ConversationPages>(qc, qk.conversations, (old) => withCustomer(old, conv));
+  qc.setQueriesData<ConversationPages>({ queryKey: qk.byLabel }, (old) => (old ? withCustomer(old, conv) : old));
+  qc.invalidateQueries({ queryKey: qk.customer(conv.id) });
+}
+
 /**
  * Realtime is a hint, REST is the truth: events are upserted by key (duplicates are harmless) and never move
  * a message backwards (any order is fine); after a reconnect or `resync` we refetch over REST, because Redis
@@ -179,6 +190,8 @@ export function useRealtime(onInbound: (message: MessageDto) => void) {
           qc.invalidateQueries({ queryKey: qk.assignmentSetup });
           qc.invalidateQueries({ queryKey: qk.people });
           resync(qc);
+        } else if (ev.type === "customer.updated") {
+          applyCustomer(qc, ev.conversation);
         } else if (ev.type === "conversation.notes") {
           qc.invalidateQueries({ queryKey: qk.notes(ev.conversationId) });
         } else if (ev.type === "quick_messages.changed") {
@@ -239,6 +252,10 @@ function applyMessage(qc: QueryClient, message: MessageDto, conversation: Conver
   // Replace by channel + external id (server state is authoritative); this also drops the provisional entry.
   change<ConversationPages>(qc, qk.conversations, (old) => withStoredMessage(old, conversation));
   upsertTimeline(qc, conversation.id, message);
+  // The server took a phone or email from it: the open customer details show it, and the other numbers.
+  if (message.direction === "inbound" && mayHoldContact(message.content)) {
+    qc.invalidateQueries({ queryKey: qk.customer(conversation.id) });
+  }
 }
 
 /** Show the message now; its persisted event replaces it (same messageKey) after the DB commit. */

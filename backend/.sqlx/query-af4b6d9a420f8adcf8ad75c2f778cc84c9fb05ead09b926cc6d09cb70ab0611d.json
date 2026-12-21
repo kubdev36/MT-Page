@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE customers cu SET email = l.value, email_at = l.sent_at, updated_at = now()\n             FROM (SELECT DISTINCT ON (cu.id) cu.id AS customer_id, t.value, t.sent_at\n                   FROM UNNEST($1::int8[], $2::text[], $3::text[], $4::text[], $5::timestamptz[], $6::int4[])\n                       AS t(message_id, channel_id, sender, value, sent_at, pos)\n                   JOIN customers cu ON cu.channel_id = t.channel_id AND cu.external_customer_id = t.sender\n                   ORDER BY cu.id, t.sent_at DESC, t.message_id DESC, t.pos DESC) l\n             WHERE cu.id = l.customer_id AND NOT cu.email_by_staff\n               AND (cu.email_at IS NULL OR l.sent_at >= cu.email_at)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TimestamptzArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "af4b6d9a420f8adcf8ad75c2f778cc84c9fb05ead09b926cc6d09cb70ab0611d"
+}

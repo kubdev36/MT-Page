@@ -1,8 +1,9 @@
-import { BellOff, Clock, Phone, Pin, Plus, Search } from "lucide-react";
+import { BellOff, Clock, Pin, Search } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import type { ConversationDto } from "@/lib/api";
 import { AssignmentTab } from "./AssignmentTab";
+import { CustomerDetails } from "./CustomerDetails";
 import { Notes } from "./Notes";
 import { SharedMedia } from "./SharedMedia";
 
@@ -47,19 +48,12 @@ export function CustomerPanel({ conversation: c, onAssignee }: { conversation: C
 const tabStyle = (active: boolean) =>
   cn("flex items-center border-b-2 px-4 text-sm", active ? "border-[#1677ff] font-medium text-zinc-900" : "border-transparent text-slate-500");
 
-/** Only the notes and the last section work; the others show where things will be. */
+/** The customer's details, the notes and the last section work; the others show where things will be. */
 function CustomerTab({ conversation: c }: { conversation: ConversationDto }) {
   return (
     <>
-      <div className="border-b border-slate-200 p-2.5" title={NOT_BUILT}>
-        <div className="flex h-9 items-center overflow-hidden rounded border border-slate-300 bg-slate-100 text-sm text-slate-500">
-          <span className="flex h-full w-10 items-center justify-center bg-slate-50">
-            <Phone className="size-3.5" />
-          </span>
-          <span className="flex-1 px-3">Số điện thoại</span>
-          <Plus className="mx-3 size-4 text-emerald-600" />
-        </div>
-      </div>
+      {/* Keyed: a half-typed form does not move to another conversation. */}
+      <CustomerDetails key={c.id} conversation={c} />
       <div className="grid grid-cols-4 border-b border-slate-200 py-3 text-center text-xs text-zinc-900">
         {ACTIONS.map(([Icon, label]) => (
           <button key={label} disabled title={NOT_BUILT} className="flex flex-col items-center gap-2.5">
