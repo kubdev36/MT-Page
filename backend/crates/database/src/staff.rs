@@ -64,10 +64,7 @@ pub struct Credentials {
 }
 
 /// `username` already lowercased.
-pub async fn credentials(
-    pool: &PgPool,
-    username: &str,
-) -> Result<Option<Credentials>, sqlx::Error> {
+pub async fn credentials(pool: &PgPool, username: &str) -> Result<Option<Credentials>, sqlx::Error> {
     sqlx::query_as!(
         Credentials,
         r#"SELECT s.id, s.display_name, g.kind AS role, s.password_hash, s.locked_at IS NOT NULL AS "locked!",
@@ -148,12 +145,9 @@ pub async fn create_session(
     )
     .execute(&mut *tx)
     .await?;
-    sqlx::query!(
-        "UPDATE staff SET last_seen_at = now() WHERE id = $1",
-        staff_id
-    )
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query!("UPDATE staff SET last_seen_at = now() WHERE id = $1", staff_id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await
 }
 
@@ -225,20 +219,14 @@ pub async fn touch(pool: &PgPool, token_hash: &[u8], staff_id: i64) -> Result<()
     )
     .execute(&mut *tx)
     .await?;
-    sqlx::query!(
-        "UPDATE staff SET last_seen_at = now() WHERE id = $1",
-        staff_id
-    )
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query!("UPDATE staff SET last_seen_at = now() WHERE id = $1", staff_id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await
 }
 
 /// The staff member (id, username) whose session it was, if there was one. Also a session that ran out.
-pub async fn end_session(
-    pool: &PgPool,
-    token_hash: &[u8],
-) -> Result<Option<(i64, String)>, sqlx::Error> {
+pub async fn end_session(pool: &PgPool, token_hash: &[u8]) -> Result<Option<(i64, String)>, sqlx::Error> {
     let row = sqlx::query!(
         "WITH gone AS (DELETE FROM staff_sessions WHERE token_hash = $1 RETURNING staff_id)
          SELECT st.id, st.username FROM gone JOIN staff st ON st.id = gone.staff_id",
@@ -305,11 +293,7 @@ pub async fn add(
 }
 
 /// Signs the person out everywhere. `false` = no such account.
-pub async fn set_password(
-    pool: &PgPool,
-    username: &str,
-    password_hash: &str,
-) -> Result<bool, sqlx::Error> {
+pub async fn set_password(pool: &PgPool, username: &str, password_hash: &str) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let id = sqlx::query_scalar!(
         "UPDATE staff SET password_hash = $2 WHERE username = $1 RETURNING id",
@@ -328,11 +312,7 @@ pub async fn set_password(
 }
 
 /// Locking signs the person out everywhere. `None` = no such account.
-pub async fn set_locked(
-    pool: &PgPool,
-    username: &str,
-    locked: bool,
-) -> Result<Option<i64>, sqlx::Error> {
+pub async fn set_locked(pool: &PgPool, username: &str, locked: bool) -> Result<Option<i64>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let id = sqlx::query_scalar!(
         "UPDATE staff SET locked_at = CASE WHEN $2 THEN coalesce(locked_at, now()) END WHERE username = $1 RETURNING id",
@@ -382,11 +362,7 @@ pub async fn list(pool: &PgPool) -> Result<Vec<StaffRow>, sqlx::Error> {
 }
 
 /// `false` = no such account.
-pub async fn rename(
-    pool: &PgPool,
-    username: &str,
-    display_name: &str,
-) -> Result<bool, sqlx::Error> {
+pub async fn rename(pool: &PgPool, username: &str, display_name: &str) -> Result<bool, sqlx::Error> {
     let n = sqlx::query!(
         "UPDATE staff SET display_name = $2 WHERE username = $1",
         username,
@@ -404,11 +380,7 @@ pub enum SetGroup {
     NoGroup,
 }
 
-pub async fn set_group(
-    pool: &PgPool,
-    username: &str,
-    group: GroupRef,
-) -> Result<SetGroup, sqlx::Error> {
+pub async fn set_group(pool: &PgPool, username: &str, group: GroupRef) -> Result<SetGroup, sqlx::Error> {
     let (gid, kind) = group.parts();
     let row = sqlx::query!(
         r#"SELECT (SELECT id FROM staff WHERE username = $1) AS staff_id,
@@ -426,13 +398,9 @@ pub async fn set_group(
             SetGroup::NoGroup
         });
     };
-    sqlx::query!(
-        "UPDATE staff SET group_id = $2 WHERE id = $1",
-        staff_id,
-        group_id
-    )
-    .execute(pool)
-    .await?;
+    sqlx::query!("UPDATE staff SET group_id = $2 WHERE id = $1", staff_id, group_id)
+        .execute(pool)
+        .await?;
     Ok(SetGroup::Done)
 }
 
@@ -474,5 +442,7 @@ pub async fn rights(pool: &PgPool, staff_id: i64) -> Result<Vec<String>, sqlx::E
     )
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|r| crate::permission_groups::rights_of(&r.kind, r.rights)).unwrap_or_default())
+    Ok(row
+        .map(|r| crate::permission_groups::rights_of(&r.kind, r.rights))
+        .unwrap_or_default())
 }

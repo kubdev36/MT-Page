@@ -27,13 +27,18 @@ pub async fn persist_batch_at(
     picked_at: &[DateTime<Utc>],
 ) -> Result<BatchOutcome, sqlx::Error> {
     if envs.is_empty() {
-        return Ok(BatchOutcome { outcomes: Vec::new(), inserted: 0 });
+        return Ok(BatchOutcome {
+            outcomes: Vec::new(),
+            inserted: 0,
+        });
     }
     let mut tx = pool.begin().await?;
 
     // BTreeMap: distinct and sorted (lock order).
-    let customers: BTreeMap<(&str, &str), ()> =
-        envs.iter().map(|e| ((e.channel_id.as_str(), e.external_customer_id.as_str()), ())).collect();
+    let customers: BTreeMap<(&str, &str), ()> = envs
+        .iter()
+        .map(|e| ((e.channel_id.as_str(), e.external_customer_id.as_str()), ()))
+        .collect();
     let (c_channel, c_ext): (Vec<&str>, Vec<&str>) = customers.keys().copied().unzip();
     let rows = sqlx::query!(
         "INSERT INTO customers (channel_id, external_customer_id)
@@ -46,14 +51,18 @@ pub async fn persist_batch_at(
     )
     .fetch_all(&mut *tx)
     .await?;
-    let customer_ids: HashMap<(String, String), i64> =
-        rows.into_iter().map(|r| ((r.channel_id, r.external_customer_id), r.id)).collect();
+    let customer_ids: HashMap<(String, String), i64> = rows
+        .into_iter()
+        .map(|r| ((r.channel_id, r.external_customer_id), r.id))
+        .collect();
 
     // The first message of a conversation decides its customer.
     let mut conversations: BTreeMap<(&str, &str), i64> = BTreeMap::new();
     for e in envs {
         let customer = customer_ids[&(e.channel_id.clone(), e.external_customer_id.clone())];
-        conversations.entry((e.channel_id.as_str(), e.external_conversation_id.as_str())).or_insert(customer);
+        conversations
+            .entry((e.channel_id.as_str(), e.external_conversation_id.as_str()))
+            .or_insert(customer);
     }
     let mut v_channel = Vec::with_capacity(conversations.len());
     let mut v_ext = Vec::with_capacity(conversations.len());
@@ -75,14 +84,18 @@ pub async fn persist_batch_at(
     )
     .fetch_all(&mut *tx)
     .await?;
-    let conversation_ids: HashMap<(String, String), i64> =
-        rows.into_iter().map(|r| ((r.channel_id, r.external_conversation_id), r.id)).collect();
+    let conversation_ids: HashMap<(String, String), i64> = rows
+        .into_iter()
+        .map(|r| ((r.channel_id, r.external_conversation_id), r.id))
+        .collect();
     let conv_of = |e: &MessageEnvelope| conversation_ids[&(e.channel_id.clone(), e.external_conversation_id.clone())];
 
     // In-batch duplicates are dropped here (first occurrence wins); DB duplicates by ON CONFLICT.
     let mut first_index: HashMap<(&str, &str), usize> = HashMap::new();
     for (i, e) in envs.iter().enumerate() {
-        first_index.entry((e.channel_id.as_str(), e.external_message_id.as_str())).or_insert(i);
+        first_index
+            .entry((e.channel_id.as_str(), e.external_message_id.as_str()))
+            .or_insert(i);
     }
     let unique: Vec<usize> = {
         let mut v: Vec<usize> = first_index.values().copied().collect();
@@ -94,7 +107,8 @@ pub async fn persist_batch_at(
     let m_sent: Vec<DateTime<Utc>> = unique.iter().map(|&i| envs[i].sent_at).collect();
     let m_received: Vec<DateTime<Utc>> = unique.iter().map(|&i| envs[i].received_at).collect();
     let m_raw: Vec<serde_json::Value> = unique.iter().map(|&i| envs[i].raw_payload.clone()).collect();
-    let m_attachments: Vec<Json<Vec<AttachmentDto>>> = unique.iter().map(|&i| Json(envs[i].attachment_dtos())).collect();
+    let m_attachments: Vec<Json<Vec<AttachmentDto>>> =
+        unique.iter().map(|&i| Json(envs[i].attachment_dtos())).collect();
     let m_quoted: Vec<Option<String>> = unique.iter().map(|&i| envs[i].quoted_id.clone()).collect();
     let m_picked: Vec<Option<DateTime<Utc>>> = unique.iter().map(|&i| picked_at.get(i).copied()).collect();
     let inserted_rows = sqlx::query!(
@@ -227,10 +241,21 @@ pub async fn persist_batch_at(
         .map(|(i, e)| {
             let conversation_id = conv_of(e);
             match new_rows.get(&i) {
-                Some(&(id, _)) => PersistOutcome { inserted: true, message_id: Some(id), conversation_id },
-                None => PersistOutcome { inserted: false, message_id: None, conversation_id },
+                Some(&(id, _)) => PersistOutcome {
+                    inserted: true,
+                    message_id: Some(id),
+                    conversation_id,
+                },
+                None => PersistOutcome {
+                    inserted: false,
+                    message_id: None,
+                    conversation_id,
+                },
             }
         })
         .collect();
-    Ok(BatchOutcome { outcomes, inserted: new_rows.len() })
+    Ok(BatchOutcome {
+        outcomes,
+        inserted: new_rows.len(),
+    })
 }

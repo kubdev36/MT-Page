@@ -1,0 +1,2 @@
+# Lines up to 120 characters, as the code was written; CI checks it (cargo fmt --check).
+max_width = 120

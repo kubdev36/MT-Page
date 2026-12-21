@@ -60,14 +60,19 @@ async fn batch_dedups_inside_the_batch_and_against_the_db() {
     let t = Utc::now() - Duration::minutes(10);
 
     // m1 twice in the same batch + m2.
-    let r = persist_batch(&pool, &[env(&run, 1, t), env(&run, 1, t), env(&run, 2, t + Duration::seconds(1))])
-        .await
-        .expect("batch 1");
+    let r = persist_batch(
+        &pool,
+        &[env(&run, 1, t), env(&run, 1, t), env(&run, 2, t + Duration::seconds(1))],
+    )
+    .await
+    .expect("batch 1");
     assert_eq!(r.inserted, 2);
     assert!(r.outcomes[0].inserted && !r.outcomes[1].inserted && r.outcomes[2].inserted);
 
     // Job redelivery: nothing changes.
-    let r = persist_batch(&pool, &[env(&run, 1, t), env(&run, 2, t + Duration::seconds(1))]).await.expect("replay");
+    let r = persist_batch(&pool, &[env(&run, 1, t), env(&run, 2, t + Duration::seconds(1))])
+        .await
+        .expect("replay");
     assert_eq!(r.inserted, 0);
 
     assert_eq!(state(&pool, &run).await, (2, Some(format!("{run}-m2")), 2));
@@ -81,14 +86,24 @@ async fn batch_last_message_only_moves_forward() {
     let t = Utc::now() - Duration::minutes(10);
 
     // Newest first, then an older message arrives late in a second batch.
-    persist_batch(&pool, &[env(&run, 3, t + Duration::seconds(3)), env(&run, 2, t + Duration::seconds(2))])
-        .await
-        .expect("batch 1");
+    persist_batch(
+        &pool,
+        &[
+            env(&run, 3, t + Duration::seconds(3)),
+            env(&run, 2, t + Duration::seconds(2)),
+        ],
+    )
+    .await
+    .expect("batch 1");
     persist_batch(&pool, &[env(&run, 1, t)]).await.expect("late batch");
 
     let (unread, last, events) = state(&pool, &run).await;
     assert_eq!((unread, events), (3, 3));
-    assert_eq!(last, Some(format!("{run}-m3")), "a late message must not become the last message");
+    assert_eq!(
+        last,
+        Some(format!("{run}-m3")),
+        "a late message must not become the last message"
+    );
 }
 
 #[tokio::test]
@@ -110,15 +125,24 @@ async fn both_modes_respect_the_read_watermark() {
         };
 
         store(env(&run, 2, t + Duration::seconds(2))).await;
-        let conv_id = sqlx::query_scalar!("SELECT id FROM conversations WHERE external_conversation_id = $1", format!("{run}-conv"))
-            .fetch_one(&pool)
+        let conv_id = sqlx::query_scalar!(
+            "SELECT id FROM conversations WHERE external_conversation_id = $1",
+            format!("{run}-conv")
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("conv id");
+        database::read::mark_read(&pool, &[CHANNEL.to_string()], conv_id)
             .await
-            .expect("conv id");
-        database::read::mark_read(&pool, &[CHANNEL.to_string()], conv_id).await.expect("mark read");
+            .expect("mark read");
 
         // Older than the watermark: already "read", must not bump unread.
         store(env(&run, 1, t + Duration::seconds(1))).await;
-        assert_eq!(state(&pool, &run).await.0, 0, "mode {mode}: message below watermark counted as unread");
+        assert_eq!(
+            state(&pool, &run).await.0,
+            0,
+            "mode {mode}: message below watermark counted as unread"
+        );
 
         // Newer than the watermark: unread.
         store(env(&run, 3, t + Duration::seconds(3))).await;

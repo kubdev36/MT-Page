@@ -183,13 +183,6 @@ async fn commit_with_event(
         assignee_id,
         team_id,
     };
-    insert_event(
-        &mut tx,
-        &event_id,
-        "conversation.notes",
-        conversation_id,
-        &event,
-    )
-    .await?;
+    insert_event(&mut tx, &event_id, "conversation.notes", conversation_id, &event).await?;
     tx.commit().await
 }

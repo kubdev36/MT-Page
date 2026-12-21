@@ -94,16 +94,16 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     let ingest_pg = database::connect_lazy_sized(&cfg, cfg.pg_ingest_connections)?;
     let storage = queue::ingest_storage(&ingest_pg, &cfg);
     let pending = Arc::new(realtime::PendingStore::new(redis.clone()));
-    let waker = (cfg.queue_wakeup == QueueWakeup::Redis)
-        .then(|| realtime::QueueWaker::spawn(redis.clone()));
-    let outbound_waker =
-        realtime::QueueWaker::spawn_on(redis.clone(), contracts::OUTBOUND_WAKE_CHANNEL);
+    let waker = (cfg.queue_wakeup == QueueWakeup::Redis).then(|| realtime::QueueWaker::spawn(redis.clone()));
+    let outbound_waker = realtime::QueueWaker::spawn_on(redis.clone(), contracts::OUTBOUND_WAKE_CHANNEL);
     tokio::spawn(sync_notify_trigger(pg.clone(), cfg.queue_wakeup));
     let media = ::media::MediaStore::configured(&cfg)?;
     // Not fatal, like the database: the API still starts, and the error says what to fix.
     match media.check().await {
         Ok(()) => tracing::info!(stage = "startup", media = %media.describe(), "media store reachable"),
-        Err(e) => tracing::error!(stage = "media.unreachable", media = %media.describe(), error = %e, "images and files cannot be stored or shown"),
+        Err(e) => {
+            tracing::error!(stage = "media.unreachable", media = %media.describe(), error = %e, "images and files cannot be stored or shown")
+        }
     }
     let state = web::Data::new(AppState {
         pg,
@@ -186,7 +186,10 @@ async fn serve(cfg: AppConfig) -> Result<()> {
 /// is kept.
 fn security_headers() -> actix_web::middleware::DefaultHeaders {
     actix_web::middleware::DefaultHeaders::new()
-        .add(("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; sandbox"))
+        .add((
+            "Content-Security-Policy",
+            "default-src 'none'; frame-ancestors 'none'; sandbox",
+        ))
         .add(("X-Content-Type-Options", "nosniff"))
         .add(("X-Frame-Options", "DENY"))
         .add(("Referrer-Policy", "no-referrer"))
@@ -202,16 +205,23 @@ mod tests {
         let app = test::init_service(
             App::new()
                 .wrap(super::security_headers())
-                .route("/json", web::get().to(|| async { HttpResponse::Unauthorized().finish() }))
+                .route(
+                    "/json",
+                    web::get().to(|| async { HttpResponse::Unauthorized().finish() }),
+                )
                 .route(
                     "/own",
-                    web::get().to(|| async { HttpResponse::Ok().insert_header(("Referrer-Policy", "origin")).finish() }),
+                    web::get()
+                        .to(|| async { HttpResponse::Ok().insert_header(("Referrer-Policy", "origin")).finish() }),
                 ),
         )
         .await;
         let res = test::call_service(&app, test::TestRequest::get().uri("/json").to_request()).await;
         let h = res.headers();
-        assert_eq!(h.get("content-security-policy").unwrap(), "default-src 'none'; frame-ancestors 'none'; sandbox");
+        assert_eq!(
+            h.get("content-security-policy").unwrap(),
+            "default-src 'none'; frame-ancestors 'none'; sandbox"
+        );
         assert_eq!(h.get("x-content-type-options").unwrap(), "nosniff");
         assert_eq!(h.get("x-frame-options").unwrap(), "DENY");
         let res = test::call_service(&app, test::TestRequest::get().uri("/own").to_request()).await;

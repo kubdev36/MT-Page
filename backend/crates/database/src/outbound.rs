@@ -46,7 +46,14 @@ pub async fn create_reply(
     conversation_id: i64,
     reply: &NewReply<'_>,
 ) -> Result<CreateReply, sqlx::Error> {
-    let &NewReply { client_message_id, content, attachments, quote, trace_id, staff_id } = reply;
+    let &NewReply {
+        client_message_id,
+        content,
+        attachments,
+        quote,
+        trace_id,
+        staff_id,
+    } = reply;
     let mut tx = pool.begin().await?;
     // Lock the conversation row first, like ingest does, so a reply and an inbound batch serialize without a lock cycle.
     let channel_id = sqlx::query_scalar!(
@@ -262,7 +269,12 @@ pub async fn begin_send(pool: &PgPool, id: i64, claimer: &str) -> Result<bool, s
 }
 
 /// The customer has the next part. The last one makes the reply `sent`; otherwise the next part is due at once.
-pub async fn mark_part_sent(pool: &PgPool, id: i64, claimer: &str, provider_message_id: &str) -> Result<bool, sqlx::Error> {
+pub async fn mark_part_sent(
+    pool: &PgPool,
+    id: i64,
+    claimer: &str,
+    provider_message_id: &str,
+) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = query_messages!(
         "UPDATE messages m SET
@@ -290,7 +302,13 @@ pub async fn mark_part_sent(pool: &PgPool, id: i64, claimer: &str, provider_mess
 
 /// Nothing was decided: gives the claim back without counting an attempt or telling the clients.
 /// `checking` keeps `send_started_at`, so the next claim checks again instead of sending.
-pub async fn postpone(pool: &PgPool, id: i64, claimer: &str, checking: bool, delay: Duration) -> Result<bool, sqlx::Error> {
+pub async fn postpone(
+    pool: &PgPool,
+    id: i64,
+    claimer: &str,
+    checking: bool,
+    delay: Duration,
+) -> Result<bool, sqlx::Error> {
     let updated = sqlx::query!(
         "UPDATE messages SET claimed_by = NULL, claimed_at = NULL, next_attempt_at = now() + make_interval(secs => $4),
              send_started_at = CASE WHEN $3 THEN send_started_at END,
@@ -366,7 +384,13 @@ pub async fn known_parts(pool: &PgPool, conversation_id: i64, ids: &[String]) ->
 }
 
 /// Surely not delivered. The reply stays `sending`, keeping its place at the head of its conversation.
-pub async fn mark_retry(pool: &PgPool, id: i64, claimer: &str, error: &str, delay: Duration) -> Result<bool, sqlx::Error> {
+pub async fn mark_retry(
+    pool: &PgPool,
+    id: i64,
+    claimer: &str,
+    error: &str,
+    delay: Duration,
+) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = query_messages!(
         "UPDATE messages m SET delivery_error = $3, claimed_by = NULL, claimed_at = NULL, send_started_at = NULL,
@@ -416,7 +440,10 @@ async fn publish_update(mut tx: Transaction<'_, Postgres>, row: Option<MessageRo
 
 /// Who has the conversation now (Chia hội thoại): a realtime event about it goes only to them and to those who see
 /// the whole channel.
-pub(crate) async fn owners(tx: &mut Transaction<'_, Postgres>, conversation_id: i64) -> Result<(Option<i64>, Option<i64>), sqlx::Error> {
+pub(crate) async fn owners(
+    tx: &mut Transaction<'_, Postgres>,
+    conversation_id: i64,
+) -> Result<(Option<i64>, Option<i64>), sqlx::Error> {
     let row = sqlx::query!(
         r#"SELECT assignee_id AS "assignee_id?", team_id AS "team_id?" FROM conversations WHERE id = $1"#,
         conversation_id
@@ -431,7 +458,10 @@ pub(crate) async fn insert_update(tx: &mut Transaction<'_, Postgres>, row: Messa
     let conversation_id = row.conversation_id;
     let (assignee_id, team_id) = owners(tx, conversation_id).await?;
     let message: MessageDto = row.into();
-    let (id, version) = (message.id.unwrap_or_default(), message.delivery.as_ref().map(|d| d.version).unwrap_or(0));
+    let (id, version) = (
+        message.id.unwrap_or_default(),
+        message.delivery.as_ref().map(|d| d.version).unwrap_or(0),
+    );
     let event = RealtimeEvent::MessageUpdated {
         event_id: format!("message.delivery:{id}:{version}"),
         channel_id: message.channel_id.clone(),
@@ -534,7 +564,9 @@ async fn finish_change(
 }
 
 async fn fetch_message(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<MessageDto, sqlx::Error> {
-    let row = query_messages!("SELECT ", " FROM messages m WHERE m.id = $1", id).fetch_one(&mut **tx).await?;
+    let row = query_messages!("SELECT ", " FROM messages m WHERE m.id = $1", id)
+        .fetch_one(&mut **tx)
+        .await?;
     Ok(row.into())
 }
 
@@ -546,9 +578,10 @@ async fn insert_event(
     event: &RealtimeEvent,
 ) -> Result<(), sqlx::Error> {
     let (event_key, payload) = match event {
-        RealtimeEvent::MessagePersisted { event_id, .. } | RealtimeEvent::MessageUpdated { event_id, .. } => {
-            (event_id.clone(), serde_json::to_value(event).map_err(|e| sqlx::Error::Encode(Box::new(e)))?)
-        }
+        RealtimeEvent::MessagePersisted { event_id, .. } | RealtimeEvent::MessageUpdated { event_id, .. } => (
+            event_id.clone(),
+            serde_json::to_value(event).map_err(|e| sqlx::Error::Encode(Box::new(e)))?,
+        ),
         _ => return Err(sqlx::Error::Protocol("unexpected outbound event type".into())),
     };
     sqlx::query!(

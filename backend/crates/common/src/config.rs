@@ -136,9 +136,7 @@ impl ChannelTokens {
 
 impl fmt::Debug for ChannelTokens {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("ChannelTokens")
-            .field(&self.channels())
-            .finish()
+        f.debug_tuple("ChannelTokens").field(&self.channels()).finish()
     }
 }
 
@@ -190,7 +188,11 @@ impl S3Settings {
             bucket: required("S3_BUCKET")?,
             access_key_id: required("S3_ACCESS_KEY_ID")?,
             secret_access_key: required("S3_SECRET_ACCESS_KEY")?,
-            prefix: if prefix.is_empty() { prefix } else { format!("{prefix}/") },
+            prefix: if prefix.is_empty() {
+                prefix
+            } else {
+                format!("{prefix}/")
+            },
             endpoint,
             virtual_hosted,
         }))
@@ -235,9 +237,7 @@ impl AppConfig {
 
         // Only write-behind remains (ADR-010): fail loudly rather than silently ignore an old setting.
         if let Some(mode) = lookup("PROCESSING_MODE").filter(|m| m != "write-behind") {
-            bail!(
-                "PROCESSING_MODE='{mode}' is no longer supported: the only mode is write-behind (ADR-010); unset it"
-            );
+            bail!("PROCESSING_MODE='{mode}' is no longer supported: the only mode is write-behind (ADR-010); unset it");
         }
 
         let production = match get("APP_ENV", "development").as_str() {
@@ -272,9 +272,7 @@ impl AppConfig {
                 .map(|s| {
                     let o = s.trim_end_matches('/').to_ascii_lowercase();
                     let ok = o.split_once("://").is_some_and(|(scheme, rest)| {
-                        matches!(scheme, "http" | "https")
-                            && !rest.is_empty()
-                            && !rest.contains('/')
+                        matches!(scheme, "http" | "https") && !rest.is_empty() && !rest.contains('/')
                     });
                     if ok {
                         Ok(o)
@@ -284,60 +282,33 @@ impl AppConfig {
                 })
                 .collect::<Result<_>>()?,
             pg_max_connections: num("PG_MAX_CONNECTIONS", get("PG_MAX_CONNECTIONS", "20"))?,
-            pg_ingest_connections: num(
-                "PG_INGEST_CONNECTIONS",
-                get("PG_INGEST_CONNECTIONS", "10"),
-            )?,
+            pg_ingest_connections: num("PG_INGEST_CONNECTIONS", get("PG_INGEST_CONNECTIONS", "10"))?,
             pg_acquire_timeout: Duration::from_millis(num(
                 "PG_ACQUIRE_TIMEOUT_MS",
                 get("PG_ACQUIRE_TIMEOUT_MS", "1000"),
             )?),
-            queue_heartbeat: Duration::from_secs(num(
-                "QUEUE_HEARTBEAT_SECS",
-                get("QUEUE_HEARTBEAT_SECS", "2"),
-            )?),
-            queue_missed_heartbeats: num(
-                "QUEUE_MISSED_HEARTBEATS",
-                get("QUEUE_MISSED_HEARTBEATS", "5"),
-            )?,
+            queue_heartbeat: Duration::from_secs(num("QUEUE_HEARTBEAT_SECS", get("QUEUE_HEARTBEAT_SECS", "2"))?),
+            queue_missed_heartbeats: num("QUEUE_MISSED_HEARTBEATS", get("QUEUE_MISSED_HEARTBEATS", "5"))?,
             queue_fetch_batch: num("QUEUE_FETCH_BATCH", get("QUEUE_FETCH_BATCH", "100"))?,
             queue_max_attempts: num("QUEUE_MAX_ATTEMPTS", get("QUEUE_MAX_ATTEMPTS", "10"))?,
             queue_wakeup: get("QUEUE_WAKEUP", "redis").parse()?,
             queue_poll: Duration::from_millis(num("QUEUE_POLL_MS", get("QUEUE_POLL_MS", "200"))?),
-            jobs_retention: Duration::from_secs(num(
-                "JOBS_RETENTION_SECS",
-                get("JOBS_RETENTION_SECS", "172800"),
-            )?),
+            jobs_retention: Duration::from_secs(num("JOBS_RETENTION_SECS", get("JOBS_RETENTION_SECS", "172800"))?),
             jobs_cleanup_interval: Duration::from_secs(num(
                 "JOBS_CLEANUP_INTERVAL_SECS",
                 get("JOBS_CLEANUP_INTERVAL_SECS", "3600"),
             )?),
             jobs_cleanup_batch: num("JOBS_CLEANUP_BATCH", get("JOBS_CLEANUP_BATCH", "5000"))?,
-            outbox_retention: Duration::from_secs(num(
-                "OUTBOX_RETENTION_SECS",
-                get("OUTBOX_RETENTION_SECS", "86400"),
-            )?),
+            outbox_retention: Duration::from_secs(num("OUTBOX_RETENTION_SECS", get("OUTBOX_RETENTION_SECS", "86400"))?),
             worker_concurrency: num("WORKER_CONCURRENCY", get("WORKER_CONCURRENCY", "100"))?,
             batch_size: num("BATCH_SIZE", get("BATCH_SIZE", "100"))?,
-            flush_interval: Duration::from_millis(num(
-                "FLUSH_INTERVAL_MS",
-                get("FLUSH_INTERVAL_MS", "200"),
-            )?),
+            flush_interval: Duration::from_millis(num("FLUSH_INTERVAL_MS", get("FLUSH_INTERVAL_MS", "200"))?),
             batch_max_bytes: num("BATCH_MAX_BYTES", get("BATCH_MAX_BYTES", "1048576"))?,
             platform_url: get("PLATFORM_URL", "http://127.0.0.1:3002"),
-            platform_timeout: Duration::from_millis(num(
-                "PLATFORM_TIMEOUT_MS",
-                get("PLATFORM_TIMEOUT_MS", "5000"),
-            )?),
-            outbound_max_attempts: num(
-                "OUTBOUND_MAX_ATTEMPTS",
-                get("OUTBOUND_MAX_ATTEMPTS", "10"),
-            )?,
+            platform_timeout: Duration::from_millis(num("PLATFORM_TIMEOUT_MS", get("PLATFORM_TIMEOUT_MS", "5000"))?),
+            outbound_max_attempts: num("OUTBOUND_MAX_ATTEMPTS", get("OUTBOUND_MAX_ATTEMPTS", "10"))?,
             outbound_batch: num("OUTBOUND_BATCH", get("OUTBOUND_BATCH", "64"))?,
-            outbound_poll: Duration::from_millis(num(
-                "OUTBOUND_POLL_MS",
-                get("OUTBOUND_POLL_MS", "200"),
-            )?),
+            outbound_poll: Duration::from_millis(num("OUTBOUND_POLL_MS", get("OUTBOUND_POLL_MS", "200"))?),
             zalo_api_url: get("ZALO_API_URL", "http://127.0.0.1:3002"),
             zalo_tokens: ChannelTokens::parse(&get("ZALO_ACCESS_TOKENS", ""))?,
             zalo_rate_per_minute: num("ZALO_RATE_PER_MINUTE", get("ZALO_RATE_PER_MINUTE", "100"))?,
@@ -357,8 +328,7 @@ impl AppConfig {
         if self.jobs_cleanup_batch <= 0 {
             bail!("JOBS_CLEANUP_BATCH must be > 0");
         }
-        if self.outbound_max_attempts < 1 || self.outbound_batch < 1 || self.outbound_poll.is_zero()
-        {
+        if self.outbound_max_attempts < 1 || self.outbound_batch < 1 || self.outbound_poll.is_zero() {
             bail!("OUTBOUND_MAX_ATTEMPTS, OUTBOUND_BATCH and OUTBOUND_POLL_MS must be > 0");
         }
         if self.zalo_rate_per_minute == 0 {
@@ -384,9 +354,7 @@ impl AppConfig {
         // is still being handed out; then no job starts, the channel is never drained, and the worker hangs
         // (no heartbeat, no ack). Up to QUEUE_FETCH_BATCH in flight it holds at most 3x that.
         if self.worker_concurrency > self.queue_fetch_batch {
-            bail!(
-                "WORKER_CONCURRENCY must be <= QUEUE_FETCH_BATCH (apalis event channel, see config.rs)"
-            );
+            bail!("WORKER_CONCURRENCY must be <= QUEUE_FETCH_BATCH (apalis event channel, see config.rs)");
         }
         if self.mock_webhooks && self.mock_channels.is_empty() {
             bail!("MOCK_CHANNELS must list at least one channel");
@@ -418,7 +386,11 @@ impl AppConfig {
         if self.database_url.contains("poc:poc@") {
             wrong.push("DATABASE_URL still has the local test password (poc:poc)");
         }
-        if self.s3.as_ref().is_some_and(|s| s.secret_access_key == "mtm-local-secret") {
+        if self
+            .s3
+            .as_ref()
+            .is_some_and(|s| s.secret_access_key == "mtm-local-secret")
+        {
             wrong.push("S3_SECRET_ACCESS_KEY is still the key of the local MinIO");
         }
         if wrong.is_empty() {
@@ -461,9 +433,7 @@ mod tests {
     #[test]
     fn removed_modes_are_rejected_with_a_hint() {
         for mode in ["batch", "baseline", "fast"] {
-            let err =
-                AppConfig::from_lookup(|k| (k == "PROCESSING_MODE").then(|| mode.to_string()))
-                    .unwrap_err();
+            let err = AppConfig::from_lookup(|k| (k == "PROCESSING_MODE").then(|| mode.to_string())).unwrap_err();
             assert!(err.to_string().contains("ADR-010"), "{mode}: {err}");
         }
     }
@@ -476,24 +446,19 @@ mod tests {
 
     #[test]
     fn rejects_bad_number() {
-        let err =
-            AppConfig::from_lookup(|k| (k == "BATCH_SIZE").then(|| "abc".to_string())).unwrap_err();
+        let err = AppConfig::from_lookup(|k| (k == "BATCH_SIZE").then(|| "abc".to_string())).unwrap_err();
         assert!(err.to_string().contains("BATCH_SIZE"));
     }
 
     #[test]
     fn concurrency_above_fetch_batch_is_rejected() {
-        let err =
-            AppConfig::from_lookup(|k| (k == "WORKER_CONCURRENCY").then(|| "101".to_string()))
-                .unwrap_err();
+        let err = AppConfig::from_lookup(|k| (k == "WORKER_CONCURRENCY").then(|| "101".to_string())).unwrap_err();
         assert!(err.to_string().contains("QUEUE_FETCH_BATCH"), "{err}");
     }
 
     #[test]
     fn zalo_tokens_are_parsed_and_never_printed() {
-        let load = |v: &str| {
-            AppConfig::from_lookup(|k| (k == "ZALO_ACCESS_TOKENS").then(|| v.to_string()))
-        };
+        let load = |v: &str| AppConfig::from_lookup(|k| (k == "ZALO_ACCESS_TOKENS").then(|| v.to_string()));
         let cfg = load("oa1=abc=, oa2=def").expect("valid");
         assert_eq!(cfg.zalo_tokens.get("oa1"), Some("abc="));
         assert_eq!(cfg.zalo_tokens.get("oa3"), None);
@@ -520,10 +485,19 @@ mod tests {
         let cfg = load(&minio).unwrap();
         let s3 = cfg.s3.as_ref().unwrap();
         assert_eq!(s3.endpoint.as_deref(), Some("http://127.0.0.1:59000"));
-        assert_eq!((s3.prefix.as_str(), s3.virtual_hosted, s3.region.as_str()), ("media/", false, "us-east-1"));
+        assert_eq!(
+            (s3.prefix.as_str(), s3.virtual_hosted, s3.region.as_str()),
+            ("media/", false, "us-east-1")
+        );
         assert!(!format!("{cfg:?}").contains("very-secret-key"));
 
-        let aws = load(&[("MEDIA_STORE", "s3"), ("S3_BUCKET", "b"), ("S3_ACCESS_KEY_ID", "k"), ("S3_SECRET_ACCESS_KEY", "s")]).unwrap();
+        let aws = load(&[
+            ("MEDIA_STORE", "s3"),
+            ("S3_BUCKET", "b"),
+            ("S3_ACCESS_KEY_ID", "k"),
+            ("S3_SECRET_ACCESS_KEY", "s"),
+        ])
+        .unwrap();
         assert!(aws.s3.unwrap().virtual_hosted, "AWS: bucket in the host name");
 
         let without = |key: &str| load(&minio.iter().copied().filter(|(k, _)| *k != key).collect::<Vec<_>>());
@@ -555,8 +529,18 @@ mod tests {
         let prod = load_pairs(&SAFE_PRODUCTION).unwrap();
         assert!(prod.production && !prod.mock_webhooks);
 
-        assert!(load_pairs(&[("APP_ENV", "prod")]).unwrap_err().to_string().contains("APP_ENV"));
-        assert!(load_pairs(&[("MOCK_WEBHOOKS", "yes")]).unwrap_err().to_string().contains("MOCK_WEBHOOKS"));
+        assert!(
+            load_pairs(&[("APP_ENV", "prod")])
+                .unwrap_err()
+                .to_string()
+                .contains("APP_ENV")
+        );
+        assert!(
+            load_pairs(&[("MOCK_WEBHOOKS", "yes")])
+                .unwrap_err()
+                .to_string()
+                .contains("MOCK_WEBHOOKS")
+        );
     }
 
     #[test]
@@ -574,7 +558,10 @@ mod tests {
             ("DATABASE_URL", "postgres://poc:poc@127.0.0.1:55432/mtmpage"),
         ] {
             let err = with(key, value).unwrap_err().to_string();
-            assert!(err.contains("APP_ENV=production") && err.contains(key), "{key}={value}: {err}");
+            assert!(
+                err.contains("APP_ENV=production") && err.contains(key),
+                "{key}={value}: {err}"
+            );
         }
 
         let mut local_minio = SAFE_PRODUCTION.to_vec();
@@ -584,7 +571,12 @@ mod tests {
             ("S3_ACCESS_KEY_ID", "mtm-local"),
             ("S3_SECRET_ACCESS_KEY", "mtm-local-secret"),
         ]);
-        assert!(load_pairs(&local_minio).unwrap_err().to_string().contains("S3_SECRET_ACCESS_KEY"));
+        assert!(
+            load_pairs(&local_minio)
+                .unwrap_err()
+                .to_string()
+                .contains("S3_SECRET_ACCESS_KEY")
+        );
 
         // Every problem at once, not one per restart. The mock webhooks are off unless asked for.
         let err = load_pairs(&[("APP_ENV", "production")]).unwrap_err().to_string();
@@ -600,9 +592,6 @@ mod tests {
             redact_url("postgres://poc:secret@127.0.0.1:55432/db"),
             "postgres://poc:***@127.0.0.1:55432/db"
         );
-        assert_eq!(
-            redact_url("redis://127.0.0.1:6379"),
-            "redis://127.0.0.1:6379"
-        );
+        assert_eq!(redact_url("redis://127.0.0.1:6379"), "redis://127.0.0.1:6379");
     }
 }

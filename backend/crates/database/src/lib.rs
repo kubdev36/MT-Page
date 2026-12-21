@@ -129,10 +129,7 @@ static MIGRATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub async fn run_migrations(pool: &PgPool) -> Result<()> {
     let _guard = MIGRATE_LOCK.lock().await;
-    MIGRATOR
-        .run(pool)
-        .await
-        .context("business migrations failed")?;
+    MIGRATOR.run(pool).await.context("business migrations failed")?;
     tracing::info!(stage = "migrate", "business migrations applied");
     Ok(())
 }

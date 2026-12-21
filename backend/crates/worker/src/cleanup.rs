@@ -15,10 +15,7 @@ const BATCH_PAUSE: Duration = Duration::from_millis(50);
 
 pub async fn run(pool: PgPool, cfg: AppConfig, mut shutdown: watch::Receiver<bool>) {
     if cfg.jobs_cleanup_interval.is_zero() {
-        tracing::info!(
-            stage = "jobs.cleanup",
-            "disabled (JOBS_CLEANUP_INTERVAL_SECS=0)"
-        );
+        tracing::info!(stage = "jobs.cleanup", "disabled (JOBS_CLEANUP_INTERVAL_SECS=0)");
         return;
     }
     tracing::info!(
@@ -42,11 +39,7 @@ pub async fn run(pool: PgPool, cfg: AppConfig, mut shutdown: watch::Receiver<boo
     }
 }
 
-async fn round(
-    pool: &PgPool,
-    cfg: &AppConfig,
-    shutdown: &watch::Receiver<bool>,
-) -> anyhow::Result<()> {
+async fn round(pool: &PgPool, cfg: &AppConfig, shutdown: &watch::Receiver<bool>) -> anyhow::Result<()> {
     let started = Instant::now();
     let limit = cfg.jobs_cleanup_batch;
     let Some((jobs, job_batches)) = drain(shutdown, limit, || {
@@ -54,10 +47,7 @@ async fn round(
     })
     .await?
     else {
-        tracing::info!(
-            stage = "jobs.cleanup",
-            "another process is cleaning, skip this round"
-        );
+        tracing::info!(stage = "jobs.cleanup", "another process is cleaning, skip this round");
         return Ok(());
     };
     let workers = queue::delete_dead_workers(pool, cfg.jobs_retention).await?;
@@ -73,9 +63,7 @@ async fn round(
     // Login attempts can be sent by anyone, so they must not pile up (ADR-027). No lock needed:
     // two workers deleting the same old rows at once only find fewer.
     let (login_events, login_batches) = drain(shutdown, limit, || async {
-        Ok(Some(
-            database::staff::delete_old_login_events(pool, limit).await?,
-        ))
+        Ok(Some(database::staff::delete_old_login_events(pool, limit).await?))
     })
     .await?
     .unwrap_or((0, 0));
@@ -110,11 +98,7 @@ where
             break;
         }
         let Some(deleted) = delete_batch().await? else {
-            return Ok(if batches == 0 {
-                None
-            } else {
-                Some((total, batches))
-            });
+            return Ok(if batches == 0 { None } else { Some((total, batches)) });
         };
         total += deleted;
         batches += 1;

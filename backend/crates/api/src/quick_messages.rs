@@ -72,7 +72,16 @@ async fn update_group(state: web::Data<AppState>, path: web::Path<i64>, body: we
     if let Some(unknown) = body.channels.iter().find(|c| !state.cfg.mock_channels.contains(c)) {
         return forbidden(format!("channel '{unknown}' is not allowed"));
     }
-    done(common::timing::pg(quick_messages::update_group(&state.pg, path.into_inner(), name, &body.channels, body.auto_numbers)).await)
+    done(
+        common::timing::pg(quick_messages::update_group(
+            &state.pg,
+            path.into_inner(),
+            name,
+            &body.channels,
+            body.auto_numbers,
+        ))
+        .await,
+    )
 }
 
 #[delete("/quick-message-groups/{id}")]
@@ -106,7 +115,13 @@ async fn store_new(state: &AppState, group_id: i64, inputs: Vec<QuickMessageInpu
     for (row, input) in inputs.into_iter().enumerate() {
         match domain::clean_quick_message(input) {
             Ok(v) => cleaned.push(v),
-            Err(e) => return bad_request(if row == 0 { e } else { format!("message {}: {e}", row + 1) }),
+            Err(e) => {
+                return bad_request(if row == 0 {
+                    e
+                } else {
+                    format!("message {}: {e}", row + 1)
+                });
+            }
         }
     }
     let mut messages = Vec::with_capacity(cleaned.len());
@@ -146,7 +161,10 @@ async fn described<'a>(state: &AppState, input: &'a QuickMessageInput) -> Result
     };
     let mut children = Vec::with_capacity(input.children.len());
     for child in &input.children {
-        children.push(QuickChildDto { content: child.content.clone(), attachments: lookup(&child.attachment_ids).await? });
+        children.push(QuickChildDto {
+            content: child.content.clone(),
+            attachments: lookup(&child.attachment_ids).await?,
+        });
     }
     Ok(QuickMessage {
         shortcut: input.shortcut.as_deref(),
@@ -207,5 +225,6 @@ fn write_error(e: sqlx::Error) -> HttpResponse {
         Some("uq_quick_group_channels") => "channel",
         _ => return db_error("quick.write", e),
     };
-    HttpResponse::Conflict().json(serde_json::json!({ "error": format!("this {conflict} is already in use"), "conflict": conflict }))
+    HttpResponse::Conflict()
+        .json(serde_json::json!({ "error": format!("this {conflict} is already in use"), "conflict": conflict }))
 }

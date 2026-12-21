@@ -3,9 +3,7 @@
 
 use std::collections::HashMap;
 
-use contracts::{
-    ConversationDto, LabelDto, LabelEventDto, LabelGroupDto, LabelInput, RealtimeEvent,
-};
+use contracts::{ConversationDto, LabelDto, LabelEventDto, LabelGroupDto, LabelInput, RealtimeEvent};
 use sqlx::{PgPool, Postgres, Transaction};
 
 /// All groups, oldest first, each with its labels in display order.
@@ -56,23 +54,15 @@ pub async fn groups(pool: &PgPool) -> Result<Vec<LabelGroupDto>, sqlx::Error> {
 
 pub async fn create_group(pool: &PgPool, name: &str) -> Result<i64, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let id = sqlx::query_scalar!(
-        "INSERT INTO label_groups (name) VALUES ($1) RETURNING id",
-        name
-    )
-    .fetch_one(&mut *tx)
-    .await?;
+    let id = sqlx::query_scalar!("INSERT INTO label_groups (name) VALUES ($1) RETURNING id", name)
+        .fetch_one(&mut *tx)
+        .await?;
     labels_changed(tx).await?;
     Ok(id)
 }
 
 /// Sets the name and all the channels. `false` = no such group.
-pub async fn update_group(
-    pool: &PgPool,
-    id: i64,
-    name: &str,
-    channels: &[String],
-) -> Result<bool, sqlx::Error> {
+pub async fn update_group(pool: &PgPool, id: i64, name: &str, channels: &[String]) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let found = sqlx::query!("UPDATE label_groups SET name = $2 WHERE id = $1", id, name)
         .execute(&mut *tx)
@@ -114,11 +104,7 @@ pub async fn delete_group(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
 }
 
 /// `None` = no such group.
-pub async fn create_label(
-    pool: &PgPool,
-    group_id: i64,
-    label: &LabelInput,
-) -> Result<Option<i64>, sqlx::Error> {
+pub async fn create_label(pool: &PgPool, group_id: i64, label: &LabelInput) -> Result<Option<i64>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let id = sqlx::query_scalar!(
         "INSERT INTO labels (group_id, name, shortcut, background, color, position, enabled)
@@ -172,18 +158,11 @@ pub async fn delete_labels(pool: &PgPool, ids: &[i64]) -> Result<u64, sqlx::Erro
 
 /// Copies to another group, after its own labels. Skips names that it has already; a shortcut in use there is left out.
 /// `None` = no such group.
-pub async fn copy_labels(
-    pool: &PgPool,
-    ids: &[i64],
-    to_group: i64,
-) -> Result<Option<u64>, sqlx::Error> {
+pub async fn copy_labels(pool: &PgPool, ids: &[i64], to_group: i64) -> Result<Option<u64>, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let found = sqlx::query_scalar!(
-        "SELECT id FROM label_groups WHERE id = $1 FOR UPDATE",
-        to_group
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
+    let found = sqlx::query_scalar!("SELECT id FROM label_groups WHERE id = $1 FOR UPDATE", to_group)
+        .fetch_optional(&mut *tx)
+        .await?;
     if found.is_none() {
         return Ok(None);
     }
@@ -311,14 +290,7 @@ async fn finish_change(
         channel_id: conversation.channel_id.clone(),
         conversation: conversation.clone(),
     };
-    insert_event(
-        &mut tx,
-        &event_id,
-        "conversation.labels",
-        conversation.id,
-        &event,
-    )
-    .await?;
+    insert_event(&mut tx, &event_id, "conversation.labels", conversation.id, &event).await?;
     tx.commit().await?;
     Ok(LabelChange::Changed(conversation))
 }

@@ -27,9 +27,7 @@ pub struct MockWebhookRequest {
 
 /// A type we do not know must not lose the customer's message: it becomes [`AttachmentKind::Unsupported`], whatever
 /// its other fields are. A GIF is an image to us.
-fn known_or_unsupported<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Vec<InboundAttachment>, D::Error> {
+fn known_or_unsupported<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<InboundAttachment>, D::Error> {
     let read = |mut a: serde_json::Value| {
         let Some(kind) = a.get("type").and_then(|t| t.as_str()).map(str::to_string) else {
             return serde_json::from_value(a);
@@ -229,10 +227,7 @@ pub fn message_preview(content: &str, attachments: &[AttachmentDto]) -> String {
             AttachmentKind::Audio => VOICE_PREVIEW.to_string(),
             AttachmentKind::Unsupported => UNSUPPORTED_PREVIEW.to_string(),
             AttachmentKind::Link => {
-                let shown = a
-                    .link
-                    .as_ref()
-                    .map(|l| l.description.as_ref().unwrap_or(&l.url));
+                let shown = a.link.as_ref().map(|l| l.description.as_ref().unwrap_or(&l.url));
                 format!("[Liên kết] {}", shown.map_or("", String::as_str))
             }
         },
@@ -731,7 +726,11 @@ impl Default for AssignmentSettings {
         Self {
             enabled: false,
             mode: "staff".into(),
-            hours: LoginHoursDto { enabled: false, from: 7 * 60, to: 23 * 60 + 55 },
+            hours: LoginHoursDto {
+                enabled: false,
+                from: 7 * 60,
+                to: 23 * 60 + 55,
+            },
             staff: StaffModeSettings::default(),
             team: TeamModeSettings::default(),
             shift: ShiftModeSettings::default(),
@@ -839,7 +838,10 @@ pub struct ManualModeSettings {
 
 impl Default for ManualModeSettings {
     fn default() -> Self {
-        Self { return_enabled: false, return_minutes: 20 }
+        Self {
+            return_enabled: false,
+            return_minutes: 20,
+        }
     }
 }
 
@@ -1149,14 +1151,26 @@ impl RealtimeEvent {
             Self::MessagePersisted { conversation, .. } | Self::ConversationLabels { conversation, .. } => {
                 owners(conversation, None, None)
             }
-            Self::ConversationAssignment { conversation, previous_assignee_id, previous_team_id, .. } => {
-                owners(conversation, *previous_assignee_id, *previous_team_id)
+            Self::ConversationAssignment {
+                conversation,
+                previous_assignee_id,
+                previous_team_id,
+                ..
+            } => owners(conversation, *previous_assignee_id, *previous_team_id),
+            Self::MessageUpdated {
+                assignee_id, team_id, ..
             }
-            Self::MessageUpdated { assignee_id, team_id, .. } | Self::ConversationNotes { assignee_id, team_id, .. } => {
-                Audience::Owners { staff: assignee_id.iter().copied().collect(), teams: team_id.iter().copied().collect() }
-            }
+            | Self::ConversationNotes {
+                assignee_id, team_id, ..
+            } => Audience::Owners {
+                staff: assignee_id.iter().copied().collect(),
+                teams: team_id.iter().copied().collect(),
+            },
             // Not stored yet, so nobody has it: its stored copy follows within moments.
-            Self::MessagePending { .. } => Audience::Owners { staff: Vec::new(), teams: Vec::new() },
+            Self::MessagePending { .. } => Audience::Owners {
+                staff: Vec::new(),
+                teams: Vec::new(),
+            },
             _ => Audience::Channel,
         }
     }
@@ -1296,14 +1310,8 @@ mod tests {
                 ..image[0].clone()
             }]
         };
-        assert_eq!(
-            message_preview("", &link(Some("iPhone 17"))),
-            "[Liên kết] iPhone 17"
-        );
-        assert_eq!(
-            message_preview("", &link(None)),
-            "[Liên kết] https://a.vn/b"
-        );
+        assert_eq!(message_preview("", &link(Some("iPhone 17"))), "[Liên kết] iPhone 17");
+        assert_eq!(message_preview("", &link(None)), "[Liên kết] https://a.vn/b");
         let video = [AttachmentDto {
             kind: AttachmentKind::Video,
             ..image[0].clone()
@@ -1362,12 +1370,24 @@ mod tests {
             "assigneeId": 3, "teamId": 2,
         }))
         .unwrap();
-        assert_eq!(ev.audience(), Audience::Owners { staff: vec![3], teams: vec![2] });
+        assert_eq!(
+            ev.audience(),
+            Audience::Owners {
+                staff: vec![3],
+                teams: vec![2]
+            }
+        );
         // Stored before the fields existed: only those who see the whole channel.
         let old: RealtimeEvent = serde_json::from_value(serde_json::json!({
             "type": "conversation.notes", "eventId": "e", "channelId": "oa", "conversationId": 5,
         }))
         .unwrap();
-        assert_eq!(old.audience(), Audience::Owners { staff: vec![], teams: vec![] });
+        assert_eq!(
+            old.audience(),
+            Audience::Owners {
+                staff: vec![],
+                teams: vec![]
+            }
+        );
     }
 }

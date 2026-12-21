@@ -8,7 +8,6 @@ use chrono::{DateTime, Utc};
 use contracts::{ConversationDto, MessageDto, MessageEnvelope, MessageState, Quote, RealtimeEvent};
 use sqlx::{PgPool, Postgres, Transaction, types::Json};
 
-
 /// The POC has a single mock reader.
 pub const DEFAULT_READER: &str = "default";
 
@@ -85,7 +84,11 @@ pub async fn persist_one_at(
     let Some(row) = inserted else {
         // Duplicate: no side effects.
         tx.commit().await?;
-        return Ok(PersistOutcome { inserted: false, message_id: None, conversation_id });
+        return Ok(PersistOutcome {
+            inserted: false,
+            message_id: None,
+            conversation_id,
+        });
     };
     let (message_id, persisted_at) = (row.id, row.persisted_at);
     crate::media::insert_pending(&mut tx, &[(message_id, env)]).await?;
@@ -133,7 +136,11 @@ pub async fn persist_one_at(
     .await?;
 
     tx.commit().await?;
-    Ok(PersistOutcome { inserted: true, message_id: Some(message_id), conversation_id })
+    Ok(PersistOutcome {
+        inserted: true,
+        message_id: Some(message_id),
+        conversation_id,
+    })
 }
 
 /// By message id, for those that quote another message.
@@ -141,7 +148,11 @@ pub(crate) async fn quotes(
     tx: &mut Transaction<'_, Postgres>,
     stored: &[(i64, &MessageEnvelope)],
 ) -> Result<HashMap<i64, Quote>, sqlx::Error> {
-    let ids: Vec<i64> = stored.iter().filter(|(_, e)| e.quoted_id.is_some()).map(|(id, _)| *id).collect();
+    let ids: Vec<i64> = stored
+        .iter()
+        .filter(|(_, e)| e.quoted_id.is_some())
+        .map(|(id, _)| *id)
+        .collect();
     if ids.is_empty() {
         return Ok(HashMap::new());
     }

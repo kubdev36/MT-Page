@@ -40,7 +40,11 @@ pub struct BatchLimits {
 
 impl BatchLimits {
     pub fn from_config(cfg: &AppConfig) -> Self {
-        Self { size: cfg.batch_size, interval: cfg.flush_interval, max_bytes: cfg.batch_max_bytes }
+        Self {
+            size: cfg.batch_size,
+            interval: cfg.flush_interval,
+            max_bytes: cfg.batch_max_bytes,
+        }
     }
 }
 
@@ -165,7 +169,11 @@ async fn flush(
             complete_pending(pending, &keys, &batch_id).await;
             for (reply, outcome) in replies.into_iter().zip(r.outcomes) {
                 // Err = handler gone (instance died): its job is re-run, harmless.
-                let _ = reply.send(Ok(Committed { outcome, batch_id: batch_id.clone(), batch_size: size }));
+                let _ = reply.send(Ok(Committed {
+                    outcome,
+                    batch_id: batch_id.clone(),
+                    batch_size: size,
+                }));
             }
         }
         Err(e) if database::errors::is_transient(&e) => {
@@ -187,7 +195,11 @@ async fn flush(
                 let answer = match database::ingest::persist_one_at(pool, env, Some(at)).await {
                     Ok(outcome) => {
                         complete_pending(pending, &[env.message_key()], &batch_id).await;
-                        Ok(Committed { outcome, batch_id: batch_id.clone(), batch_size: 1 })
+                        Ok(Committed {
+                            outcome,
+                            batch_id: batch_id.clone(),
+                            batch_size: 1,
+                        })
                     }
                     Err(e) => Err(format!("message failed after batch split: {e}")),
                 };
@@ -201,7 +213,9 @@ async fn flush(
 async fn complete_pending(store: &PendingStore, keys: &[String], batch_id: &str) {
     match store.complete(keys).await {
         Ok(()) => tracing::info!(stage = "pending.completed", batch_id = %batch_id, count = keys.len()),
-        Err(e) => tracing::warn!(stage = "pending.complete_failed", batch_id = %batch_id, count = keys.len(), error = %e),
+        Err(e) => {
+            tracing::warn!(stage = "pending.complete_failed", batch_id = %batch_id, count = keys.len(), error = %e)
+        }
     }
 }
 

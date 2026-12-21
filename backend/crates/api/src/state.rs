@@ -5,9 +5,12 @@ use std::{
 };
 
 use common::AppConfig;
+use database::{
+    assignment::{self, Visibility},
+    staff::Staff,
+};
 use media::MediaStore;
 use queue::IngestStorage;
-use database::{assignment::{self, Visibility}, staff::Staff};
 use sqlx::PgPool;
 
 use realtime::{Hub, PendingStore, QueueWaker};
@@ -55,13 +58,24 @@ impl AppState {
 
     /// See [`VisibilityCache`].
     pub async fn visibility(&self, staff: &Staff) -> Result<Arc<Visibility>, sqlx::Error> {
-        if let Some((at, v)) = self.visibility.0.lock().unwrap_or_else(|e| e.into_inner()).get(&staff.id)
+        if let Some((at, v)) = self
+            .visibility
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&staff.id)
             && at.elapsed() < VISIBILITY_FOR
         {
             return Ok(v.clone());
         }
         let v = Arc::new(
-            assignment::visibility(&self.pg, staff.id, staff.can(assignment::VIEW_ALL), &self.cfg.mock_channels).await?,
+            assignment::visibility(
+                &self.pg,
+                staff.id,
+                staff.can(assignment::VIEW_ALL),
+                &self.cfg.mock_channels,
+            )
+            .await?,
         );
         let mut map = self.visibility.0.lock().unwrap_or_else(|e| e.into_inner());
         if map.len() > 10_000 {

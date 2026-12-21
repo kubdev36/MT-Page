@@ -10,8 +10,16 @@ pub const RIGHTS: &[(&str, &str, &str)] = &[
     ("Quản lý hội thoại", "conversation.reply", "Trả lời khách hàng"),
     ("Quản lý hội thoại", "conversation.labels", "Gắn/gỡ nhãn hội thoại"),
     ("Quản lý hội thoại", "conversation.notes", "Thêm/xóa ghi chú"),
-    ("Quản lý hội thoại", "conversation.all", "Xem tất cả hội thoại khi bật chia hội thoại"),
-    ("Quản lý hội thoại", "conversation.assign", "Chia và chuyển hội thoại cho nhân viên"),
+    (
+        "Quản lý hội thoại",
+        "conversation.all",
+        "Xem tất cả hội thoại khi bật chia hội thoại",
+    ),
+    (
+        "Quản lý hội thoại",
+        "conversation.assign",
+        "Chia và chuyển hội thoại cho nhân viên",
+    ),
     ("Cài đặt", "settings.labels", "Cài đặt nhãn hội thoại"),
     ("Cài đặt", "settings.quick", "Cài đặt tin nhắn nhanh"),
     ("Cài đặt", "settings.assignment", "Cài đặt chia hội thoại"),
@@ -66,7 +74,10 @@ pub enum Create {
 /// `name` already trimmed.
 /// A new group has no rights: the director ticks them in Phân quyền.
 pub async fn create(pool: &PgPool, name: &str) -> Result<Create, sqlx::Error> {
-    match sqlx::query_scalar!("INSERT INTO permission_groups (name) VALUES ($1) RETURNING id", name).fetch_one(pool).await {
+    match sqlx::query_scalar!("INSERT INTO permission_groups (name) VALUES ($1) RETURNING id", name)
+        .fetch_one(pool)
+        .await
+    {
         Ok(id) => Ok(Create::Created(id)),
         Err(e) if sqlstate(&e).as_deref() == Some("23505") => Ok(Create::NameTaken),
         Err(e) => Err(e),
@@ -92,12 +103,7 @@ async fn kind(pool: &PgPool, id: i64) -> Result<Option<String>, sqlx::Error> {
 }
 
 /// `name` already trimmed.
-pub async fn update(
-    pool: &PgPool,
-    id: i64,
-    name: Option<&str>,
-    active: Option<bool>,
-) -> Result<Change, sqlx::Error> {
+pub async fn update(pool: &PgPool, id: i64, name: Option<&str>, active: Option<bool>) -> Result<Change, sqlx::Error> {
     match kind(pool, id).await?.as_deref() {
         None => return Ok(Change::NotFound),
         Some("custom") => {}
@@ -125,12 +131,9 @@ pub async fn delete(pool: &PgPool, id: i64) -> Result<Change, sqlx::Error> {
         Some("custom") => {}
         Some(_) => return Ok(Change::BuiltIn),
     }
-    match sqlx::query!(
-        "DELETE FROM permission_groups WHERE id = $1 AND kind = 'custom'",
-        id
-    )
-    .execute(pool)
-    .await
+    match sqlx::query!("DELETE FROM permission_groups WHERE id = $1 AND kind = 'custom'", id)
+        .execute(pool)
+        .await
     {
         Ok(r) if r.rows_affected() == 1 => Ok(Change::Done),
         Ok(_) => Ok(Change::NotFound),
@@ -156,9 +159,13 @@ pub async fn set_right(pool: &PgPool, id: i64, key: &str, granted: bool) -> Resu
         .execute(pool)
         .await?;
     } else {
-        sqlx::query!(r#"DELETE FROM permission_group_rights WHERE group_id = $1 AND "right" = $2"#, id, key)
-            .execute(pool)
-            .await?;
+        sqlx::query!(
+            r#"DELETE FROM permission_group_rights WHERE group_id = $1 AND "right" = $2"#,
+            id,
+            key
+        )
+        .execute(pool)
+        .await?;
     }
     Ok(Change::Done)
 }

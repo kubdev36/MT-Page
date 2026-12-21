@@ -27,7 +27,9 @@ pub struct QuickMessage<'a> {
 pub async fn groups(pool: &PgPool) -> Result<Vec<QuickMessageGroupDto>, sqlx::Error> {
     // One snapshot, or a message could belong to a group that is not listed.
     let mut tx = pool.begin().await?;
-    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
     let groups = sqlx::query!(
         r#"SELECT g.id, g.name, g.auto_numbers,
                   ARRAY(SELECT channel_id FROM quick_message_group_channels c WHERE c.group_id = g.id ORDER BY 1) AS "channels!"
@@ -77,14 +79,22 @@ pub async fn groups(pool: &PgPool) -> Result<Vec<QuickMessageGroupDto>, sqlx::Er
 
 pub async fn create_group(pool: &PgPool, name: &str) -> Result<i64, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let id = sqlx::query_scalar!("INSERT INTO quick_message_groups (name) VALUES ($1) RETURNING id", name).fetch_one(&mut *tx).await?;
+    let id = sqlx::query_scalar!("INSERT INTO quick_message_groups (name) VALUES ($1) RETURNING id", name)
+        .fetch_one(&mut *tx)
+        .await?;
     changed(tx).await?;
     Ok(id)
 }
 
 /// Sets the name and all the channels. `false` = no such group.
 /// `auto_numbers`: `None` leaves it as it is.
-pub async fn update_group(pool: &PgPool, id: i64, name: &str, channels: &[String], auto_numbers: Option<bool>) -> Result<bool, sqlx::Error> {
+pub async fn update_group(
+    pool: &PgPool,
+    id: i64,
+    name: &str,
+    channels: &[String],
+    auto_numbers: Option<bool>,
+) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let found = sqlx::query!(
         "UPDATE quick_message_groups SET name = $2, auto_numbers = COALESCE($3, auto_numbers) WHERE id = $1",
@@ -98,9 +108,13 @@ pub async fn update_group(pool: &PgPool, id: i64, name: &str, channels: &[String
     if found == 0 {
         return Ok(false);
     }
-    sqlx::query!("DELETE FROM quick_message_group_channels WHERE group_id = $1 AND channel_id <> ALL($2)", id, channels)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query!(
+        "DELETE FROM quick_message_group_channels WHERE group_id = $1 AND channel_id <> ALL($2)",
+        id,
+        channels
+    )
+    .execute(&mut *tx)
+    .await?;
     // Only those not here yet, so that a channel of another group is a conflict and not silently left out.
     sqlx::query!(
         "INSERT INTO quick_message_group_channels (channel_id, group_id)
@@ -118,15 +132,24 @@ pub async fn update_group(pool: &PgPool, id: i64, name: &str, channels: &[String
 /// With its messages.
 pub async fn delete_group(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let deleted = sqlx::query!("DELETE FROM quick_message_groups WHERE id = $1", id).execute(&mut *tx).await?.rows_affected();
+    let deleted = sqlx::query!("DELETE FROM quick_message_groups WHERE id = $1", id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
     changed(tx).await?;
     Ok(deleted > 0)
 }
 
 /// All or none, in this order, after the messages the group has. `None` = no such group.
-pub async fn create(pool: &PgPool, group_id: i64, messages: &[QuickMessage<'_>]) -> Result<Option<Vec<i64>>, sqlx::Error> {
+pub async fn create(
+    pool: &PgPool,
+    group_id: i64,
+    messages: &[QuickMessage<'_>],
+) -> Result<Option<Vec<i64>>, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let found = sqlx::query_scalar!("SELECT id FROM quick_message_groups WHERE id = $1 FOR UPDATE", group_id).fetch_optional(&mut *tx).await?;
+    let found = sqlx::query_scalar!("SELECT id FROM quick_message_groups WHERE id = $1 FOR UPDATE", group_id)
+        .fetch_optional(&mut *tx)
+        .await?;
     if found.is_none() {
         return Ok(None);
     }
@@ -188,7 +211,10 @@ pub async fn update(pool: &PgPool, id: i64, m: &QuickMessage<'_>) -> Result<bool
 /// Their pictures and files stay: another quick message may have them too, after a copy.
 pub async fn delete(pool: &PgPool, ids: &[i64]) -> Result<u64, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let deleted = sqlx::query!("DELETE FROM quick_messages WHERE id = ANY($1)", ids).execute(&mut *tx).await?.rows_affected();
+    let deleted = sqlx::query!("DELETE FROM quick_messages WHERE id = ANY($1)", ids)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
     changed(tx).await?;
     Ok(deleted)
 }
@@ -196,7 +222,9 @@ pub async fn delete(pool: &PgPool, ids: &[i64]) -> Result<u64, sqlx::Error> {
 /// Copies to another group, after its own messages. A shortcut in use there is left out. `None` = no such group.
 pub async fn copy(pool: &PgPool, ids: &[i64], to_group: i64) -> Result<Option<u64>, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let found = sqlx::query_scalar!("SELECT id FROM quick_message_groups WHERE id = $1 FOR UPDATE", to_group).fetch_optional(&mut *tx).await?;
+    let found = sqlx::query_scalar!("SELECT id FROM quick_message_groups WHERE id = $1 FOR UPDATE", to_group)
+        .fetch_optional(&mut *tx)
+        .await?;
     if found.is_none() {
         return Ok(None);
     }
@@ -220,8 +248,12 @@ pub async fn copy(pool: &PgPool, ids: &[i64], to_group: i64) -> Result<Option<u6
 
 /// Commits, and tells every client to load the quick messages again.
 async fn changed(mut tx: Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
-    let event_id = sqlx::query_scalar!(r#"SELECT 'quick_messages.changed:' || gen_random_uuid() AS "id!""#).fetch_one(&mut *tx).await?;
-    let event = RealtimeEvent::QuickMessagesChanged { event_id: event_id.clone() };
+    let event_id = sqlx::query_scalar!(r#"SELECT 'quick_messages.changed:' || gen_random_uuid() AS "id!""#)
+        .fetch_one(&mut *tx)
+        .await?;
+    let event = RealtimeEvent::QuickMessagesChanged {
+        event_id: event_id.clone(),
+    };
     insert_event(&mut tx, &event_id, "quick_messages.changed", 0, &event).await?;
     tx.commit().await
 }

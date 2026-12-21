@@ -24,15 +24,7 @@ pub async fn run(cfg: &AppConfig, args: &[String]) -> Result<()> {
             };
             let if_missing = args.iter().any(|a| a == "--if-missing");
             let hash = hash_password(&read_password()?)?;
-            match staff::add(
-                &pool,
-                &username,
-                display_name,
-                &hash,
-                GroupRef::BuiltIn(Role::Agent),
-            )
-            .await?
-            {
+            match staff::add(&pool, &username, display_name, &hash, GroupRef::BuiltIn(Role::Agent)).await? {
                 AddStaff::Added(id) => println!("added {username} (id {id})"),
                 AddStaff::UsernameTaken if if_missing => {
                     println!("{username} is already there, left as it is")
@@ -51,10 +43,7 @@ pub async fn run(cfg: &AppConfig, args: &[String]) -> Result<()> {
         }
         (Some(action @ ("lock" | "unlock")), Some(username)) => {
             let username = clean_username(username)?;
-            if staff::set_locked(&pool, &username, action == "lock")
-                .await?
-                .is_none()
-            {
+            if staff::set_locked(&pool, &username, action == "lock").await?.is_none() {
                 bail!("no account {username}");
             }
             println!("{username} {action}ed");
@@ -73,9 +62,7 @@ pub async fn run(cfg: &AppConfig, args: &[String]) -> Result<()> {
         }
         (Some("list"), None) => {
             for s in staff::list(&pool).await? {
-                let seen = s
-                    .last_seen_at
-                    .map_or("never".to_string(), |t| t.to_rfc3339());
+                let seen = s.last_seen_at.map_or("never".to_string(), |t| t.to_rfc3339());
                 println!(
                     "{}\t{}\t{}\t{}\tlast seen {seen}",
                     s.username,

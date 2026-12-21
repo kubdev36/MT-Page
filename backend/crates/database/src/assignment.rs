@@ -10,9 +10,9 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset, TimeZone, Timelike, Utc};
 use contracts::{
-    AssignmentConfigDto, AssignmentEventDto, AssignmentMemberDto, AssignmentSettings, AssignmentSetupDto, AssignmentStatDto,
-    AssignmentStatsDto,
-    AssignmentShiftDto, AssignmentTeamDto, ConversationDto, PersonDto, RealtimeEvent, TeamMemberDto,
+    AssignmentConfigDto, AssignmentEventDto, AssignmentMemberDto, AssignmentSettings, AssignmentSetupDto,
+    AssignmentShiftDto, AssignmentStatDto, AssignmentStatsDto, AssignmentTeamDto, ConversationDto, PersonDto,
+    RealtimeEvent, TeamMemberDto,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -50,20 +50,33 @@ pub fn minute_of_day(now: DateTime<Utc>) -> i32 {
 /// `from > to` wraps past midnight, as the login hours do.
 pub fn in_window(now: DateTime<Utc>, from: i16, to: i16) -> bool {
     let (m, from, to) = (minute_of_day(now), i32::from(from), i32::from(to));
-    if from < to { m >= from && m < to } else { m >= from || m < to }
+    if from < to {
+        m >= from && m < to
+    } else {
+        m >= from || m < to
+    }
 }
 
 /// Shares start again every day (Vietnam time).
 pub fn day_start(now: DateTime<Utc>) -> DateTime<Utc> {
-    let local = now.with_timezone(&vietnam()).date_naive().and_hms_opt(0, 0, 0).expect("midnight");
-    vietnam().from_local_datetime(&local).single().map_or(now, |t| t.with_timezone(&Utc))
+    let local = now
+        .with_timezone(&vietnam())
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .expect("midnight");
+    vietnam()
+        .from_local_datetime(&local)
+        .single()
+        .map_or(now, |t| t.with_timezone(&Utc))
 }
 
 // ---------------------------------------------------------------------------------------------------------
 // Settings
 
 pub async fn settings(pool: &PgPool) -> Result<AssignmentSettings, sqlx::Error> {
-    let raw = sqlx::query_scalar!("SELECT settings FROM assignment_settings").fetch_optional(pool).await?;
+    let raw = sqlx::query_scalar!("SELECT settings FROM assignment_settings")
+        .fetch_optional(pool)
+        .await?;
     Ok(raw.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
 }
 
@@ -81,11 +94,10 @@ pub async fn configs(pool: &PgPool) -> Result<Vec<AssignmentConfigDto>, sqlx::Er
     )
     .fetch_all(pool)
     .await?;
-    let teams = sqlx::query!(
-        "SELECT id, config_id, name, ratio FROM assignment_teams ORDER BY config_id, position, id"
-    )
-    .fetch_all(pool)
-    .await?;
+    let teams =
+        sqlx::query!("SELECT id, config_id, name, ratio FROM assignment_teams ORDER BY config_id, position, id")
+            .fetch_all(pool)
+            .await?;
     let team_members = sqlx::query!(
         "SELECT tm.team_id, tm.staff_id, tm.leader FROM assignment_team_members tm
          JOIN staff s ON s.id = tm.staff_id ORDER BY tm.team_id, s.display_name, s.id"
@@ -122,7 +134,10 @@ pub async fn configs(pool: &PgPool) -> Result<Vec<AssignmentConfigDto>, sqlx::Er
     }
     let mut by_team: HashMap<i64, Vec<TeamMemberDto>> = HashMap::new();
     for m in team_members {
-        by_team.entry(m.team_id).or_default().push(TeamMemberDto { staff_id: m.staff_id, leader: m.leader });
+        by_team.entry(m.team_id).or_default().push(TeamMemberDto {
+            staff_id: m.staff_id,
+            leader: m.leader,
+        });
     }
     let mut team_of: HashMap<i64, Vec<AssignmentTeamDto>> = HashMap::new();
     for t in teams {
@@ -162,7 +177,10 @@ pub async fn configs(pool: &PgPool) -> Result<Vec<AssignmentConfigDto>, sqlx::Er
 }
 
 pub async fn setup(pool: &PgPool) -> Result<AssignmentSetupDto, sqlx::Error> {
-    Ok(AssignmentSetupDto { settings: settings(pool).await?, configs: configs(pool).await? })
+    Ok(AssignmentSetupDto {
+        settings: settings(pool).await?,
+        configs: configs(pool).await?,
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -189,9 +207,15 @@ pub fn check(setup: &AssignmentSetupDto, allowed_channels: &[String]) -> Option<
     if !(1..=100_000).contains(&s.staff.limit) {
         return Some("Số hội thoại tối đa phải từ 1 đến 100000.".into());
     }
-    if ![s.staff.away_minutes, s.staff.transfer_minutes, s.shift.away_minutes, s.shift.transfer_minutes, s.manual.return_minutes]
-        .into_iter()
-        .all(minutes)
+    if ![
+        s.staff.away_minutes,
+        s.staff.transfer_minutes,
+        s.shift.away_minutes,
+        s.shift.transfer_minutes,
+        s.manual.return_minutes,
+    ]
+    .into_iter()
+    .all(minutes)
     {
         return Some("Số phút phải từ 1 đến 7 ngày.".into());
     }
@@ -217,7 +241,9 @@ pub fn check(setup: &AssignmentSetupDto, allowed_channels: &[String]) -> Option<
                 return Some(format!("Không có page {ch}."));
             }
             if let Some(other) = taken.insert((c.mode.as_str(), ch.as_str()), name) {
-                return Some(format!("Page {ch} đã nằm trong cấu hình \"{other}\": một page chỉ được nằm trong một cấu hình."));
+                return Some(format!(
+                    "Page {ch} đã nằm trong cấu hình \"{other}\": một page chỉ được nằm trong một cấu hình."
+                ));
             }
         }
         let mut seen = HashSet::new();
@@ -232,10 +258,16 @@ pub fn check(setup: &AssignmentSetupDto, allowed_channels: &[String]) -> Option<
         if c.mode == "shift" {
             let listed: Vec<i64> = c.members.iter().filter(|m| m.member).map(|m| m.staff_id).collect();
             if listed.len() > crate::shifts::MAX_STAFF {
-                return Some(format!("Danh sách nhận hội thoại có tối đa {} nhân viên.", crate::shifts::MAX_STAFF));
+                return Some(format!(
+                    "Danh sách nhận hội thoại có tối đa {} nhân viên.",
+                    crate::shifts::MAX_STAFF
+                ));
             }
             if c.members.iter().any(|m| m.days_off.len() > crate::shifts::MAX_DAYS_OFF) {
-                return Some(format!("Mỗi nhân viên có tối đa {} ngày nghỉ.", crate::shifts::MAX_DAYS_OFF));
+                return Some(format!(
+                    "Mỗi nhân viên có tối đa {} ngày nghỉ.",
+                    crate::shifts::MAX_DAYS_OFF
+                ));
             }
             if let Some(why) = crate::shifts::check(&c.shifts, &listed) {
                 return Some(why);
@@ -267,19 +299,31 @@ pub async fn save(pool: &PgPool, setup: &AssignmentSetupDto, allowed_channels: &
     }
     let mut tx = pool.begin().await?;
     // One save at a time.
-    sqlx::query!("SELECT id FROM assignment_settings FOR UPDATE").fetch_optional(&mut *tx).await?;
-    let settings = serde_json::to_value(&setup.settings).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
-    sqlx::query!("UPDATE assignment_settings SET settings = $1, updated_at = now()", settings)
-        .execute(&mut *tx)
+    sqlx::query!("SELECT id FROM assignment_settings FOR UPDATE")
+        .fetch_optional(&mut *tx)
         .await?;
+    let settings = serde_json::to_value(&setup.settings).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    sqlx::query!(
+        "UPDATE assignment_settings SET settings = $1, updated_at = now()",
+        settings
+    )
+    .execute(&mut *tx)
+    .await?;
 
-    let existing: HashSet<i64> =
-        sqlx::query_scalar!("SELECT id FROM assignment_configs").fetch_all(&mut *tx).await?.into_iter().collect();
+    let existing: HashSet<i64> = sqlx::query_scalar!("SELECT id FROM assignment_configs")
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .collect();
     let kept: Vec<i64> = setup.configs.iter().filter_map(|c| c.id).collect();
     if kept.iter().any(|id| !existing.contains(id)) {
-        return Ok(Save::Invalid("Một cấu hình vừa bị người khác xóa. Hãy tải lại trang.".into()));
+        return Ok(Save::Invalid(
+            "Một cấu hình vừa bị người khác xóa. Hãy tải lại trang.".into(),
+        ));
     }
-    sqlx::query!("DELETE FROM assignment_configs WHERE NOT (id = ANY($1))", &kept).execute(&mut *tx).await?;
+    sqlx::query!("DELETE FROM assignment_configs WHERE NOT (id = ANY($1))", &kept)
+        .execute(&mut *tx)
+        .await?;
 
     for (position, c) in setup.configs.iter().enumerate() {
         let position = position as i32;
@@ -325,8 +369,16 @@ pub async fn save(pool: &PgPool, setup: &AssignmentSetupDto, allowed_channels: &
         save_shifts(&mut tx, id, c).await?;
     }
     let event_id = format!("assignment.changed:{}", ulid_like());
-    insert_event(&mut tx, &event_id, "assignment.changed", 0, &RealtimeEvent::AssignmentChanged { event_id: event_id.clone() })
-        .await?;
+    insert_event(
+        &mut tx,
+        &event_id,
+        "assignment.changed",
+        0,
+        &RealtimeEvent::AssignmentChanged {
+            event_id: event_id.clone(),
+        },
+    )
+    .await?;
     tx.commit().await?;
     Ok(Save::Saved)
 }
@@ -349,10 +401,11 @@ async fn save_members(
     .into_iter()
     .map(|r| (r.staff_id, (r.member, r.paused, r.since)))
     .collect();
-    sqlx::query!("DELETE FROM assignment_members WHERE config_id = $1", config_id).execute(&mut **tx).await?;
+    sqlx::query!("DELETE FROM assignment_members WHERE config_id = $1", config_id)
+        .execute(&mut **tx)
+        .await?;
     let now = Utc::now();
-    let rows: Vec<&AssignmentMemberDto> =
-        c.members.iter().filter(|m| m.member || m.leader).collect();
+    let rows: Vec<&AssignmentMemberDto> = c.members.iter().filter(|m| m.member || m.leader).collect();
     let since: Vec<DateTime<Utc>> = rows
         .iter()
         .map(|m| match old.get(&m.staff_id) {
@@ -383,7 +436,9 @@ async fn save_members(
     match inserted {
         Ok(_) => {}
         Err(e) if sqlstate(&e).as_deref() == Some("23503") => {
-            return Ok(Some("Một nhân viên trong danh sách vừa bị xóa. Hãy tải lại trang.".into()));
+            return Ok(Some(
+                "Một nhân viên trong danh sách vừa bị xóa. Hãy tải lại trang.".into(),
+            ));
         }
         Err(e) => return Err(e),
     }
@@ -406,8 +461,14 @@ async fn save_members(
 
 /// The shifts of a configuration of Chia theo ca, replaced. Its staff are checked to be in its list ([`check`]),
 /// which was just saved.
-async fn save_shifts(tx: &mut Transaction<'_, Postgres>, config_id: i64, c: &AssignmentConfigDto) -> Result<(), sqlx::Error> {
-    sqlx::query!("DELETE FROM assignment_shifts WHERE config_id = $1", config_id).execute(&mut **tx).await?;
+async fn save_shifts(
+    tx: &mut Transaction<'_, Postgres>,
+    config_id: i64,
+    c: &AssignmentConfigDto,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("DELETE FROM assignment_shifts WHERE config_id = $1", config_id)
+        .execute(&mut **tx)
+        .await?;
     if c.mode != "shift" {
         return Ok(());
     }
@@ -443,9 +504,13 @@ async fn save_teams(
     c: &AssignmentConfigDto,
 ) -> Result<Option<String>, sqlx::Error> {
     let kept: Vec<i64> = c.teams.iter().filter_map(|t| t.id).collect();
-    sqlx::query!("DELETE FROM assignment_teams WHERE config_id = $1 AND NOT (id = ANY($2))", config_id, &kept)
-        .execute(&mut **tx)
-        .await?;
+    sqlx::query!(
+        "DELETE FROM assignment_teams WHERE config_id = $1 AND NOT (id = ANY($2))",
+        config_id,
+        &kept
+    )
+    .execute(&mut **tx)
+    .await?;
     for (position, t) in c.teams.iter().enumerate() {
         let position = position as i32;
         let id = match t.id {
@@ -465,19 +530,19 @@ async fn save_teams(
                 }
                 id
             }
-            None => {
-                sqlx::query_scalar!(
-                    "INSERT INTO assignment_teams (config_id, name, ratio, position) VALUES ($1, $2, $3, $4) RETURNING id",
-                    config_id,
-                    t.name.trim(),
-                    t.ratio,
-                    position,
-                )
-                .fetch_one(&mut **tx)
-                .await?
-            }
+            None => sqlx::query_scalar!(
+                "INSERT INTO assignment_teams (config_id, name, ratio, position) VALUES ($1, $2, $3, $4) RETURNING id",
+                config_id,
+                t.name.trim(),
+                t.ratio,
+                position,
+            )
+            .fetch_one(&mut **tx)
+            .await?,
         };
-        sqlx::query!("DELETE FROM assignment_team_members WHERE team_id = $1", id).execute(&mut **tx).await?;
+        sqlx::query!("DELETE FROM assignment_team_members WHERE team_id = $1", id)
+            .execute(&mut **tx)
+            .await?;
         let staff: Vec<i64> = t.members.iter().map(|m| m.staff_id).collect();
         let leader: Vec<bool> = t.members.iter().map(|m| m.leader).collect();
         let inserted = sqlx::query!(
@@ -515,7 +580,12 @@ pub struct Visibility {
 
 impl Visibility {
     pub fn everything(staff_id: i64) -> Self {
-        Self { all: true, channels: Vec::new(), staff_id, teams: Vec::new() }
+        Self {
+            all: true,
+            channels: Vec::new(),
+            staff_id,
+            teams: Vec::new(),
+        }
     }
 
     pub fn sees(&self, channel: &str, assignee: Option<i64>, team: Option<i64>) -> bool {
@@ -531,7 +601,11 @@ impl Visibility {
 
     /// The channels of `scope` seen whole.
     pub fn whole(&self, scope: &[String]) -> Vec<String> {
-        scope.iter().filter(|c| self.all || self.channels.contains(c)).cloned().collect()
+        scope
+            .iter()
+            .filter(|c| self.all || self.channels.contains(c))
+            .cloned()
+            .collect()
     }
 }
 
@@ -553,10 +627,15 @@ pub fn visibility_with(
         configured.extend(c.channels.iter().map(String::as_str));
         let whole = match s.mode.as_str() {
             "team" => {
-                let mine: Vec<&AssignmentTeamDto> =
-                    c.teams.iter().filter(|t| t.members.iter().any(|m| m.staff_id == staff_id)).collect();
+                let mine: Vec<&AssignmentTeamDto> = c
+                    .teams
+                    .iter()
+                    .filter(|t| t.members.iter().any(|m| m.staff_id == staff_id))
+                    .collect();
                 teams.extend(mine.iter().filter_map(|t| t.id));
-                let leader = mine.iter().any(|t| t.members.iter().any(|m| m.staff_id == staff_id && m.leader));
+                let leader = mine
+                    .iter()
+                    .any(|t| t.members.iter().any(|m| m.staff_id == staff_id && m.leader));
                 leader || (mine.is_empty() && s.team.outsiders_see_all)
             }
             mode => {
@@ -582,11 +661,21 @@ pub fn visibility_with(
         _ => true,
     };
     if unconfigured {
-        channels.extend(all_channels.iter().filter(|c| !configured.contains(c.as_str())).cloned());
+        channels.extend(
+            all_channels
+                .iter()
+                .filter(|c| !configured.contains(c.as_str()))
+                .cloned(),
+        );
     }
     channels.sort();
     channels.dedup();
-    Visibility { all: false, channels, staff_id, teams }
+    Visibility {
+        all: false,
+        channels,
+        staff_id,
+        teams,
+    }
 }
 
 pub async fn visibility(
@@ -599,19 +688,34 @@ pub async fn visibility(
     if !s.enabled || view_all {
         return Ok(Visibility::everything(staff_id));
     }
-    Ok(visibility_with(&s, &configs(pool).await?, staff_id, view_all, all_channels))
+    Ok(visibility_with(
+        &s,
+        &configs(pool).await?,
+        staff_id,
+        view_all,
+        all_channels,
+    ))
 }
 
 /// Channel and owner of a stored conversation.
-pub async fn owner(pool: &PgPool, conversation_id: i64) -> Result<Option<(String, Option<i64>, Option<i64>)>, sqlx::Error> {
-    Ok(sqlx::query!("SELECT channel_id, assignee_id, team_id FROM conversations WHERE id = $1", conversation_id)
-        .fetch_optional(pool)
-        .await?
-        .map(|r| (r.channel_id, r.assignee_id, r.team_id)))
+pub async fn owner(
+    pool: &PgPool,
+    conversation_id: i64,
+) -> Result<Option<(String, Option<i64>, Option<i64>)>, sqlx::Error> {
+    Ok(sqlx::query!(
+        "SELECT channel_id, assignee_id, team_id FROM conversations WHERE id = $1",
+        conversation_id
+    )
+    .fetch_optional(pool)
+    .await?
+    .map(|r| (r.channel_id, r.assignee_id, r.team_id)))
 }
 
 /// [`owner`] of the conversation a message is in.
-pub async fn message_owner(pool: &PgPool, message_id: i64) -> Result<Option<(String, Option<i64>, Option<i64>)>, sqlx::Error> {
+pub async fn message_owner(
+    pool: &PgPool,
+    message_id: i64,
+) -> Result<Option<(String, Option<i64>, Option<i64>)>, sqlx::Error> {
     Ok(sqlx::query!(
         "SELECT c.channel_id, c.assignee_id, c.team_id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = $1",
         message_id
@@ -623,7 +727,10 @@ pub async fn message_owner(pool: &PgPool, message_id: i64) -> Result<Option<(Str
 
 /// [`owner`] of the conversation a stored file is in, through its message or its note. `None` for a file of a
 /// quick message, one uploaded and not sent yet, or an unknown id.
-pub async fn media_owner(pool: &PgPool, media_id: &str) -> Result<Option<(String, Option<i64>, Option<i64>)>, sqlx::Error> {
+pub async fn media_owner(
+    pool: &PgPool,
+    media_id: &str,
+) -> Result<Option<(String, Option<i64>, Option<i64>)>, sqlx::Error> {
     Ok(sqlx::query!(
         r#"SELECT c.channel_id AS "channel_id!", c.assignee_id AS "assignee_id?", c.team_id AS "team_id?"
            FROM media md
@@ -664,17 +771,27 @@ pub fn power_with(
     if !s.enabled {
         return Power::Nothing;
     }
-    let Some(c) = configs.iter().find(|c| c.mode == s.mode && c.channels.iter().any(|ch| ch == channel)) else {
+    let Some(c) = configs
+        .iter()
+        .find(|c| c.mode == s.mode && c.channels.iter().any(|ch| ch == channel))
+    else {
         return Power::Nothing;
     };
     let leader = match s.mode.as_str() {
-        "team" => c.teams.iter().any(|t| t.members.iter().any(|m| m.staff_id == staff_id && m.leader)),
+        "team" => c
+            .teams
+            .iter()
+            .any(|t| t.members.iter().any(|m| m.staff_id == staff_id && m.leader)),
         _ => c.members.iter().any(|m| m.staff_id == staff_id && m.leader),
     };
     if leader {
         return Power::Any;
     }
-    if matches!(s.mode.as_str(), "staff" | "shift") && c.transfer_enabled && assignee == Some(staff_id) && c.transfer_staff.contains(&staff_id) {
+    if matches!(s.mode.as_str(), "staff" | "shift")
+        && c.transfer_enabled
+        && assignee == Some(staff_id)
+        && c.transfer_staff.contains(&staff_id)
+    {
         return Power::Transfer(c.transfer_staff.iter().copied().filter(|&id| id != staff_id).collect());
     }
     Power::Nothing
@@ -707,17 +824,23 @@ pub async fn assign(
 ) -> Result<Assign, sqlx::Error> {
     let mut tx = pool.begin().await?;
     if let Some(id) = to_staff {
-        let ok = sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM staff WHERE id = $1 AND locked_at IS NULL) AS "ok!""#, id)
-            .fetch_one(&mut *tx)
-            .await?;
+        let ok = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM staff WHERE id = $1 AND locked_at IS NULL) AS "ok!""#,
+            id
+        )
+        .fetch_one(&mut *tx)
+        .await?;
         if !ok {
             return Ok(Assign::NoTarget);
         }
     }
     if let Some(id) = to_team {
-        let ok = sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM assignment_teams WHERE id = $1) AS "ok!""#, id)
-            .fetch_one(&mut *tx)
-            .await?;
+        let ok = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM assignment_teams WHERE id = $1) AS "ok!""#,
+            id
+        )
+        .fetch_one(&mut *tx)
+        .await?;
         if !ok {
             return Ok(Assign::NoTarget);
         }
@@ -730,14 +853,27 @@ pub async fn assign(
     )
     .fetch_optional(&mut *tx)
     .await?;
-    match apply(&mut tx, conversation_id, version, to_staff, to_team, Some(by), reason, config).await? {
+    match apply(
+        &mut tx,
+        conversation_id,
+        version,
+        to_staff,
+        to_team,
+        Some(by),
+        reason,
+        config,
+    )
+    .await?
+    {
         Applied::Done(c) => {
             tx.commit().await?;
             Ok(Assign::Done(*c))
         }
         Applied::Stale => {
             drop(tx);
-            let now = select_conversations!(" WHERE c.id = $1", conversation_id).fetch_optional(pool).await?;
+            let now = select_conversations!(" WHERE c.id = $1", conversation_id)
+                .fetch_optional(pool)
+                .await?;
             Ok(now.map_or(Assign::NotFound, |c| Assign::Stale(c.into())))
         }
         Applied::NotFound => Ok(Assign::NotFound),
@@ -799,7 +935,10 @@ async fn apply(
     .execute(&mut **tx)
     .await?;
     let conversation = ConversationDto::from(row);
-    let event_id = format!("conversation.assignment:{}:{}", conversation.id, conversation.assignment_version);
+    let event_id = format!(
+        "conversation.assignment:{}:{}",
+        conversation.id, conversation.assignment_version
+    );
     let event = RealtimeEvent::ConversationAssignment {
         event_id: event_id.clone(),
         channel_id: conversation.channel_id.clone(),
@@ -812,7 +951,10 @@ async fn apply(
 }
 
 pub async fn conversation(pool: &PgPool, conversation_id: i64) -> Result<Option<ConversationDto>, sqlx::Error> {
-    Ok(select_conversations!(" WHERE c.id = $1", conversation_id).fetch_optional(pool).await?.map(Into::into))
+    Ok(select_conversations!(" WHERE c.id = $1", conversation_id)
+        .fetch_optional(pool)
+        .await?
+        .map(Into::into))
 }
 
 /// "Chia hội thoại" on several conversations at once. `to` empty = "Chia theo tỉ lệ đã cài đặt": each by the
@@ -849,9 +991,19 @@ pub async fn split(
         };
         let (target, reason, config) = if to.is_empty() {
             // By the ratios of Chia theo ca while it is in use, else of Chia theo nhân viên.
-            let (ratio_mode, mode_name) = if s.mode == "shift" { ("shift", "Chia theo ca") } else { ("staff", "Chia theo nhân viên") };
-            let Some(cfg) = cfgs.iter().find(|x| x.mode == ratio_mode && x.channels.contains(&c.channel_id)) else {
-                out.push((id, Err(format!("Page của hội thoại chưa nằm trong cấu hình {mode_name} nào."))));
+            let (ratio_mode, mode_name) = if s.mode == "shift" {
+                ("shift", "Chia theo ca")
+            } else {
+                ("staff", "Chia theo nhân viên")
+            };
+            let Some(cfg) = cfgs
+                .iter()
+                .find(|x| x.mode == ratio_mode && x.channels.contains(&c.channel_id))
+            else {
+                out.push((
+                    id,
+                    Err(format!("Page của hội thoại chưa nằm trong cấu hình {mode_name} nào.")),
+                ));
                 continue;
             };
             let cfg_id = cfg.id.unwrap_or_default();
@@ -870,18 +1022,33 @@ pub async fn split(
                 )
                 .fetch_all(pool)
                 .await?;
-                slot.insert(rows.into_iter().map(|r| Candidate { staff_id: r.staff_id, ratio: r.ratio, got: r.got, load: 0 }).collect());
+                slot.insert(
+                    rows.into_iter()
+                        .map(|r| Candidate {
+                            staff_id: r.staff_id,
+                            ratio: r.ratio,
+                            got: r.got,
+                            load: 0,
+                        })
+                        .collect(),
+                );
             }
             let list = &shares[&cfg_id];
             match pick(list, c.assignee_id, None) {
                 Some(k) => (list[k].staff_id, "auto", Some(cfg_id)),
                 None => {
-                    out.push((id, Err("Không có nhân viên nào nhận hội thoại trong cấu hình.".to_string())));
+                    out.push((
+                        id,
+                        Err("Không có nhân viên nào nhận hội thoại trong cấu hình.".to_string()),
+                    ));
                     continue;
                 }
             }
         } else {
-            let config = cfgs.iter().find(|x| x.mode == s.mode && x.channels.contains(&c.channel_id)).and_then(|x| x.id);
+            let config = cfgs
+                .iter()
+                .find(|x| x.mode == s.mode && x.channels.contains(&c.channel_id))
+                .and_then(|x| x.id);
             (to[i % to.len()], "manual", config)
         };
         if c.assignee_id == Some(target) && c.team_id.is_none() {
@@ -889,7 +1056,18 @@ pub async fn split(
             continue;
         }
         let mut tx = pool.begin().await?;
-        match apply(&mut tx, id, c.assignment_version, Some(target), None, Some(by), reason, config).await? {
+        match apply(
+            &mut tx,
+            id,
+            c.assignment_version,
+            Some(target),
+            None,
+            Some(by),
+            reason,
+            config,
+        )
+        .await?
+        {
             Applied::Done(now) => {
                 tx.commit().await?;
                 if let Some(list) = config.and_then(|k| shares.get_mut(&k))
@@ -950,7 +1128,9 @@ pub fn stats_scope_with(
     let in_use: Vec<&AssignmentConfigDto> = configs.iter().filter(|c| c.mode == s.mode).collect();
     let led = |c: &&AssignmentConfigDto| {
         c.members.iter().any(|m| m.staff_id == staff_id && m.leader)
-            || c.teams.iter().any(|t| t.members.iter().any(|m| m.staff_id == staff_id && m.leader))
+            || c.teams
+                .iter()
+                .any(|t| t.members.iter().any(|m| m.staff_id == staff_id && m.leader))
     };
     let shown: Vec<&AssignmentConfigDto> = if can_assign {
         in_use
@@ -962,7 +1142,10 @@ pub fn stats_scope_with(
     if !can_assign && shown.is_empty() {
         return None;
     }
-    let mut staff: Vec<i64> = shown.iter().flat_map(|c| c.members.iter().filter(|m| m.member).map(|m| m.staff_id)).collect();
+    let mut staff: Vec<i64> = shown
+        .iter()
+        .flat_map(|c| c.members.iter().filter(|m| m.member).map(|m| m.staff_id))
+        .collect();
     staff.sort_unstable();
     staff.dedup();
     let teams = shown.iter().flat_map(|c| c.teams.iter().filter_map(|t| t.id)).collect();
@@ -976,12 +1159,20 @@ pub fn stats_scope_with(
 }
 
 pub async fn stats_scope(pool: &PgPool, staff_id: i64, can_assign: bool) -> Result<Option<StatsScope>, sqlx::Error> {
-    Ok(stats_scope_with(&settings(pool).await?, &configs(pool).await?, staff_id, can_assign))
+    Ok(stats_scope_with(
+        &settings(pool).await?,
+        &configs(pool).await?,
+        staff_id,
+        can_assign,
+    ))
 }
 
 /// Start of a day, Vietnam time.
 pub fn vietnam_day(d: chrono::NaiveDate) -> DateTime<Utc> {
-    vietnam().from_local_datetime(&d.and_time(chrono::NaiveTime::MIN)).single().map_or_else(Utc::now, |t| t.with_timezone(&Utc))
+    vietnam()
+        .from_local_datetime(&d.and_time(chrono::NaiveTime::MIN))
+        .single()
+        .map_or_else(Utc::now, |t| t.with_timezone(&Utc))
 }
 
 /// Báo cáo > Lịch sử nhận / chuyển hội thoại and Theo dõi nhân viên, by person and by team (see
@@ -1124,7 +1315,14 @@ pub async fn stats(
     )
     .fetch_one(pool)
     .await?;
-    Ok(AssignmentStatsDto { from, to, new_customers: customers.new, old_customers: customers.old, staff, teams })
+    Ok(AssignmentStatsDto {
+        from,
+        to,
+        new_customers: customers.new,
+        old_customers: customers.old,
+        staff,
+        teams,
+    })
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1147,20 +1345,26 @@ pub async fn report_presence(pool: &PgPool, staff_id: i64, active: bool) -> Resu
 
 /// Signed out: no longer online at once.
 pub async fn offline(pool: &PgPool, staff_id: i64) -> Result<(), sqlx::Error> {
-    sqlx::query!("UPDATE staff SET online_until = NULL WHERE id = $1", staff_id).execute(pool).await?;
+    sqlx::query!("UPDATE staff SET online_until = NULL WHERE id = $1", staff_id)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
 pub async fn set_receiving(pool: &PgPool, staff_id: i64, receiving: bool) -> Result<(), sqlx::Error> {
-    sqlx::query!("UPDATE staff SET receiving = $2 WHERE id = $1", staff_id, receiving).execute(pool).await?;
+    sqlx::query!("UPDATE staff SET receiving = $2 WHERE id = $1", staff_id, receiving)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
 pub async fn receiving(pool: &PgPool, staff_id: i64) -> Result<bool, sqlx::Error> {
-    Ok(sqlx::query_scalar!("SELECT receiving FROM staff WHERE id = $1", staff_id)
-        .fetch_optional(pool)
-        .await?
-        .unwrap_or(false))
+    Ok(
+        sqlx::query_scalar!("SELECT receiving FROM staff WHERE id = $1", staff_id)
+            .fetch_optional(pool)
+            .await?
+            .unwrap_or(false),
+    )
 }
 
 /// Every account, by name. `away_minutes`: without using the inbox this long, someone is no longer online.
@@ -1190,9 +1394,12 @@ pub async fn sweep(pool: &PgPool) -> Result<usize, sqlx::Error> {
     if s.mode != "manual" && s.hours.enabled && !in_window(Utc::now(), s.hours.from, s.hours.to) {
         return Ok(0);
     }
-    let ids = sqlx::query_scalar!("SELECT id FROM assignment_configs WHERE mode = $1 ORDER BY position, id", s.mode)
-        .fetch_all(pool)
-        .await?;
+    let ids = sqlx::query_scalar!(
+        "SELECT id FROM assignment_configs WHERE mode = $1 ORDER BY position, id",
+        s.mode
+    )
+    .fetch_all(pool)
+    .await?;
     let mut changed = 0;
     for id in ids {
         changed += sweep_config(pool, &s, id).await?;
@@ -1203,9 +1410,13 @@ pub async fn sweep(pool: &PgPool) -> Result<usize, sqlx::Error> {
 /// One configuration, with these settings. Skipped (0) while another worker is on it.
 pub async fn sweep_config(pool: &PgPool, s: &AssignmentSettings, config_id: i64) -> Result<usize, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let locked = sqlx::query_scalar!(r#"SELECT pg_try_advisory_xact_lock($1, $2::int8::int4) AS "ok!""#, LOCK_SPACE, config_id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let locked = sqlx::query_scalar!(
+        r#"SELECT pg_try_advisory_xact_lock($1, $2::int8::int4) AS "ok!""#,
+        LOCK_SPACE,
+        config_id
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     if !locked {
         return Ok(0);
     }
@@ -1308,7 +1519,10 @@ impl<'a> Rules<'a> {
 }
 
 /// The shifts of a configuration, with their staff.
-async fn config_shifts(tx: &mut Transaction<'_, Postgres>, config_id: i64) -> Result<Vec<AssignmentShiftDto>, sqlx::Error> {
+async fn config_shifts(
+    tx: &mut Transaction<'_, Postgres>,
+    config_id: i64,
+) -> Result<Vec<AssignmentShiftDto>, sqlx::Error> {
     let rows = sqlx::query!(
         r#"SELECT s.id, s.name, s.weekdays, s.from_min, s.to_min,
                   COALESCE(array_agg(sm.staff_id) FILTER (WHERE sm.staff_id IS NOT NULL), '{}') AS "staff!"
@@ -1320,7 +1534,14 @@ async fn config_shifts(tx: &mut Transaction<'_, Postgres>, config_id: i64) -> Re
     .await?;
     Ok(rows
         .into_iter()
-        .map(|r| AssignmentShiftDto { id: Some(r.id), name: r.name, weekdays: r.weekdays, from: r.from_min, to: r.to_min, staff: r.staff })
+        .map(|r| AssignmentShiftDto {
+            id: Some(r.id),
+            name: r.name,
+            weekdays: r.weekdays,
+            from: r.from_min,
+            to: r.to_min,
+            staff: r.staff,
+        })
         .collect())
 }
 
@@ -1355,13 +1576,26 @@ async fn staff_split(
     .await?;
 
     // Chia theo ca: who is in a shift now.
-    let shifts = if st.by_shift { config_shifts(tx, config_id).await? } else { Vec::new() };
+    let shifts = if st.by_shift {
+        config_shifts(tx, config_id).await?
+    } else {
+        Vec::new()
+    };
     let now = Utc::now();
-    let on_shift: Vec<bool> =
-        members.iter().map(|m| !st.by_shift || crate::shifts::on_shift(now, &shifts, m.staff_id, &m.days_off)).collect();
+    let on_shift: Vec<bool> = members
+        .iter()
+        .map(|m| !st.by_shift || crate::shifts::on_shift(now, &shifts, m.staff_id, &m.days_off))
+        .collect();
     // Can work now: account open, in its login hours and (if they choose) receiving.
-    let base: Vec<bool> = members.iter().map(|m| m.unlocked && m.in_hours && (!st.self_status || m.receiving)).collect();
-    let nobody_online = !members.iter().zip(&base).zip(&on_shift).any(|((m, b), on)| *b && *on && m.online);
+    let base: Vec<bool> = members
+        .iter()
+        .map(|m| m.unlocked && m.in_hours && (!st.self_status || m.receiving))
+        .collect();
+    let nobody_online = !members
+        .iter()
+        .zip(&base)
+        .zip(&on_shift)
+        .any(|((m, b), on)| *b && *on && m.online);
     let present: Vec<bool> = members
         .iter()
         .zip(&base)
@@ -1377,12 +1611,22 @@ async fn staff_split(
         .filter(|((_, p), on)| !**p && **on)
         .map(|((m, _), _)| m.staff_id)
         .collect();
-    let staying: HashSet<i64> = members.iter().zip(&present).filter(|(_, p)| **p).map(|(m, _)| m.staff_id).collect();
+    let staying: HashSet<i64> = members
+        .iter()
+        .zip(&present)
+        .filter(|(_, p)| **p)
+        .map(|(m, _)| m.staff_id)
+        .collect();
     let mut candidates: Vec<Candidate> = members
         .iter()
         .zip(&present)
         .filter(|(m, p)| **p && !m.paused && m.ratio > 0)
-        .map(|(m, _)| Candidate { staff_id: m.staff_id, ratio: m.ratio, got: m.got, load: m.load })
+        .map(|(m, _)| Candidate {
+            staff_id: m.staff_id,
+            ratio: m.ratio,
+            got: m.got,
+            load: m.load,
+        })
         .collect();
     let limit = st.limit;
 
@@ -1417,9 +1661,15 @@ async fn staff_split(
                 Some(p) => (Some(p), "returning"),
                 None => (pick(&candidates, None, limit).map(|i| candidates[i].staff_id), "auto"),
             },
-            Some(a) if gone.contains(&a) => (pick(&candidates, Some(a), limit).map(|i| candidates[i].staff_id), "auto"),
+            Some(a) if gone.contains(&a) => (
+                pick(&candidates, Some(a), limit).map(|i| candidates[i].staff_id),
+                "auto",
+            ),
             // Held by someone still there, but not answered in time.
-            Some(a) => (pick(&candidates, Some(a), limit).map(|i| candidates[i].staff_id), "reclaim"),
+            Some(a) => (
+                pick(&candidates, Some(a), limit).map(|i| candidates[i].staff_id),
+                "reclaim",
+            ),
         };
         let Some(to) = to else { continue };
         if let Applied::Done(_) = apply(tx, w.id, w.version, Some(to), None, None, reason, Some(config_id)).await? {
@@ -1433,7 +1683,11 @@ async fn staff_split(
     Ok(changed)
 }
 
-async fn team_split(tx: &mut Transaction<'_, Postgres>, config_id: i64, channels: &[String]) -> Result<usize, sqlx::Error> {
+async fn team_split(
+    tx: &mut Transaction<'_, Postgres>,
+    config_id: i64,
+    channels: &[String],
+) -> Result<usize, sqlx::Error> {
     let since = day_start(Utc::now());
     let teams = sqlx::query!(
         r#"SELECT t.id, COALESCE(t.ratio, 0)::int8 AS "ratio!",
@@ -1447,8 +1701,15 @@ async fn team_split(tx: &mut Transaction<'_, Postgres>, config_id: i64, channels
     .fetch_all(&mut **tx)
     .await?;
     // Same choice as for staff, with team ids.
-    let mut candidates: Vec<Candidate> =
-        teams.iter().map(|t| Candidate { staff_id: t.id, ratio: t.ratio, got: t.got, load: 0 }).collect();
+    let mut candidates: Vec<Candidate> = teams
+        .iter()
+        .map(|t| Candidate {
+            staff_id: t.id,
+            ratio: t.ratio,
+            got: t.got,
+            load: 0,
+        })
+        .collect();
     let open: HashSet<i64> = teams.iter().filter(|t| t.ratio > 0).map(|t| t.id).collect();
     let waiting = sqlx::query!(
         r#"SELECT c.id, c.assignment_version AS version,
@@ -1519,7 +1780,12 @@ mod tests {
     use super::*;
 
     fn cand(id: i64, ratio: i64) -> Candidate {
-        Candidate { staff_id: id, ratio, got: 0, load: 0 }
+        Candidate {
+            staff_id: id,
+            ratio,
+            got: 0,
+            load: 0,
+        }
     }
 
     #[test]
@@ -1547,7 +1813,11 @@ mod tests {
     #[test]
     fn window_wraps_midnight() {
         let at = |h: u32, m: u32| {
-            vietnam().with_ymd_and_hms(2026, 12, 18, h, m, 0).single().unwrap().with_timezone(&Utc)
+            vietnam()
+                .with_ymd_and_hms(2026, 12, 18, h, m, 0)
+                .single()
+                .unwrap()
+                .with_timezone(&Utc)
         };
         assert!(in_window(at(7, 0), 7 * 60, 23 * 60 + 55));
         assert!(!in_window(at(23, 55), 7 * 60, 23 * 60 + 55));
@@ -1557,8 +1827,20 @@ mod tests {
     }
 
     fn setup(mode: &str) -> (AssignmentSettings, Vec<AssignmentConfigDto>) {
-        let s = AssignmentSettings { enabled: true, mode: mode.into(), ..Default::default() };
-        let member = |id, leader| AssignmentMemberDto { staff_id: id, member: true, leader, ratio: Some(1), paused: false, since: None, days_off: Vec::new() };
+        let s = AssignmentSettings {
+            enabled: true,
+            mode: mode.into(),
+            ..Default::default()
+        };
+        let member = |id, leader| AssignmentMemberDto {
+            staff_id: id,
+            member: true,
+            leader,
+            ratio: Some(1),
+            paused: false,
+            since: None,
+            days_off: Vec::new(),
+        };
         let configs = vec![AssignmentConfigDto {
             id: Some(1),
             mode: mode.into(),
@@ -1571,7 +1853,16 @@ mod tests {
                 id: Some(5),
                 name: "T".into(),
                 ratio: Some(1),
-                members: vec![TeamMemberDto { staff_id: 10, leader: false }, TeamMemberDto { staff_id: 12, leader: true }],
+                members: vec![
+                    TeamMemberDto {
+                        staff_id: 10,
+                        leader: false,
+                    },
+                    TeamMemberDto {
+                        staff_id: 12,
+                        leader: true,
+                    },
+                ],
             }],
             shifts: Vec::new(),
         }];
@@ -1600,7 +1891,10 @@ mod tests {
 
         let (s, configs) = setup("team");
         let v = visibility_with(&s, &configs, 10, false, &all);
-        assert_eq!((v.channels.as_slice(), v.teams.as_slice()), (&[] as &[String], &[5i64][..]));
+        assert_eq!(
+            (v.channels.as_slice(), v.teams.as_slice()),
+            (&[] as &[String], &[5i64][..])
+        );
         assert!(v.sees("a", None, Some(5)));
         assert_eq!(visibility_with(&s, &configs, 12, false, &all).channels, ["a"]);
     }
@@ -1610,7 +1904,10 @@ mod tests {
         let (s, configs) = setup("staff");
         assert_eq!(power_with(&s, &configs, 1, true, "a", None), Power::Any);
         assert_eq!(power_with(&s, &configs, 12, false, "a", None), Power::Any);
-        assert_eq!(power_with(&s, &configs, 10, false, "a", Some(10)), Power::Transfer(vec![11]));
+        assert_eq!(
+            power_with(&s, &configs, 10, false, "a", Some(10)),
+            Power::Transfer(vec![11])
+        );
         assert_eq!(power_with(&s, &configs, 10, false, "a", Some(11)), Power::Nothing);
         assert_eq!(power_with(&s, &configs, 12, false, "b", None), Power::Nothing);
     }

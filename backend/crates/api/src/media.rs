@@ -27,7 +27,6 @@ use crate::{
     state::AppState,
 };
 
-
 pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::resource("/conversations/{id}/media")
@@ -95,23 +94,36 @@ async fn quick_upload(state: web::Data<AppState>, q: web::Query<UploadQuery>, bo
 /// Type and name, or why it is refused.
 fn accepted(q: &UploadQuery, body: &[u8]) -> Result<(&'static str, Option<String>), Box<HttpResponse>> {
     if !matches!(q.kind, AttachmentKind::Image | AttachmentKind::File) {
-        return Err(Box::new(HttpResponse::BadRequest().json(serde_json::json!({ "error": "only images and files can be uploaded" }))));
+        return Err(Box::new(
+            HttpResponse::BadRequest().json(serde_json::json!({ "error": "only images and files can be uploaded" })),
+        ));
     }
     let file_name = (q.kind == AttachmentKind::File).then(|| domain::clean_file_name(&q.name));
     let (content_type, accepted) = match &file_name {
         None => (media::image_content_type(body), "JPEG, PNG, GIF and WebP images"),
         Some(_) if body.len() > MAX_OUTBOUND_FILE_BYTES => {
-            return Err(Box::new(HttpResponse::PayloadTooLarge().json(serde_json::json!({ "error": "file larger than 5 MB" }))));
+            return Err(Box::new(
+                HttpResponse::PayloadTooLarge().json(serde_json::json!({ "error": "file larger than 5 MB" })),
+            ));
         }
         Some(name) => (media::document_type(name, body), "PDF, DOC, DOCX and CSV files"),
     };
     match content_type {
         Some(t) => Ok((t, file_name)),
-        None => Err(Box::new(HttpResponse::UnsupportedMediaType().json(serde_json::json!({ "error": format!("only {accepted} are accepted") })))),
+        None => Err(Box::new(
+            HttpResponse::UnsupportedMediaType()
+                .json(serde_json::json!({ "error": format!("only {accepted} are accepted") })),
+        )),
     }
 }
 
-async fn store(state: &AppState, channel_id: &str, content_type: &str, file_name: Option<&str>, body: &[u8]) -> HttpResponse {
+async fn store(
+    state: &AppState,
+    channel_id: &str,
+    content_type: &str,
+    file_name: Option<&str>,
+    body: &[u8],
+) -> HttpResponse {
     // File first: a `stored` row must always have its file.
     let id = ulid::Ulid::generate().to_string();
     if let Err(e) = state.media.write(&id, body).await {
@@ -119,7 +131,8 @@ async fn store(state: &AppState, channel_id: &str, content_type: &str, file_name
         return HttpResponse::ServiceUnavailable()
             .json(serde_json::json!({ "error": "cannot store the upload", "retryable": true }));
     }
-    let inserted = database::media::insert_upload(&state.pg, &id, channel_id, content_type, body.len() as i64, file_name);
+    let inserted =
+        database::media::insert_upload(&state.pg, &id, channel_id, content_type, body.len() as i64, file_name);
     if let Err(e) = common::timing::pg(inserted).await {
         // Unless the INSERT did commit and only its answer was lost, nothing refers to the file.
         let _ = state.media.remove(&id).await;
@@ -154,7 +167,10 @@ async fn copy_quick(state: web::Data<AppState>, path: web::Path<i64>, q: web::Qu
         };
     let source = match common::timing::pg(database::media::quick_source(&state.pg, &q.from)).await {
         Ok(Some(s)) => s,
-        Ok(None) => return HttpResponse::NotFound().json(serde_json::json!({ "error": "no such picture or file of a quick message" })),
+        Ok(None) => {
+            return HttpResponse::NotFound()
+                .json(serde_json::json!({ "error": "no such picture or file of a quick message" }));
+        }
         Err(e) => return db_error("media.copy", e),
     };
     let body = match state.media.read(&q.from).await {
@@ -180,7 +196,10 @@ async fn download(
     };
     let id = path.into_inner();
     match common::timing::pg(database::media::find(&state.pg, &scope, &id)).await {
-        Ok(Some(MediaState::Stored { content_type, file_name })) => match state.media.open(&id).await {
+        Ok(Some(MediaState::Stored {
+            content_type,
+            file_name,
+        })) => match state.media.open(&id).await {
             Ok(file) => {
                 let size = file.size;
                 let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
@@ -205,7 +224,9 @@ async fn download(
                 match file_name {
                     None => response.content_type(content_type),
                     // A customer's file can be anything, HTML with scripts too: saved, never opened on our origin.
-                    Some(name) => response.content_type("application/octet-stream").insert_header(save_as(name)),
+                    Some(name) => response
+                        .content_type("application/octet-stream")
+                        .insert_header(save_as(name)),
                 };
                 match file.stream(first, length).await {
                     Ok(stream) => response.body(SizedStream::new(length, stream)),
@@ -237,9 +258,9 @@ enum Wanted {
 /// A range we do not understand, or several at once, gets everything, as HTTP allows.
 fn wanted(range: Option<&str>, size: u64) -> Wanted {
     match range.map(header::Range::from_str) {
-        Some(Ok(header::Range::Bytes(specs))) if specs.len() == 1 => {
-            specs[0].to_satisfiable_range(size).map_or(Wanted::Nothing, |(first, last)| Wanted::Part(first, last))
-        }
+        Some(Ok(header::Range::Bytes(specs))) if specs.len() == 1 => specs[0]
+            .to_satisfiable_range(size)
+            .map_or(Wanted::Nothing, |(first, last)| Wanted::Part(first, last)),
         _ => Wanted::All,
     }
 }
@@ -256,7 +277,9 @@ fn save_as(name: String) -> ContentDisposition {
 }
 
 fn unavailable(mut response: actix_web::HttpResponseBuilder, error: &str) -> HttpResponse {
-    response.insert_header((header::CACHE_CONTROL, "no-store")).json(serde_json::json!({ "error": error }))
+    response
+        .insert_header((header::CACHE_CONTROL, "no-store"))
+        .json(serde_json::json!({ "error": error }))
 }
 
 #[cfg(test)]

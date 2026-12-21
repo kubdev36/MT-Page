@@ -26,23 +26,12 @@ struct ScopeQuery {
 }
 
 #[get("/conversations/{id}/notes")]
-async fn list(
-    state: web::Data<AppState>,
-    path: web::Path<i64>,
-    q: web::Query<ScopeQuery>,
-) -> HttpResponse {
+async fn list(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
     let scope = match state.scope(q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
-    match common::timing::pg(notes::list(
-        &state.pg,
-        &scope,
-        path.into_inner(),
-        MAX_LISTED,
-    ))
-    .await
-    {
+    match common::timing::pg(notes::list(&state.pg, &scope, path.into_inner(), MAX_LISTED)).await {
         Ok(items) => HttpResponse::Ok().json(serde_json::json!({ "items": items })),
         Err(e) => db_error("notes.list", e),
     }
@@ -68,12 +57,7 @@ async fn create(
     if conversation_id < 0 {
         return not_stored_yet();
     }
-    let attachments = match common::timing::pg(database::media::uploads(
-        &state.pg,
-        &input.attachment_ids,
-    ))
-    .await
-    {
+    let attachments = match common::timing::pg(database::media::uploads(&state.pg, &input.attachment_ids)).await {
         Ok(Some(v)) => v,
         Ok(None) => return unusable_attachment(),
         Err(e) => return db_error("notes.create", e),
@@ -119,8 +103,7 @@ async fn remove(
     .await
     {
         Ok(true) => HttpResponse::Ok().json(serde_json::json!({})),
-        Ok(false) => HttpResponse::NotFound()
-            .json(serde_json::json!({ "error": "note not found in your scope" })),
+        Ok(false) => HttpResponse::NotFound().json(serde_json::json!({ "error": "note not found in your scope" })),
         Err(e) => db_error("notes.delete", e),
     }
 }

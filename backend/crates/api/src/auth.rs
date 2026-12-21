@@ -94,9 +94,7 @@ struct Cached {
 impl SessionCache {
     fn get(&self, hash: &[u8]) -> Option<Cached> {
         let map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        map.get(hash)
-            .filter(|c| c.at.elapsed() < SESSION_CACHE_FOR)
-            .cloned()
+        map.get(hash).filter(|c| c.at.elapsed() < SESSION_CACHE_FOR).cloned()
     }
 
     fn put(&self, hash: Vec<u8>, cached: Cached) {
@@ -108,19 +106,13 @@ impl SessionCache {
     }
 
     fn forget(&self, hash: &[u8]) {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(hash);
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(hash);
     }
 }
 
 /// Logout too: with a session that ran out it must still take the cookie away.
 fn is_public(path: &str) -> bool {
-    path.starts_with("/webhooks/")
-        || path.starts_with("/health/")
-        || path == "/auth/login"
-        || path == "/auth/logout"
+    path.starts_with("/webhooks/") || path.starts_with("/health/") || path == "/auth/login" || path == "/auth/logout"
 }
 
 /// Middleware on every route.
@@ -129,8 +121,7 @@ pub async fn guard(
     next: Next<impl MessageBody>,
 ) -> Result<ServiceResponse<EitherBody<impl MessageBody>>, Error> {
     if !req.path().starts_with("/webhooks/") && !same_origin(req.request()) {
-        let refused =
-            HttpResponse::Forbidden().json(serde_json::json!({ "error": "origin not allowed" }));
+        let refused = HttpResponse::Forbidden().json(serde_json::json!({ "error": "origin not allowed" }));
         return Ok(req.into_response(refused).map_into_right_body());
     }
     if is_public(req.path()) {
@@ -158,9 +149,7 @@ pub async fn guard(
             }
             Ok(None) => return Ok(req.into_response(unauthorized()).map_into_right_body()),
             Err(e) => {
-                return Ok(req
-                    .into_response(db_error("auth.session", e))
-                    .map_into_right_body());
+                return Ok(req.into_response(db_error("auth.session", e)).map_into_right_body());
             }
         },
     };
@@ -208,7 +197,9 @@ pub async fn guard(
         match hidden(&state, &session.staff, about).await {
             Ok(false) => {}
             Ok(true) => {
-                return Ok(req.into_response(crate::conversations::not_found()).map_into_right_body());
+                return Ok(req
+                    .into_response(crate::conversations::not_found())
+                    .map_into_right_body());
             }
             Err(e) => return Ok(req.into_response(db_error("auth.visibility", e)).map_into_right_body()),
         }
@@ -270,9 +261,7 @@ pub fn required_right(method: &str, path: &str) -> Need {
         | ("PUT", ["staff", _, "password"])
         | ("POST", ["permission-groups"])
         | ("PUT" | "DELETE", ["permission-groups", _])
-        | ("PUT", ["permission-groups", _, "rights", _]) => {
-            Need::Right(database::permission_groups::STAFF_MANAGE)
-        }
+        | ("PUT", ["permission-groups", _, "rights", _]) => Need::Right(database::permission_groups::STAFF_MANAGE),
         _ => Need::Unknown,
     }
 }
@@ -335,40 +324,28 @@ struct LoginInput {
 }
 
 #[post("/auth/login")]
-async fn login(
-    state: web::Data<AppState>,
-    req: HttpRequest,
-    body: web::Json<LoginInput>,
-) -> HttpResponse {
+async fn login(state: web::Data<AppState>, req: HttpRequest, body: web::Json<LoginInput>) -> HttpResponse {
     let LoginInput { username, password } = body.into_inner();
     let username = username.trim().to_lowercase();
     let ip = client_ip(&req);
     // Same answer for an unknown username and a wrong password: it does not tell which usernames exist.
     let wrong = || {
-        HttpResponse::Unauthorized().json(
-            serde_json::json!({ "error": "wrong", "message": "Sai tên đăng nhập hoặc mật khẩu." }),
-        )
+        HttpResponse::Unauthorized()
+            .json(serde_json::json!({ "error": "wrong", "message": "Sai tên đăng nhập hoặc mật khẩu." }))
     };
-    if username.is_empty()
-        || username.len() > 50
-        || password.is_empty()
-        || password.chars().count() > MAX_PASSWORD
-    {
+    if username.is_empty() || username.len() > 50 || password.is_empty() || password.chars().count() > MAX_PASSWORD {
         return wrong();
     }
     // Held until the attempt is recorded, so that at most MAX_CHECKING guesses run past the counts below.
     let Ok(Ok(_turn)) = tokio::time::timeout(WAIT_FOR_TURN, checking().acquire()).await else {
         tracing::warn!(stage = "auth.login", "too many logins at once");
-        return HttpResponse::ServiceUnavailable().json(
-            serde_json::json!({ "error": "busy", "message": "Máy chủ đang bận. Hãy thử lại." }),
-        );
+        return HttpResponse::ServiceUnavailable()
+            .json(serde_json::json!({ "error": "busy", "message": "Máy chủ đang bận. Hãy thử lại." }));
     };
 
     // Without a known address only the username is counted: see `client_ip_from`.
     let (by_user, by_ip) =
-        match staff::recent_failures(&state.pg, &username, ip.as_deref(), FAILURE_WINDOW_MINUTES)
-            .await
-        {
+        match staff::recent_failures(&state.pg, &username, ip.as_deref(), FAILURE_WINDOW_MINUTES).await {
             Ok(v) => v,
             Err(e) => return db_error("auth.login", e),
         };
@@ -458,7 +435,10 @@ async fn login(
         id: account.id,
         username,
         display_name: account.display_name,
-        role: staff::Role::parse(&account.role).unwrap_or(staff::Role::Agent).as_str().to_string(),
+        role: staff::Role::parse(&account.role)
+            .unwrap_or(staff::Role::Agent)
+            .as_str()
+            .to_string(),
         rights,
     })
 }
@@ -470,16 +450,7 @@ async fn logout(state: web::Data<AppState>, req: HttpRequest) -> HttpResponse {
         let hash = token_hash(c.value());
         state.sessions.forget(&hash);
         match staff::end_session(&state.pg, &hash).await {
-            Ok(Some((id, username))) => {
-                record(
-                    &state,
-                    &username,
-                    Some(id),
-                    client_ip(&req).as_deref(),
-                    "logout",
-                )
-                .await
-            }
+            Ok(Some((id, username))) => record(&state, &username, Some(id), client_ip(&req).as_deref(), "logout").await,
             Ok(None) => {}
             Err(e) => return db_error("auth.logout", e),
         }
@@ -506,13 +477,7 @@ pub fn clock(minutes: i16) -> String {
 }
 
 /// A lost record is logged, not answered: it must not keep anyone out.
-async fn record(
-    state: &AppState,
-    username: &str,
-    staff_id: Option<i64>,
-    ip: Option<&str>,
-    result: &str,
-) {
+async fn record(state: &AppState, username: &str, staff_id: Option<i64>, ip: Option<&str>, result: &str) {
     if let Err(e) = staff::record_login(&state.pg, username, staff_id, ip, result).await {
         tracing::warn!(stage = "auth.record", error = %e, result, "cannot record a login attempt");
     }
@@ -531,13 +496,7 @@ fn client_ip(req: &HttpRequest) -> Option<String> {
     let proxied = ["x-forwarded-for", "x-forwarded-host", "forwarded"]
         .iter()
         .any(|h| headers.contains_key(*h));
-    client_ip_from(
-        req.peer_addr().map(|a| a.ip()),
-        &forwarded,
-        proxied,
-        trusted,
-    )
-    .map(|ip| ip.to_string())
+    client_ip_from(req.peer_addr().map(|a| a.ip()), &forwarded, proxied, trusted).map(|ip| ip.to_string())
 }
 
 /// The address of whoever reached the first of our proxies, or `None` when it cannot be known. Failed logins
@@ -550,12 +509,7 @@ fn client_ip(req: &HttpRequest) -> Option<String> {
 ///   (a real proxy of ours would be in the list). From a trusted proxy, X-Forwarded-For is read from the right:
 ///   each proxy appends the address it saw, so the entries on the left are the sender's and may be made up.
 ///   Junk, or only proxies, gives `None`.
-fn client_ip_from(
-    peer: Option<IpAddr>,
-    forwarded: &str,
-    proxied: bool,
-    trusted: &[IpAddr],
-) -> Option<IpAddr> {
+fn client_ip_from(peer: Option<IpAddr>, forwarded: &str, proxied: bool, trusted: &[IpAddr]) -> Option<IpAddr> {
     let peer = peer?;
     if trusted.is_empty() {
         return (!proxied).then_some(peer);
@@ -563,11 +517,7 @@ fn client_ip_from(
     if !trusted.contains(&peer) {
         return Some(peer);
     }
-    for entry in forwarded
-        .rsplit(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    for entry in forwarded.rsplit(',').map(str::trim).filter(|s| !s.is_empty()) {
         let ip = entry.parse::<IpAddr>().ok()?;
         if !trusted.contains(&ip) {
             return Some(ip);
@@ -616,8 +566,7 @@ fn same_origin(req: &HttpRequest) -> bool {
         .or_else(|| req.headers().get("host"))
         .and_then(|v| v.to_str().ok());
     host.is_some_and(|h| {
-        origin_authority(origin)
-            .is_some_and(|o| o.eq_ignore_ascii_case(h.split(',').next().unwrap_or_default().trim()))
+        origin_authority(origin).is_some_and(|o| o.eq_ignore_ascii_case(h.split(',').next().unwrap_or_default().trim()))
     })
 }
 
@@ -648,11 +597,7 @@ pub fn hash_password(password: &str) -> anyhow::Result<String> {
 }
 
 fn verify_password(password: &str, stored: &str) -> bool {
-    PasswordHash::new(stored).is_ok_and(|h| {
-        Argon2::default()
-            .verify_password(password.as_bytes(), &h)
-            .is_ok()
-    })
+    PasswordHash::new(stored).is_ok_and(|h| Argon2::default().verify_password(password.as_bytes(), &h).is_ok())
 }
 
 fn dummy_hash() -> &'static str {
@@ -693,10 +638,7 @@ mod tests {
             Some(ip("203.0.113.7"))
         );
         // Through Next: unknown, so that all the browsers behind it do not share one count.
-        assert_eq!(
-            client_ip_from(Some(ip("127.0.0.1")), "10.9.9.9", true, &[]),
-            None
-        );
+        assert_eq!(client_ip_from(Some(ip("127.0.0.1")), "10.9.9.9", true, &[]), None);
         assert_eq!(client_ip_from(Some(ip("127.0.0.1")), "", true, &[]), None);
         // Proxies listed, but this connection is not one of them: it is the sender, whatever it wrote.
         assert_eq!(
@@ -705,21 +647,11 @@ mod tests {
         );
         // nginx appended what it saw; what the sender wrote on the left does not count.
         assert_eq!(
-            client_ip_from(
-                Some(ip("127.0.0.1")),
-                "10.9.9.9, 198.51.100.4",
-                true,
-                &proxies
-            ),
+            client_ip_from(Some(ip("127.0.0.1")), "10.9.9.9, 198.51.100.4", true, &proxies),
             Some(ip("198.51.100.4"))
         );
         assert_eq!(
-            client_ip_from(
-                Some(ip("127.0.0.1")),
-                "1.1.1.1, 198.51.100.4, 10.0.0.5",
-                true,
-                &proxies
-            ),
+            client_ip_from(Some(ip("127.0.0.1")), "1.1.1.1, 198.51.100.4, 10.0.0.5", true, &proxies),
             Some(ip("198.51.100.4"))
         );
         // Junk, or only our own proxies: unknown.
@@ -727,10 +659,7 @@ mod tests {
             client_ip_from(Some(ip("127.0.0.1")), "198.51.100.4, junk", true, &proxies),
             None
         );
-        assert_eq!(
-            client_ip_from(Some(ip("127.0.0.1")), "", false, &proxies),
-            None
-        );
+        assert_eq!(client_ip_from(Some(ip("127.0.0.1")), "", false, &proxies), None);
         assert_eq!(client_ip_from(None, "", false, &[]), None);
     }
 
@@ -766,16 +695,8 @@ mod tests {
             Some("localhost:3000")
         ));
         // Behind nginx on one domain.
-        assert!(post(
-            Some("https://chat.example.vn"),
-            "chat.example.vn",
-            None
-        ));
-        assert!(!post(
-            Some("https://shop.example.vn"),
-            "chat.example.vn",
-            None
-        ));
+        assert!(post(Some("https://chat.example.vn"), "chat.example.vn", None));
+        assert!(!post(Some("https://shop.example.vn"), "chat.example.vn", None));
         assert!(!post(Some("null"), "chat.example.vn", None));
         // Not a browser.
         assert!(post(None, "127.0.0.1:3001", None));

@@ -21,7 +21,9 @@ pub async fn search(pool: &PgPool, channels: &[String], text: &str) -> Result<Ve
     let pattern = escape_like(text);
     let mut tx = pool.begin().await?;
     // The right plan depends on how common the text is, so a plan made for any text is not good enough.
-    sqlx::raw_sql("SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL statement_timeout = '3s'").execute(&mut *tx).await?;
+    sqlx::raw_sql("SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL statement_timeout = '3s'")
+        .execute(&mut *tx)
+        .await?;
 
     let customers: Vec<ConversationDto> = select_conversations!(
         " WHERE c.channel_id = ANY($1) AND search_text(cu.external_customer_id) LIKE '%' || search_text($2) || '%'
@@ -82,7 +84,10 @@ pub async fn search(pool: &PgPool, channels: &[String], text: &str) -> Result<Ve
     Ok(customers
         .into_iter()
         .chain(others)
-        .map(|conversation| SearchHit { message: matched.remove(&conversation.id), conversation })
+        .map(|conversation| SearchHit {
+            message: matched.remove(&conversation.id),
+            conversation,
+        })
         .collect())
 }
 

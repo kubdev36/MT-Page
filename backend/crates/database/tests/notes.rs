@@ -17,10 +17,7 @@ async fn pool() -> PgPool {
 }
 
 fn unique(tag: &str) -> String {
-    format!(
-        "it-{tag}-{}",
-        Utc::now().timestamp_nanos_opt().unwrap_or_default()
-    )
+    format!("it-{tag}-{}", Utc::now().timestamp_nanos_opt().unwrap_or_default())
 }
 
 async fn conversation(pool: &PgPool, channel: &str) -> i64 {
@@ -58,13 +55,8 @@ fn note(id: &str, content: &str, files: &[&str]) -> NoteInput {
 }
 
 async fn create(pool: &PgPool, scope: &[String], id: i64, input: &NoteInput) -> CreateNote {
-    let files = media::uploads(pool, &input.attachment_ids)
-        .await
-        .unwrap()
-        .unwrap();
-    notes::create(pool, scope, id, input, &files, "Thu Hà")
-        .await
-        .unwrap()
+    let files = media::uploads(pool, &input.attachment_ids).await.unwrap().unwrap();
+    notes::create(pool, scope, id, input, &files, "Thu Hà").await.unwrap()
 }
 
 #[tokio::test]
@@ -76,14 +68,10 @@ async fn a_note_is_stored_once_listed_and_deleted() {
     let id = conversation(&pool, &channel).await;
 
     let first = note("client-1", "Khách hẹn chiều mai", &[]);
-    let (a, b) = tokio::join!(
-        create(&pool, &scope, id, &first),
-        create(&pool, &scope, id, &first)
-    );
+    let (a, b) = tokio::join!(create(&pool, &scope, id, &first), create(&pool, &scope, id, &first));
     assert!(matches!(
         (&a, &b),
-        (CreateNote::Created(_), CreateNote::Existing(_))
-            | (CreateNote::Existing(_), CreateNote::Created(_))
+        (CreateNote::Created(_), CreateNote::Existing(_)) | (CreateNote::Existing(_), CreateNote::Created(_))
     ));
     assert!(matches!(
         create(&pool, &scope, id, &note("client-2", "Hai", &[])).await,
@@ -96,10 +84,7 @@ async fn a_note_is_stored_once_listed_and_deleted() {
 
     let listed = notes::list(&pool, &scope, id, 10).await.unwrap();
     assert_eq!(
-        listed
-            .iter()
-            .map(|n| n.content.as_str())
-            .collect::<Vec<_>>(),
+        listed.iter().map(|n| n.content.as_str()).collect::<Vec<_>>(),
         ["Hai", "Khách hẹn chiều mai"]
     );
     assert_eq!(
@@ -109,33 +94,18 @@ async fn a_note_is_stored_once_listed_and_deleted() {
     assert!(notes::list(&pool, &away, id, 10).await.unwrap().is_empty());
 
     let gone = listed[1].id;
-    assert!(
-        !notes::delete(&pool, &away, id, gone, "Thu Hà")
-            .await
-            .unwrap()
-    );
-    assert!(
-        notes::delete(&pool, &scope, id, gone, "Thu Hà")
-            .await
-            .unwrap()
-    );
-    assert!(
-        notes::delete(&pool, &scope, id, gone, "Thu Hà")
-            .await
-            .unwrap(),
-        "again"
-    );
-    assert!(
-        !notes::delete(&pool, &scope, id, i64::MAX, "Thu Hà")
-            .await
-            .unwrap()
-    );
+    assert!(!notes::delete(&pool, &away, id, gone, "Thu Hà").await.unwrap());
+    assert!(notes::delete(&pool, &scope, id, gone, "Thu Hà").await.unwrap());
+    assert!(notes::delete(&pool, &scope, id, gone, "Thu Hà").await.unwrap(), "again");
+    assert!(!notes::delete(&pool, &scope, id, i64::MAX, "Thu Hà").await.unwrap());
     assert_eq!(notes::list(&pool, &scope, id, 10).await.unwrap().len(), 1);
-    let events = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM outbox_events WHERE event_type = 'conversation.notes' AND aggregate_id = $1")
-        .bind(id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let events = sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM outbox_events WHERE event_type = 'conversation.notes' AND aggregate_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(events, 3, "two created, one deleted");
 }
 
@@ -172,23 +142,15 @@ async fn a_file_is_in_one_note_or_one_reply() {
         create_reply(&pool, &scope, id, &new).await.unwrap()
     };
 
-    let CreateNote::Created(stored) =
-        create(&pool, &scope, id, &note("client-1", "", &[&in_note])).await
-    else {
+    let CreateNote::Created(stored) = create(&pool, &scope, id, &note("client-1", "", &[&in_note])).await else {
         panic!()
     };
     assert_eq!(stored.attachments[0].name.as_deref(), Some("a.pdf"));
     assert!(
-        matches!(
-            reply("reply-01", &in_note).await,
-            CreateReply::InvalidAttachment
-        ),
+        matches!(reply("reply-01", &in_note).await, CreateReply::InvalidAttachment),
         "a note never goes to the customer"
     );
-    assert!(matches!(
-        reply("reply-02", &in_reply).await,
-        CreateReply::Created(_)
-    ));
+    assert!(matches!(reply("reply-02", &in_reply).await, CreateReply::Created(_)));
     for (client, file) in [
         ("client-2", &in_note),
         ("client-3", &in_reply),

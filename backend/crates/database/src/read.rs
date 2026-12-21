@@ -1,4 +1,4 @@
-﻿//! Every query is filtered by the caller's channel scope.
+//! Every query is filtered by the caller's channel scope.
 
 use chrono::{DateTime, Utc};
 use contracts::{ConversationDto, MessageDto};
@@ -31,7 +31,10 @@ impl ConversationCursor {
             "-infinity" => None,
             _ => Some(DateTime::parse_from_rfc3339(ts).ok()?.with_timezone(&Utc)),
         };
-        Some(Self { at, id: id.parse().ok()? })
+        Some(Self {
+            at,
+            id: id.parse().ok()?,
+        })
     }
 
     /// Bound as text and cast in SQL, because chrono cannot hold `-infinity`.
@@ -85,7 +88,15 @@ pub async fn list_conversations(
     before: Option<&ConversationCursor>,
     limit: i64,
 ) -> Result<ConversationPage, sqlx::Error> {
-    list_conversations_for(pool, channels, &Visibility::everything(0), AssigneeFilter::Any, before, limit).await
+    list_conversations_for(
+        pool,
+        channels,
+        &Visibility::everything(0),
+        AssigneeFilter::Any,
+        before,
+        limit,
+    )
+    .await
 }
 
 /// [`list_conversations`] of those `vis` sees and `who` keeps.
@@ -126,11 +137,20 @@ pub async fn list_conversations_for(
 
 fn conversation_page(rows: Vec<ConversationRow>, limit: i64) -> ConversationPage {
     let next_cursor = if rows.len() as i64 == limit {
-        rows.last().map(|r| ConversationCursor { at: r.last_message_at, id: r.id }.encode())
+        rows.last().map(|r| {
+            ConversationCursor {
+                at: r.last_message_at,
+                id: r.id,
+            }
+            .encode()
+        })
     } else {
         None
     };
-    ConversationPage { items: rows.into_iter().map(Into::into).collect(), next_cursor }
+    ConversationPage {
+        items: rows.into_iter().map(Into::into).collect(),
+        next_cursor,
+    }
 }
 
 /// [`list_conversations`] of those with at least one of these labels.
@@ -141,7 +161,16 @@ pub async fn list_labelled(
     before: Option<&ConversationCursor>,
     limit: i64,
 ) -> Result<ConversationPage, sqlx::Error> {
-    list_labelled_for(pool, channels, &Visibility::everything(0), AssigneeFilter::Any, label_ids, before, limit).await
+    list_labelled_for(
+        pool,
+        channels,
+        &Visibility::everything(0),
+        AssigneeFilter::Any,
+        label_ids,
+        before,
+        limit,
+    )
+    .await
 }
 
 /// [`list_labelled`] of those `vis` sees and `who` keeps.
@@ -188,7 +217,15 @@ pub async fn list_unlabelled(
     before: Option<&ConversationCursor>,
     limit: i64,
 ) -> Result<ConversationPage, sqlx::Error> {
-    list_unlabelled_for(pool, channels, &Visibility::everything(0), AssigneeFilter::Any, before, limit).await
+    list_unlabelled_for(
+        pool,
+        channels,
+        &Visibility::everything(0),
+        AssigneeFilter::Any,
+        before,
+        limit,
+    )
+    .await
 }
 
 /// [`list_unlabelled`] of those `vis` sees and `who` keeps.
@@ -324,11 +361,20 @@ async fn in_scope(pool: &PgPool, channels: &[String], conversation_id: i64) -> R
 
 fn message_page(rows: Vec<MessageRow>, limit: i64) -> MessagePage {
     let next_cursor = if rows.len() as i64 == limit {
-        rows.last().map(|r| MessageCursor { sent_at: r.sent_at, id: r.id }.encode())
+        rows.last().map(|r| {
+            MessageCursor {
+                sent_at: r.sent_at,
+                id: r.id,
+            }
+            .encode()
+        })
     } else {
         None
     };
-    MessagePage { items: rows.into_iter().map(Into::into).collect(), next_cursor }
+    MessagePage {
+        items: rows.into_iter().map(Into::into).collect(),
+        next_cursor,
+    }
 }
 
 /// Conversations with unread messages in scope (uses `idx_conversations_unread`).
@@ -352,7 +398,11 @@ pub async fn count_unread_for(pool: &PgPool, channels: &[String], vis: &Visibili
 }
 
 /// Conversations with a reply that did not reach the customer, or may not have, and that no agent has dealt with.
-pub async fn undelivered_conversations(pool: &PgPool, channels: &[String], limit: i64) -> Result<Vec<ConversationDto>, sqlx::Error> {
+pub async fn undelivered_conversations(
+    pool: &PgPool,
+    channels: &[String],
+    limit: i64,
+) -> Result<Vec<ConversationDto>, sqlx::Error> {
     let rows = select_conversations!(
         " WHERE c.channel_id = ANY($1)
             AND c.id IN (SELECT conversation_id FROM messages
@@ -424,7 +474,10 @@ pub async fn existing_messages(
     )
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(|r| (r.channel_id, r.external_message_id)).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.channel_id, r.external_message_id))
+        .collect())
 }
 
 pub async fn conversations_by_keys(
@@ -497,14 +550,20 @@ mod tests {
 
     #[test]
     fn cursor_roundtrip() {
-        let c = MessageCursor { sent_at: "2026-12-08T06:00:00Z".parse().unwrap(), id: 42 };
+        let c = MessageCursor {
+            sent_at: "2026-12-08T06:00:00Z".parse().unwrap(),
+            id: 42,
+        };
         assert_eq!(MessageCursor::decode(&c.encode()), Some(c));
         assert_eq!(MessageCursor::decode("garbage"), None);
     }
 
     #[test]
     fn conversation_cursor_roundtrip() {
-        let c = ConversationCursor { at: Some("2026-12-08T06:00:00+00:00".parse().unwrap()), id: 42 };
+        let c = ConversationCursor {
+            at: Some("2026-12-08T06:00:00+00:00".parse().unwrap()),
+            id: 42,
+        };
         assert_eq!(ConversationCursor::decode(&c.encode()), Some(c));
         let none = ConversationCursor { at: None, id: 7 };
         assert_eq!(none.encode(), "-infinity|7");

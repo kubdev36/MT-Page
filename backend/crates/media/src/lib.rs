@@ -75,7 +75,9 @@ impl Default for Limits {
 impl MediaStore {
     /// On disk in `dir`.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { place: Place::Disk(dir.into()) }
+        Self {
+            place: Place::Disk(dir.into()),
+        }
     }
 
     /// In the bucket of `s3`. Nothing is checked here: [`MediaStore::check`] tells whether it can be reached.
@@ -85,7 +87,11 @@ impl MediaStore {
 
     pub fn s3_with(s3: &S3Settings, limits: Limits) -> io::Result<Self> {
         let retry = RetryConfig {
-            backoff: BackoffConfig { init_backoff: Duration::from_millis(200), max_backoff: Duration::from_secs(3), base: 2.0 },
+            backoff: BackoffConfig {
+                init_backoff: Duration::from_millis(200),
+                max_backoff: Duration::from_secs(3),
+                base: 2.0,
+            },
             max_retries: limits.retries,
             retry_timeout: limits.retry_window,
         };
@@ -99,9 +105,14 @@ impl MediaStore {
                 .with_retry(retry.clone())
                 .with_client_options(client.with_connect_timeout(limits.connect));
             if let Some(endpoint) = &s3.endpoint {
-                builder = builder.with_endpoint(endpoint).with_allow_http(endpoint.starts_with("http://"));
+                builder = builder
+                    .with_endpoint(endpoint)
+                    .with_allow_http(endpoint.starts_with("http://"));
             }
-            builder.build().map(|s| Arc::new(s) as Arc<dyn ObjectStore>).map_err(io::Error::other)
+            builder
+                .build()
+                .map(|s| Arc::new(s) as Arc<dyn ObjectStore>)
+                .map_err(io::Error::other)
         };
         let store = build(ClientOptions::new().with_timeout(limits.request))?;
         // Only a stalled connection is cut: `idle` resets after every piece read.
@@ -110,7 +121,13 @@ impl MediaStore {
                 .with_timeout_disabled()
                 .with_config(ClientConfigKey::ReadTimeout, format!("{}ms", limits.idle.as_millis())),
         )?;
-        Ok(Self { place: Place::Bucket { store, streaming, prefix: s3.prefix.clone() } })
+        Ok(Self {
+            place: Place::Bucket {
+                store,
+                streaming,
+                prefix: s3.prefix.clone(),
+            },
+        })
     }
 
     /// From `MEDIA_STORE` and the settings that go with it.
@@ -160,16 +177,26 @@ impl MediaStore {
                 let path = dir.join(Self::checked(id)?);
                 tokio::fs::create_dir_all(dir).await?;
                 let tmp = dir.join(format!("{id}.{}.tmp", ulid::Ulid::generate()));
-                Ok(MediaWriter::Disk { file: File::create(&tmp).await?, tmp, path })
+                Ok(MediaWriter::Disk {
+                    file: File::create(&tmp).await?,
+                    tmp,
+                    path,
+                })
             }
             // Sent in parts of 10 MB once it grows past one; the object exists only after the last part.
-            Place::Bucket { store, prefix, .. } => Ok(MediaWriter::Bucket(BufWriter::new(store.clone(), Self::key(prefix, id)?))),
+            Place::Bucket { store, prefix, .. } => Ok(MediaWriter::Bucket(BufWriter::new(
+                store.clone(),
+                Self::key(prefix, id)?,
+            ))),
         }
     }
 
     pub async fn write(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
         if let Place::Bucket { store, prefix, .. } = &self.place {
-            store.put(&Self::key(prefix, id)?, Bytes::copy_from_slice(bytes).into()).await.map_err(io::Error::from)?;
+            store
+                .put(&Self::key(prefix, id)?, Bytes::copy_from_slice(bytes).into())
+                .await
+                .map_err(io::Error::from)?;
             return Ok(());
         }
         let mut writer = self.create(id).await?;
@@ -198,12 +225,25 @@ impl MediaStore {
             Place::Disk(dir) => {
                 let file = File::open(dir.join(Self::checked(id)?)).await?;
                 let size = file.metadata().await?.len();
-                Ok(MediaFile { size, source: Source::Disk(file) })
+                Ok(MediaFile {
+                    size,
+                    source: Source::Disk(file),
+                })
             }
-            Place::Bucket { store, streaming, prefix } => {
+            Place::Bucket {
+                store,
+                streaming,
+                prefix,
+            } => {
                 let key = Self::key(prefix, id)?;
                 let size = store.head(&key).await.map_err(io::Error::from)?.size;
-                Ok(MediaFile { size, source: Source::Bucket { store: streaming.clone(), key } })
+                Ok(MediaFile {
+                    size,
+                    source: Source::Bucket {
+                        store: streaming.clone(),
+                        key,
+                    },
+                })
             }
         }
     }
@@ -218,7 +258,11 @@ impl MediaStore {
     pub async fn exists(&self, id: &str) -> io::Result<bool> {
         let found = match &self.place {
             Place::Disk(dir) => tokio::fs::metadata(dir.join(Self::checked(id)?)).await.map(|_| ()),
-            Place::Bucket { store, prefix, .. } => store.head(&Self::key(prefix, id)?).await.map(|_| ()).map_err(io::Error::from),
+            Place::Bucket { store, prefix, .. } => store
+                .head(&Self::key(prefix, id)?)
+                .await
+                .map(|_| ())
+                .map_err(io::Error::from),
         };
         match found {
             Ok(()) => Ok(true),
@@ -256,7 +300,10 @@ impl MediaFile {
                 if len == 0 {
                     return Ok(Box::pin(futures::stream::empty()));
                 }
-                let options = GetOptions { range: Some(GetRange::Bounded(first..first + len)), ..Default::default() };
+                let options = GetOptions {
+                    range: Some(GetRange::Bounded(first..first + len)),
+                    ..Default::default()
+                };
                 let got = store.get_opts(&key, options).await.map_err(io::Error::from)?;
                 Ok(got.into_stream().map_err(io::Error::from).boxed())
             }
@@ -342,7 +389,11 @@ pub fn image_content_type(bytes: &[u8]) -> Option<&'static str> {
 /// Container only: whether a browser has the codec inside shows when it plays.
 pub fn video_content_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
-        Some(if &bytes[8..12] == b"qt  " { "video/quicktime" } else { "video/mp4" })
+        Some(if &bytes[8..12] == b"qt  " {
+            "video/quicktime"
+        } else {
+            "video/mp4"
+        })
     } else if bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
         Some("video/webm")
     } else {
@@ -427,7 +478,13 @@ mod tests {
         ] {
             assert_eq!(audio_content_type(bytes), Some(expected), "{bytes:?}");
         }
-        for other in [&b""[..], b"#!AMR", b"<script>", &[0xFF, 0xD8, 0xFF], b"RIFF\0\0\0\0WEBPVP8 "] {
+        for other in [
+            &b""[..],
+            b"#!AMR",
+            b"<script>",
+            &[0xFF, 0xD8, 0xFF],
+            b"RIFF\0\0\0\0WEBPVP8 ",
+        ] {
             assert_eq!(audio_content_type(other), None);
         }
     }
@@ -486,7 +543,10 @@ mod tests {
         store.check().await.expect("reachable");
         let id = ulid::Ulid::generate().to_string();
         assert!(!store.exists(&id).await.unwrap());
-        assert_eq!(store.open(&id).await.err().map(|e| e.kind()), Some(io::ErrorKind::NotFound));
+        assert_eq!(
+            store.open(&id).await.err().map(|e| e.kind()),
+            Some(io::ErrorKind::NotFound)
+        );
 
         store.write(&id, b"one").await.unwrap();
         store.write(&id, b"0123456789").await.unwrap();
@@ -494,7 +554,11 @@ mod tests {
         let file = store.open(&id).await.unwrap();
         assert_eq!(file.size, 10);
         assert_eq!(collect(file, 0, 10).await, b"0123456789");
-        assert_eq!(collect(store.open(&id).await.unwrap(), 3, 4).await, b"3456", "a range for video players");
+        assert_eq!(
+            collect(store.open(&id).await.unwrap(), 3, 4).await,
+            b"3456",
+            "a range for video players"
+        );
         assert_eq!(collect(store.open(&id).await.unwrap(), 9, 0).await, b"");
 
         // Larger than one upload part (10 MB), written in pieces like a customer's video.
@@ -555,11 +619,21 @@ mod tests {
         assert!(!store.describe().contains("mtm-local-secret"));
         behaves_like_a_store(&store).await;
 
-        let wrong = MediaStore::s3(&S3Settings { secret_access_key: "wrong".into(), ..settings.clone() }).unwrap();
-        assert!(wrong.check().await.is_err(), "a wrong key shows at the start, not at the first picture");
+        let wrong = MediaStore::s3(&S3Settings {
+            secret_access_key: "wrong".into(),
+            ..settings.clone()
+        })
+        .unwrap();
+        assert!(
+            wrong.check().await.is_err(),
+            "a wrong key shows at the start, not at the first picture"
+        );
 
         // A browser reading a large file slowly: past the request limit, the file still comes whole.
-        let quick = Limits { request: Duration::from_millis(500), ..Limits::default() };
+        let quick = Limits {
+            request: Duration::from_millis(500),
+            ..Limits::default()
+        };
         let store = MediaStore::s3_with(&settings, quick).unwrap();
         let id = ulid::Ulid::generate().to_string();
         let big: Vec<u8> = (0..12 * 1024 * 1024).map(|i| (i % 253) as u8).collect();
@@ -612,7 +686,11 @@ mod tests {
         assert!(store.write("01ABC", b"x").await.is_err());
         assert!(store.read("01ABC").await.is_err());
         assert!(store.check().await.is_err());
-        assert!(started.elapsed() < Duration::from_secs(10), "took {:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "took {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

@@ -42,13 +42,17 @@ pub fn running(now: DateTime<Utc>, shift: &AssignmentShiftDto, days_off: &[Naive
             return false;
         };
         let back = u64::try_from(at / DAY - start / DAY).unwrap_or(0);
-        today.checked_sub_days(Days::new(back)).is_some_and(|started| !days_off.contains(&started))
+        today
+            .checked_sub_days(Days::new(back))
+            .is_some_and(|started| !days_off.contains(&started))
     })
 }
 
 /// Someone is in one of these shifts now.
 pub fn on_shift(now: DateTime<Utc>, shifts: &[AssignmentShiftDto], staff_id: i64, days_off: &[NaiveDate]) -> bool {
-    shifts.iter().any(|s| s.staff.contains(&staff_id) && running(now, s, days_off))
+    shifts
+        .iter()
+        .any(|s| s.staff.contains(&staff_id) && running(now, s, days_off))
 }
 
 fn clock(m: i16) -> String {
@@ -86,7 +90,9 @@ pub fn check(shifts: &[AssignmentShiftDto], listed: &[i64]) -> Option<String> {
             return Some(format!("Ca {} có giờ bắt đầu trùng giờ kết thúc.", label(s)));
         }
         if let Some(id) = s.staff.iter().find(|id| !listed.contains(id)) {
-            return Some(format!("Ca \"{name}\" có nhân viên (mã {id}) không nằm trong danh sách nhân viên của cấu hình."));
+            return Some(format!(
+                "Ca \"{name}\" có nhân viên (mã {id}) không nằm trong danh sách nhân viên của cấu hình."
+            ));
         }
         let mut staff = s.staff.clone();
         staff.sort_unstable();
@@ -109,12 +115,22 @@ mod tests {
             let (h, mi) = t.split_once(':').unwrap();
             h.parse::<i16>().unwrap() * 60 + mi.parse::<i16>().unwrap()
         };
-        AssignmentShiftDto { id: None, name: "Ca".into(), weekdays: weekdays.to_vec(), from: m(from), to: m(to), staff: vec![1] }
+        AssignmentShiftDto {
+            id: None,
+            name: "Ca".into(),
+            weekdays: weekdays.to_vec(),
+            from: m(from),
+            to: m(to),
+            staff: vec![1],
+        }
     }
 
     /// A Vietnam time, as UTC. 2026-12-14 is a Monday.
     fn vn(day: u32, h: u32, mi: u32) -> DateTime<Utc> {
-        vietnam().with_ymd_and_hms(2026, 12, day, h, mi, 0).unwrap().with_timezone(&Utc)
+        vietnam()
+            .with_ymd_and_hms(2026, 12, day, h, mi, 0)
+            .unwrap()
+            .with_timezone(&Utc)
     }
 
     fn date(day: u32) -> NaiveDate {
@@ -172,13 +188,20 @@ mod tests {
     fn wrong_shifts_are_refused() {
         assert_eq!(check(&[shift(&[1, 2], "08:00", "12:00")], &[1]), None);
         assert!(check(&[shift(&[], "08:00", "12:00")], &[1]).is_some(), "no day");
-        assert!(check(&[shift(&[1, 1], "08:00", "12:00")], &[1]).is_some(), "a day twice");
+        assert!(
+            check(&[shift(&[1, 1], "08:00", "12:00")], &[1]).is_some(),
+            "a day twice"
+        );
         assert!(check(&[shift(&[8], "08:00", "12:00")], &[1]).is_some(), "no such day");
         assert_eq!(
             check(&[shift(&[1], "08:00", "08:00")], &[1]).unwrap(),
             "Ca Ca (08:00 - 08:00) có giờ bắt đầu trùng giờ kết thúc."
         );
-        assert!(check(&[shift(&[1], "08:00", "12:00")], &[2]).unwrap().contains("không nằm trong danh sách"));
+        assert!(
+            check(&[shift(&[1], "08:00", "12:00")], &[2])
+                .unwrap()
+                .contains("không nằm trong danh sách")
+        );
         let mut blank = shift(&[1], "08:00", "12:00");
         blank.name = "  ".into();
         assert!(check(&[blank], &[1]).is_some());

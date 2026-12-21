@@ -24,7 +24,10 @@ pub async fn enqueue(
     max_attempts: usize,
 ) -> Result<EnqueueOutcome, TaskSinkError<apalis_postgres::Error>> {
     let key = envelope.message_key();
-    let task = TaskBuilder::new(envelope).idempotency_key(key).max_attempts(max_attempts).build();
+    let task = TaskBuilder::new(envelope)
+        .idempotency_key(key)
+        .max_attempts(max_attempts)
+        .build();
     match storage.push_task(task).await {
         Ok(()) => Ok(EnqueueOutcome::Accepted),
         Err(e) if is_duplicate_key(&e) => Ok(EnqueueOutcome::Duplicate),
@@ -82,9 +85,13 @@ pub async fn set_insert_notify(pool: &PgPool, enabled: bool) -> Result<bool> {
         return Ok(false);
     }
     let change = if enabled {
-        sqlx::query!("ALTER TABLE apalis.jobs ENABLE TRIGGER notify_workers").execute(pool).await
+        sqlx::query!("ALTER TABLE apalis.jobs ENABLE TRIGGER notify_workers")
+            .execute(pool)
+            .await
     } else {
-        sqlx::query!("ALTER TABLE apalis.jobs DISABLE TRIGGER notify_workers").execute(pool).await
+        sqlx::query!("ALTER TABLE apalis.jobs DISABLE TRIGGER notify_workers")
+            .execute(pool)
+            .await
     };
     change.context("cannot change the apalis notify trigger")?;
     Ok(true)
@@ -164,6 +171,9 @@ mod tests {
         let cfg = AppConfig::from_lookup(|_| None).unwrap();
         let c = storage_config(&cfg);
         assert_eq!(c.queue.as_ref(), INGEST_QUEUE);
-        assert_eq!(c.orphaned_duration(), cfg.queue_heartbeat * cfg.queue_missed_heartbeats as u32);
+        assert_eq!(
+            c.orphaned_duration(),
+            cfg.queue_heartbeat * cfg.queue_missed_heartbeats as u32
+        );
     }
 }

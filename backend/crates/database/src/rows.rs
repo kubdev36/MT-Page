@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
-use contracts::{AttachmentDto, ConversationDto, DeliveryDto, DeliveryStatus, MessageDto, MessageState, Quote, Receipts, message_key};
+use contracts::{
+    AttachmentDto, ConversationDto, DeliveryDto, DeliveryStatus, MessageDto, MessageState, Quote, Receipts, message_key,
+};
 use sqlx::types::Json;
 
 #[derive(Debug)]

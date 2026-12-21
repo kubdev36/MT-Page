@@ -10,7 +10,10 @@ use std::time::{Duration, Instant};
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
 use chrono::Utc;
-use contracts::{AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, InboundAttachment, Link, MessageDto, MessageEnvelope, MessageState, MockReceiptRequest, MockWebhookRequest, RealtimeEvent, Video};
+use contracts::{
+    AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, InboundAttachment, Link, MessageDto, MessageEnvelope,
+    MessageState, MockReceiptRequest, MockWebhookRequest, RealtimeEvent, Video,
+};
 use queue::EnqueueOutcome;
 use realtime::PendingAdd;
 use serde::Serialize;
@@ -55,10 +58,29 @@ async fn mock_receipts(body: web::Bytes, state: web::Data<AppState>) -> HttpResp
         return reject(actix_web::http::StatusCode::BAD_REQUEST, e);
     }
     if !state.cfg.mock_channels.contains(&input.channel_id) {
-        return reject(actix_web::http::StatusCode::FORBIDDEN, format!("channel '{}' is not allowed", input.channel_id));
+        return reject(
+            actix_web::http::StatusCode::FORBIDDEN,
+            format!("channel '{}' is not allowed", input.channel_id),
+        );
     }
-    let MockReceiptRequest { channel_id, conversation_id, event, message_ids, at, .. } = input;
-    match common::timing::pg(database::receipts::record(&state.pg, &channel_id, &conversation_id, event, &message_ids, at)).await {
+    let MockReceiptRequest {
+        channel_id,
+        conversation_id,
+        event,
+        message_ids,
+        at,
+        ..
+    } = input;
+    match common::timing::pg(database::receipts::record(
+        &state.pg,
+        &channel_id,
+        &conversation_id,
+        event,
+        &message_ids,
+        at,
+    ))
+    .await
+    {
         Ok(changed) => {
             tracing::info!(stage = "receipt.stored", channel_id = %channel_id, ?event, ids = message_ids.len(), changed);
             HttpResponse::Ok().json(serde_json::json!({ "accepted": true, "changed": changed }))
@@ -103,15 +125,16 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
         );
     }
 
-    for (i, _) in input.attachments.iter().enumerate().filter(|(_, a)| a.kind == AttachmentKind::Unsupported) {
+    for (i, _) in input
+        .attachments
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.kind == AttachmentKind::Unsupported)
+    {
         // The payload itself is stored in `messages.raw_payload`.
         tracing::warn!(stage = "webhook.unsupported", trace_id = %trace_id, kind = %raw["attachments"][i]["type"]);
     }
-    let attachments = input
-        .attachments
-        .into_iter()
-        .map(envelope_attachment)
-        .collect();
+    let attachments = input.attachments.into_iter().map(envelope_attachment).collect();
     let envelope = MessageEnvelope {
         schema_version: ENVELOPE_SCHEMA_VERSION,
         trace_id: trace_id.clone(),
@@ -176,7 +199,11 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
             tracing::error!(
                 stage = "queue.enqueue.timeout", trace_id = %trace_id, message_id = %message_id, duration_ms,
             );
-            unavailable(&trace_id, &message_id, "enqueue timed out, outcome unknown; retry".to_string())
+            unavailable(
+                &trace_id,
+                &message_id,
+                "enqueue timed out, outcome unknown; retry".to_string(),
+            )
         }
     }
 }
@@ -190,10 +217,17 @@ fn envelope_attachment(a: InboundAttachment) -> EnvelopeAttachment {
         AttachmentKind::Link => {
             let has_thumbnail = thumbnail.is_some();
             let page = std::mem::replace(&mut source_url, thumbnail);
-            link = page.map(|url| Link { url, description, has_thumbnail });
+            link = page.map(|url| Link {
+                url,
+                description,
+                has_thumbnail,
+            });
         }
         AttachmentKind::Video => {
-            video = Some(Video { poster_id: thumbnail.is_some().then(new_id), description });
+            video = Some(Video {
+                poster_id: thumbnail.is_some().then(new_id),
+                description,
+            });
             poster_url = thumbnail;
         }
         _ => {}
@@ -276,7 +310,9 @@ pub(crate) fn trace_id_from(req: &HttpRequest) -> String {
     req.headers()
         .get("x-trace-id")
         .and_then(|v| v.to_str().ok())
-        .filter(|v| !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .filter(|v| {
+            !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
         .map(str::to_string)
         .unwrap_or_else(|| ulid::Ulid::generate().to_string())
 }

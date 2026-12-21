@@ -1,7 +1,10 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
-use contracts::{AttachmentKind, InboundAttachment, LabelInput, MockReceiptRequest, MockWebhookRequest, NoteInput, QuickMessageInput, SendReplyRequest};
+use contracts::{
+    AttachmentKind, InboundAttachment, LabelInput, MockReceiptRequest, MockWebhookRequest, NoteInput,
+    QuickMessageInput, SendReplyRequest,
+};
 
 pub const MAX_ID_LEN: usize = 128;
 pub const MAX_CONTENT_CHARS: usize = 4000;
@@ -28,7 +31,10 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
         ("senderId", &input.sender_id),
         ("conversationId", &input.conversation_id),
     ];
-    for (name, value) in ids.into_iter().chain(input.quote_message_id.iter().map(|id| ("quoteMessageId", id))) {
+    for (name, value) in ids
+        .into_iter()
+        .chain(input.quote_message_id.iter().map(|id| ("quoteMessageId", id)))
+    {
         validate_id(name, value)?;
     }
     if input.content.trim().is_empty() && input.attachments.is_empty() {
@@ -54,7 +60,10 @@ pub fn validate_receipt(input: &MockReceiptRequest, now: DateTime<Utc>) -> Resul
     if input.message_ids.is_empty() || input.message_ids.len() > MAX_RECEIPT_IDS {
         return Err(format!("messageIds must have 1 to {MAX_RECEIPT_IDS} ids"));
     }
-    input.message_ids.iter().try_for_each(|id| validate_id("messageIds", id))?;
+    input
+        .message_ids
+        .iter()
+        .try_for_each(|id| validate_id("messageIds", id))?;
     validate_time("at", input.at, now)
 }
 
@@ -73,7 +82,9 @@ fn validate_id(name: &str, value: &str) -> Result<(), String> {
 
 fn validate_time(name: &str, at: DateTime<Utc>, now: DateTime<Utc>) -> Result<(), String> {
     if at > now + chrono::Duration::minutes(MAX_FUTURE_SKEW_MINUTES) {
-        return Err(format!("{name} is more than {MAX_FUTURE_SKEW_MINUTES} minutes in the future"));
+        return Err(format!(
+            "{name} is more than {MAX_FUTURE_SKEW_MINUTES} minutes in the future"
+        ));
     }
     Ok(())
 }
@@ -102,7 +113,9 @@ fn validate_attachment(a: &InboundAttachment) -> Result<(), String> {
 fn validate_url(url: &str) -> Result<(), String> {
     let http = url.starts_with("http://") || url.starts_with("https://");
     if !http || url.len() > MAX_URL_LEN || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err(format!("attachment url must be http(s), at most {MAX_URL_LEN} bytes, without spaces"));
+        return Err(format!(
+            "attachment url must be http(s), at most {MAX_URL_LEN} bytes, without spaces"
+        ));
     }
     Ok(())
 }
@@ -118,7 +131,10 @@ pub fn clean_extras(description: Option<&str>, thumbnail: Option<String>) -> (Op
         .collect();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let short: String = text.chars().take(MAX_DESCRIPTION_CHARS).collect();
-    ((!short.is_empty()).then_some(short), thumbnail.filter(|url| validate_url(url).is_ok()))
+    (
+        (!short.is_empty()).then_some(short),
+        thumbnail.filter(|url| validate_url(url).is_ok()),
+    )
 }
 
 const MAX_DESCRIPTION_CHARS: usize = 300;
@@ -133,11 +149,8 @@ fn is_direction_mark(c: char) -> bool {
 /// which can make "fdp.exe" read as "exe.pdf". Never fails: a bad name must not lose the customer's message.
 pub fn clean_file_name(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let unsafe_char = |c: char| {
-        c.is_control()
-            || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')
-            || is_direction_mark(c)
-    };
+    let unsafe_char =
+        |c: char| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || is_direction_mark(c);
     let clean: String = name.chars().filter(|c| !unsafe_char(*c)).collect();
     let clean = clean.trim().trim_end_matches('.');
     let length = clean.chars().count();
@@ -168,14 +181,22 @@ pub fn label_name(name: &str) -> Result<&str, String> {
 
 /// In the form the database keeps: trimmed, upper case shortcut, lower case colours.
 pub fn clean_label(label: LabelInput) -> Result<LabelInput, String> {
-    let shortcut = label.shortcut.map(|s| s.trim().to_ascii_uppercase()).filter(|s| !s.is_empty());
+    let shortcut = label
+        .shortcut
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty());
     // One key for Alt + key, or a code typed after Ctrl + Alt.
     let valid = |s: &str| match s.as_bytes() {
         [b'1'..=b'9' | b'A'..=b'Z'] => true,
-        code => (2..=MAX_LABEL_CODE).contains(&code.len()) && code.iter().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()),
+        code => {
+            (2..=MAX_LABEL_CODE).contains(&code.len())
+                && code.iter().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+        }
     };
     if shortcut.as_deref().is_some_and(|s| !valid(s)) {
-        return Err(format!("shortcut must be one key (1-9 or A-Z) or a code of 2 to {MAX_LABEL_CODE} letters and digits"));
+        return Err(format!(
+            "shortcut must be one key (1-9 or A-Z) or a code of 2 to {MAX_LABEL_CODE} letters and digits"
+        ));
     }
     if label.position.is_some_and(|p| !(0..=MAX_LABEL_POSITION).contains(&p)) {
         return Err(format!("position must be 0 to {MAX_LABEL_POSITION}"));
@@ -191,8 +212,11 @@ pub fn clean_label(label: LabelInput) -> Result<LabelInput, String> {
 }
 
 fn clean_color(c: &str) -> Result<String, String> {
-    let hex = c.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
-    hex.map(|h| format!("#{}", h.to_ascii_lowercase())).ok_or("colours must look like #1a2b3c".to_string())
+    let hex = c
+        .strip_prefix('#')
+        .filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    hex.map(|h| format!("#{}", h.to_ascii_lowercase()))
+        .ok_or("colours must look like #1a2b3c".to_string())
 }
 
 /// With the colour in the form the database keeps.
@@ -229,8 +253,14 @@ fn validate_body(content: &str, attachment_ids: &[String]) -> Result<(), String>
 
 /// In the form the database keeps: trimmed, the shortcut in lower case without its "/", lower case colours, no empty category.
 pub fn clean_quick_message(m: QuickMessageInput) -> Result<QuickMessageInput, String> {
-    let shortcut = m.shortcut.map(|s| s.trim().trim_start_matches('/').to_ascii_lowercase()).filter(|s| !s.is_empty());
-    if shortcut.as_deref().is_some_and(|s| s.len() > 20 || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')) {
+    let shortcut = m
+        .shortcut
+        .map(|s| s.trim().trim_start_matches('/').to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    if shortcut
+        .as_deref()
+        .is_some_and(|s| s.len() > 20 || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+    {
         return Err("shortcut must be 1-20 characters of a-z, 0-9, '_' or '-'".to_string());
     }
     let title = m.title.trim().to_string();
@@ -238,7 +268,10 @@ pub fn clean_quick_message(m: QuickMessageInput) -> Result<QuickMessageInput, St
         return Err(format!("title must have 1 to {MAX_QUICK_TITLE_CHARS} characters"));
     }
     let category = m.category.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
-    if category.as_deref().is_some_and(|c| c.chars().count() > MAX_LABEL_NAME_CHARS) {
+    if category
+        .as_deref()
+        .is_some_and(|c| c.chars().count() > MAX_LABEL_NAME_CHARS)
+    {
         return Err(format!("category longer than {MAX_LABEL_NAME_CHARS} characters"));
     }
     if m.position.is_some_and(|p| !(0..=MAX_LABEL_POSITION).contains(&p)) {
@@ -248,8 +281,13 @@ pub fn clean_quick_message(m: QuickMessageInput) -> Result<QuickMessageInput, St
     if m.children.len() > MAX_QUICK_CHILDREN {
         return Err(format!("more than {MAX_QUICK_CHILDREN} child messages"));
     }
-    m.children.iter().try_for_each(|c| validate_body(&c.content, &c.attachment_ids))?;
-    let ids = m.attachment_ids.iter().chain(m.children.iter().flat_map(|c| &c.attachment_ids));
+    m.children
+        .iter()
+        .try_for_each(|c| validate_body(&c.content, &c.attachment_ids))?;
+    let ids = m
+        .attachment_ids
+        .iter()
+        .chain(m.children.iter().flat_map(|c| &c.attachment_ids));
     if ids.clone().collect::<HashSet<_>>().len() != ids.count() {
         return Err("an attachment is used twice".to_string());
     }
@@ -265,7 +303,13 @@ pub fn clean_quick_message(m: QuickMessageInput) -> Result<QuickMessageInput, St
 
 /// `Err` is a human-readable reason, returned as HTTP 400.
 pub fn validate_reply(reply: &SendReplyRequest) -> Result<(), String> {
-    let SendReplyRequest { client_message_id, content, attachment_ids, sticker_id, quote_message_id } = reply;
+    let SendReplyRequest {
+        client_message_id,
+        content,
+        attachment_ids,
+        sticker_id,
+        quote_message_id,
+    } = reply;
     validate_client_id("clientMessageId", client_message_id)?;
     if quote_message_id.is_some() && (sticker_id.is_some() || !attachment_ids.is_empty()) {
         return Err("a quote goes with a text only".to_string());
@@ -301,9 +345,15 @@ mod tests {
             })
         };
         let ok = label("  KHÁCH PHÁ ", "q", "#F43F5E").unwrap();
-        assert_eq!((ok.name.as_str(), ok.shortcut.as_deref(), ok.background.as_str()), ("KHÁCH PHÁ", Some("Q"), "#f43f5e"));
+        assert_eq!(
+            (ok.name.as_str(), ok.shortcut.as_deref(), ok.background.as_str()),
+            ("KHÁCH PHÁ", Some("Q"), "#f43f5e")
+        );
         assert_eq!(label("a", " ", "#000000").unwrap().shortcut, None);
-        assert_eq!(label("a", " ntva ", "#000000").unwrap().shortcut.as_deref(), Some("NTVA"));
+        assert_eq!(
+            label("a", " ntva ", "#000000").unwrap().shortcut.as_deref(),
+            Some("NTVA")
+        );
         assert_eq!(label("a", "12", "#000000").unwrap().shortcut.as_deref(), Some("12"));
         for shortcut in ["0", "Đ", "-", "n t", "nguyen-anh", &"x".repeat(MAX_LABEL_CODE + 1)] {
             assert!(label("a", shortcut, "#000000").is_err(), "{shortcut}");
@@ -333,7 +383,15 @@ mod tests {
             })
         };
         let ok = quick(" /Gia-12 ", " Giá ", "Dạ").unwrap();
-        assert_eq!((ok.shortcut.as_deref(), ok.title.as_str(), ok.background.as_str(), ok.category), (Some("gia-12"), "Giá", "#ff0000", None));
+        assert_eq!(
+            (
+                ok.shortcut.as_deref(),
+                ok.title.as_str(),
+                ok.background.as_str(),
+                ok.category
+            ),
+            (Some("gia-12"), "Giá", "#ff0000", None)
+        );
         assert_eq!(quick("/", "a", "b").unwrap().shortcut, None);
         for bad in ["/giá", "a b", &"x".repeat(21)] {
             assert!(quick(bad, "a", "b").is_err(), "{bad}");
@@ -342,7 +400,10 @@ mod tests {
         assert!(quick("1", "a", " ").is_err());
         let mut twice = quick("1", "a", "b").unwrap();
         twice.attachment_ids = vec!["x".into()];
-        twice.children = vec![contracts::QuickChildInput { content: String::new(), attachment_ids: vec!["x".into()] }];
+        twice.children = vec![contracts::QuickChildInput {
+            content: String::new(),
+            attachment_ids: vec!["x".into()],
+        }];
         assert!(clean_quick_message(twice).is_err());
     }
 
@@ -356,7 +417,10 @@ mod tests {
                 attachment_ids: Vec::new(),
             })
         };
-        assert_eq!(note("abcdefgh", "x", Some("#FEF3C7")).unwrap().color.as_deref(), Some("#fef3c7"));
+        assert_eq!(
+            note("abcdefgh", "x", Some("#FEF3C7")).unwrap().color.as_deref(),
+            Some("#fef3c7")
+        );
         assert_eq!(note("abcdefgh", "x", None).unwrap().color, None);
         assert!(note("abcdefgh", "x", Some("red")).is_err());
         assert!(note("short", "x", None).is_err());
@@ -386,7 +450,12 @@ mod tests {
         assert!(check("abcdefgh", "", &[], sticker).is_ok());
         assert!(check("abcdefgh", "hi", &[], sticker).is_err());
         assert!(check("abcdefgh", "", &["a"], sticker).is_err());
-        for bad in ["", "d90a1f6c2229cb77923", "D90A1F6C2229CB779238", "../../../../../../etc"] {
+        for bad in [
+            "",
+            "d90a1f6c2229cb77923",
+            "D90A1F6C2229CB779238",
+            "../../../../../../etc",
+        ] {
             assert!(check("abcdefgh", "", &[], Some(bad)).is_err(), "{bad}");
         }
 
@@ -417,7 +486,13 @@ mod tests {
             ..sample()
         };
         assert!(validate_inbound(&with_url("http://127.0.0.1:3002/images/a.png"), Utc::now()).is_ok());
-        for bad in ["", "file:///etc/passwd", "ftp://x/a.png", "http://x/a b.png", "javascript:alert(1)"] {
+        for bad in [
+            "",
+            "file:///etc/passwd",
+            "ftp://x/a.png",
+            "http://x/a b.png",
+            "javascript:alert(1)",
+        ] {
             assert!(validate_inbound(&with_url(bad), Utc::now()).is_err(), "{bad}");
         }
         let mut many = with_url("http://x/a.png");
@@ -429,8 +504,20 @@ mod tests {
     fn a_location_has_valid_coordinates_and_nothing_else() {
         let check = |kind, url: Option<&str>, at: Option<(f64, f64)>| {
             let coordinates = at.map(|(latitude, longitude)| Coordinates { latitude, longitude });
-            let a = InboundAttachment { kind, url: url.map(Into::into), coordinates, ..Default::default() };
-            validate_inbound(&MockWebhookRequest { content: String::new(), attachments: vec![a], ..sample() }, Utc::now())
+            let a = InboundAttachment {
+                kind,
+                url: url.map(Into::into),
+                coordinates,
+                ..Default::default()
+            };
+            validate_inbound(
+                &MockWebhookRequest {
+                    content: String::new(),
+                    attachments: vec![a],
+                    ..sample()
+                },
+                Utc::now(),
+            )
         };
         let (location, image) = (AttachmentKind::Location, AttachmentKind::Image);
         assert!(check(location, None, Some((10.7642473, 106.65643139999999))).is_ok());
@@ -446,7 +533,14 @@ mod tests {
     #[test]
     fn a_link_needs_a_web_address_and_its_extras_never_lose_the_message() {
         let check = |a: InboundAttachment| {
-            validate_inbound(&MockWebhookRequest { content: String::new(), attachments: vec![a], ..sample() }, Utc::now())
+            validate_inbound(
+                &MockWebhookRequest {
+                    content: String::new(),
+                    attachments: vec![a],
+                    ..sample()
+                },
+                Utc::now(),
+            )
         };
         let link = |url: Option<&str>| InboundAttachment {
             kind: AttachmentKind::Link,
@@ -459,12 +553,28 @@ mod tests {
         for bad in [None, Some(""), Some("javascript:alert(1)"), Some("zalo://x")] {
             assert!(check(link(bad)).is_err(), "{bad:?}");
         }
-        assert!(check(InboundAttachment { kind: AttachmentKind::Image, ..link(Some("http://x/a.png")) }).is_err());
+        assert!(
+            check(InboundAttachment {
+                kind: AttachmentKind::Image,
+                ..link(Some("http://x/a.png"))
+            })
+            .is_err()
+        );
 
-        let (description, thumbnail) = clean_extras(Some(" iPhone\r\n 17 \u{202E}Pro "), Some("https://x/a.jpg".into()));
-        assert_eq!((description.as_deref(), thumbnail.as_deref()), (Some("iPhone 17 Pro"), Some("https://x/a.jpg")));
-        assert_eq!(clean_extras(Some(" \u{200B}\n"), Some("ftp://x/a.jpg".into())), (None, None));
-        assert_eq!(clean_extras(Some(&"đ".repeat(5000)), None).0.unwrap().chars().count(), MAX_DESCRIPTION_CHARS);
+        let (description, thumbnail) =
+            clean_extras(Some(" iPhone\r\n 17 \u{202E}Pro "), Some("https://x/a.jpg".into()));
+        assert_eq!(
+            (description.as_deref(), thumbnail.as_deref()),
+            (Some("iPhone 17 Pro"), Some("https://x/a.jpg"))
+        );
+        assert_eq!(
+            clean_extras(Some(" \u{200B}\n"), Some("ftp://x/a.jpg".into())),
+            (None, None)
+        );
+        assert_eq!(
+            clean_extras(Some(&"đ".repeat(5000)), None).0.unwrap().chars().count(),
+            MAX_DESCRIPTION_CHARS
+        );
     }
 
     #[test]
@@ -538,7 +648,10 @@ mod tests {
         assert!(validate_inbound(&d, Utc::now()).is_err());
 
         for (id, ok) in [("m-0", true), ("", false), ("a\nb", false)] {
-            let quoting = MockWebhookRequest { quote_message_id: Some(id.into()), ..sample() };
+            let quoting = MockWebhookRequest {
+                quote_message_id: Some(id.into()),
+                ..sample()
+            };
             assert_eq!(validate_inbound(&quoting, Utc::now()).is_ok(), ok, "{id:?}");
         }
     }

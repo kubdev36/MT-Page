@@ -51,7 +51,10 @@ async fn create_if_missing(options: &PgConnectOptions, name: &str) -> Result<()>
     if !exists {
         // The name passed check_name, but it is still quoted: it cannot be a parameter here.
         let quoted = format!("\"{}\"", name.replace('"', "\"\""));
-        match sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {quoted}"))).execute(&mut admin).await {
+        match sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {quoted}")))
+            .execute(&mut admin)
+            .await
+        {
             Ok(_) => {}
             // Another test binary made it first.
             Err(sqlx::Error::Database(e)) if matches!(e.code().as_deref(), Some("42P04" | "23505")) => {}

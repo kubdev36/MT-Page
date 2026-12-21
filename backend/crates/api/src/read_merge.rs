@@ -39,8 +39,11 @@ async fn live_pending(
         return Ok(view.messages.into_iter().filter(in_scope).collect());
     }
     // Every channel, not only this scope: the result is shared with the next readers of this snapshot.
-    let keys: Vec<ConvKey> =
-        view.messages.iter().map(|m| (m.channel_id.clone(), m.external_message_id.clone())).collect();
+    let keys: Vec<ConvKey> = view
+        .messages
+        .iter()
+        .map(|m| (m.channel_id.clone(), m.external_message_id.clone()))
+        .collect();
     let stored: HashSet<ConvKey> = common::timing::pg(database::read::existing_messages(pool, &keys)).await?;
     let (stale, live): (Vec<MessageDto>, Vec<MessageDto>) = view
         .messages
@@ -74,8 +77,10 @@ pub async fn merge_conversations(
     }
 
     // Stored conversations with pending messages may be outside the page: load them.
-    let listed: HashSet<ConvKey> =
-        items.iter().map(|c| (c.channel_id.clone(), c.external_conversation_id.clone())).collect();
+    let listed: HashSet<ConvKey> = items
+        .iter()
+        .map(|c| (c.channel_id.clone(), c.external_conversation_id.clone()))
+        .collect();
     let missing: Vec<ConvKey> = by_conv.keys().filter(|k| !listed.contains(*k)).cloned().collect();
     items.extend(common::timing::pg(database::read::conversations_by_keys(pool, channels, &missing)).await?);
 
@@ -83,7 +88,10 @@ pub async fn merge_conversations(
         msgs.sort_by(newest_first);
         let newest = &msgs[0];
         let pending_count = msgs.len() as i32;
-        match items.iter_mut().find(|c| c.channel_id == key.0 && c.external_conversation_id == key.1) {
+        match items
+            .iter_mut()
+            .find(|c| c.channel_id == key.0 && c.external_conversation_id == key.1)
+        {
             Some(c) => {
                 c.unread_count += pending_count;
                 let newer = match (c.last_message_at, c.last_message_external_id.as_deref()) {
@@ -133,7 +141,11 @@ pub async fn unread_conversations(
 ) -> Result<i64, sqlx::Error> {
     let stored = common::timing::pg(database::read::count_unread_for(pool, scope, vis)).await?;
     let channels = &vis.whole(scope);
-    let pending: HashSet<ConvKey> = live_pending(pool, store, channels).await?.iter().map(conv_key).collect();
+    let pending: HashSet<ConvKey> = live_pending(pool, store, channels)
+        .await?
+        .iter()
+        .map(conv_key)
+        .collect();
     if pending.is_empty() {
         return Ok(stored);
     }

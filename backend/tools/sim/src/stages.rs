@@ -29,7 +29,15 @@ pub struct StagesArgs {
     pub api_log: String,
 }
 
-type Row = (String, String, DateTime<Utc>, Option<DateTime<Utc>>, DateTime<Utc>, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+type Row = (
+    String,
+    String,
+    DateTime<Utc>,
+    Option<DateTime<Utc>>,
+    DateTime<Utc>,
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+);
 
 pub async fn run(args: StagesArgs) -> anyhow::Result<()> {
     let cfg = AppConfig::load()?;
@@ -48,7 +56,17 @@ pub async fn run(args: StagesArgs) -> anyhow::Result<()> {
     .fetch_all(&pool)
     .await?
     .into_iter()
-    .map(|r| (r.channel_id, r.external_message_id, r.received_at, r.picked_at, r.persisted_at, r.committed_at, r.published_at))
+    .map(|r| {
+        (
+            r.channel_id,
+            r.external_message_id,
+            r.received_at,
+            r.picked_at,
+            r.persisted_at,
+            r.committed_at,
+            r.published_at,
+        )
+    })
     .collect();
     anyhow::ensure!(!rows.is_empty(), "no message of run {} in the database", args.run);
 
@@ -62,49 +80,77 @@ pub async fn run(args: StagesArgs) -> anyhow::Result<()> {
     let mut s: HashMap<&str, Vec<f64>> = HashMap::new();
     let mut no_commit_ts = 0;
     {
-    let mut push = |k: &'static str, v: Option<f64>| {
-        if let Some(v) = v.filter(|v| v.is_finite()) {
-            s.entry(k).or_default().push(v);
-        }
-    };
-    for (ch, ext, received, picked, write_start, committed, published) in &rows {
-        let key = format!("{ch}:{ext}");
-        let r = host(*received);
-        let enq = enqueue.get(ext.as_str()).copied();
-        let picked = picked.map(host);
-        let ws_persisted = ws.get(&(key.clone(), "persisted")).copied();
-        let ws_pending = ws.get(&(key.clone(), "pending")).copied();
-        if committed.is_none() {
-            no_commit_ts += 1;
-        }
-        let committed = committed.map(pg);
-        let published = published.map(host); // set by the dispatcher (host clock)
+        let mut push = |k: &'static str, v: Option<f64>| {
+            if let Some(v) = v.filter(|v| v.is_finite()) {
+                s.entry(k).or_default().push(v);
+            }
+        };
+        for (ch, ext, received, picked, write_start, committed, published) in &rows {
+            let key = format!("{ch}:{ext}");
+            let r = host(*received);
+            let enq = enqueue.get(ext.as_str()).copied();
+            let picked = picked.map(host);
+            let ws_persisted = ws.get(&(key.clone(), "persisted")).copied();
+            let ws_pending = ws.get(&(key.clone(), "pending")).copied();
+            if committed.is_none() {
+                no_commit_ts += 1;
+            }
+            let committed = committed.map(pg);
+            let published = published.map(host); // set by the dispatcher (host clock)
 
-        push("1 enqueue (API -> job committed)", enq);
-        push("2 queue wait (job committed -> worker picked)", picked.map(|p| p - r - enq.unwrap_or(0.0)));
-        push("3 batch wait (picked -> write tx start)", picked.map(|p| pg(*write_start) - p));
-        push("4 db write (tx start -> COMMIT)", committed.map(|c| c - pg(*write_start)));
-        push("5 outbox (COMMIT -> published to Redis)", committed.zip(published).map(|(c, p)| p - c));
-        push("6 websocket (published -> client)", published.zip(ws_persisted).map(|(p, w)| w - p));
-        push("= total DB (received -> COMMIT)", committed.map(|c| c - r));
-        push("= total UI persisted (received -> client)", ws_persisted.map(|w| w - r));
-        push("= total UI pending (received -> client)", ws_pending.map(|w| w - r));
-        push("= total UI first shown (pending or persisted)", match (ws_pending, ws_persisted) {
-            (Some(a), Some(b)) => Some(a.min(b) - r),
-            (a, b) => a.or(b).map(|w| w - r),
-        });
-    }
+            push("1 enqueue (API -> job committed)", enq);
+            push(
+                "2 queue wait (job committed -> worker picked)",
+                picked.map(|p| p - r - enq.unwrap_or(0.0)),
+            );
+            push(
+                "3 batch wait (picked -> write tx start)",
+                picked.map(|p| pg(*write_start) - p),
+            );
+            push(
+                "4 db write (tx start -> COMMIT)",
+                committed.map(|c| c - pg(*write_start)),
+            );
+            push(
+                "5 outbox (COMMIT -> published to Redis)",
+                committed.zip(published).map(|(c, p)| p - c),
+            );
+            push(
+                "6 websocket (published -> client)",
+                published.zip(ws_persisted).map(|(p, w)| w - p),
+            );
+            push("= total DB (received -> COMMIT)", committed.map(|c| c - r));
+            push("= total UI persisted (received -> client)", ws_persisted.map(|w| w - r));
+            push("= total UI pending (received -> client)", ws_pending.map(|w| w - r));
+            push(
+                "= total UI first shown (pending or persisted)",
+                match (ws_pending, ws_persisted) {
+                    (Some(a), Some(b)) => Some(a.min(b) - r),
+                    (a, b) => a.or(b).map(|w| w - r),
+                },
+            );
+        }
     }
 
-    println!("--- stages {} ({} messages, host-PG clock skew {skew_ms:+.1} ms corrected)", args.run, rows.len());
+    println!(
+        "--- stages {} ({} messages, host-PG clock skew {skew_ms:+.1} ms corrected)",
+        args.run,
+        rows.len()
+    );
     if no_commit_ts > 0 {
         println!("WARN {no_commit_ts} rows without commit timestamp (track_commit_timestamp off?)");
     }
     if enqueue.is_empty() {
-        println!("note: no enqueue durations found in {} (enqueue included in queue wait)", args.api_log);
+        println!(
+            "note: no enqueue durations found in {} (enqueue included in queue wait)",
+            args.api_log
+        );
     }
     if ws.is_empty() {
-        println!("note: no runs/{}/ws.csv (run mtm-sim listen during the test for the websocket stages)", args.run);
+        println!(
+            "note: no runs/{}/ws.csv (run mtm-sim listen during the test for the websocket stages)",
+            args.run
+        );
     }
     let mut stages: Vec<(&str, Vec<f64>)> = s.into_iter().collect();
     stages.sort_by(|a, b| a.0.cmp(b.0));
@@ -130,7 +176,9 @@ pub async fn clock_skew_ms(pool: &PgPool) -> anyhow::Result<f64> {
     for _ in 0..20 {
         let t0 = Utc::now();
         let i0 = Instant::now();
-        let pg_now = sqlx::query_scalar!(r#"SELECT clock_timestamp() AS "now!""#).fetch_one(pool).await?;
+        let pg_now = sqlx::query_scalar!(r#"SELECT clock_timestamp() AS "now!""#)
+            .fetch_one(pool)
+            .await?;
         let rtt = i0.elapsed().as_secs_f64() * 1000.0;
         let mid = t0.timestamp_micros() as f64 / 1000.0 + rtt / 2.0;
         let skew = pg_now.timestamp_micros() as f64 / 1000.0 - mid;
@@ -162,7 +210,9 @@ fn read_ws(run: &str) -> HashMap<(String, &'static str), f64> {
     let mut out = HashMap::new();
     for line in text.lines() {
         let mut p = line.split(',');
-        let (Some(key), Some(state), Some(us)) = (p.next(), p.next(), p.next()) else { continue };
+        let (Some(key), Some(state), Some(us)) = (p.next(), p.next(), p.next()) else {
+            continue;
+        };
         let state: &'static str = match state {
             "pending" => "pending",
             "persisted" => "persisted",

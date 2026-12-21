@@ -11,16 +11,44 @@ const MAX_SECONDS: &str = "3600";
 
 /// Whether the program is there.
 pub async fn check(ffmpeg: &str) -> io::Result<()> {
-    Command::new(ffmpeg).arg("-version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().await?;
+    Command::new(ffmpeg)
+        .arg("-version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await?;
     Ok(())
 }
 
 pub async fn to_mp3(ffmpeg: &str, amr: &[u8]) -> Result<Vec<u8>, String> {
     let mut child = Command::new(ffmpeg)
-        .args(["-v", "error", "-protocol_whitelist", "pipe", "-f", "amr", "-i", "pipe:0", "-t", MAX_SECONDS])
+        .args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "pipe",
+            "-f",
+            "amr",
+            "-i",
+            "pipe:0",
+            "-t",
+            MAX_SECONDS,
+        ])
         // Constant bit rate: without a header in front (a pipe cannot go back to write it) it still gives the right
         // duration. 8 kHz, the rate of AMR, is not an MP3 rate that every player knows.
-        .args(["-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "48k", "-write_xing", "0"])
+        .args([
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "48k",
+            "-write_xing",
+            "0",
+        ])
         // No tag: nothing at all comes out when there is no sound.
         .args(["-id3v2_version", "0", "-f", "mp3", "pipe:1"])
         .stdin(Stdio::piped())
@@ -40,7 +68,11 @@ pub async fn to_mp3(ffmpeg: &str, amr: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|_| format!("not done after {} s", TIMEOUT.as_secs()))?;
     let output = output.map_err(|e| e.to_string())?;
     if !output.status.success() || output.stdout.is_empty() {
-        let error: String = String::from_utf8_lossy(&output.stderr).trim().chars().take(300).collect();
+        let error: String = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .chars()
+            .take(300)
+            .collect();
         return Err(format!("{}: {error}", output.status));
     }
     Ok(output.stdout)
@@ -53,6 +85,11 @@ mod tests {
     #[tokio::test]
     async fn a_missing_program_is_an_error() {
         assert!(check("no-such-ffmpeg").await.is_err());
-        assert!(to_mp3("no-such-ffmpeg", b"#!AMR\n").await.unwrap_err().contains("no-such-ffmpeg"));
+        assert!(
+            to_mp3("no-such-ffmpeg", b"#!AMR\n")
+                .await
+                .unwrap_err()
+                .contains("no-such-ffmpeg")
+        );
     }
 }

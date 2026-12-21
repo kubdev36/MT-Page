@@ -187,8 +187,15 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
 
 pub async fn run(args: PlatformArgs) -> anyhow::Result<()> {
     let state = new_state(&args);
-    let settings = zalo::Settings { webhook_url: args.zalo_webhook.clone(), ..Default::default() };
-    let zalo = web::Data::new(Mutex::new(zalo::Zalo::new(&args.zalo_oas, settings, format!("http://{}", args.bind))));
+    let settings = zalo::Settings {
+        webhook_url: args.zalo_webhook.clone(),
+        ..Default::default()
+    };
+    let zalo = web::Data::new(Mutex::new(zalo::Zalo::new(
+        &args.zalo_oas,
+        settings,
+        format!("http://{}", args.bind),
+    )));
     println!(
         "mock platform on http://{} fail_rate={} lost_response_rate={} latency_ms={}",
         args.bind, args.fail_rate, args.lost_response_rate, args.latency_ms
@@ -244,10 +251,14 @@ async fn image(state: Shared, name: web::Path<String>) -> HttpResponse {
         return HttpResponse::NotFound().finish();
     }
     if name.starts_with("text") {
-        return HttpResponse::Ok().content_type("image/png").body("<script>not an image</script>");
+        return HttpResponse::Ok()
+            .content_type("image/png")
+            .body("<script>not an image</script>");
     }
     state.lock().unwrap().counters.image_downloads += 1;
-    HttpResponse::Ok().content_type("image/png").body(crate::png::image(&name))
+    HttpResponse::Ok()
+        .content_type("image/png")
+        .body(crate::png::image(&name))
 }
 
 #[derive(Deserialize)]
@@ -264,7 +275,9 @@ async fn sticker(state: Shared, q: web::Query<StickerQuery>) -> HttpResponse {
     if q.eid.starts_with("missing") {
         return HttpResponse::NotFound().finish();
     }
-    HttpResponse::Ok().content_type("image/png").body(crate::png::sticker(&q.eid))
+    HttpResponse::Ok()
+        .content_type("image/png")
+        .body(crate::png::sticker(&q.eid))
 }
 
 /// Any name is the same ten seconds (H.264, AAC), except `missing*` (404) and `text*` (200 but not a video).
@@ -276,8 +289,11 @@ async fn video(state: Shared, name: web::Path<String>) -> HttpResponse {
     if name.starts_with("missing") {
         return HttpResponse::NotFound().finish();
     }
-    let bytes: &'static [u8] =
-        if name.starts_with("text") { b"<script>not a video</script>" } else { include_bytes!("../assets/clip.mp4") };
+    let bytes: &'static [u8] = if name.starts_with("text") {
+        b"<script>not a video</script>"
+    } else {
+        include_bytes!("../assets/clip.mp4")
+    };
     HttpResponse::Ok().content_type("video/mp4").body(bytes)
 }
 
@@ -306,13 +322,20 @@ async fn file(state: Shared, name: web::Path<String>) -> HttpResponse {
     if name.starts_with("missing") {
         return HttpResponse::NotFound().finish();
     }
-    let bytes = if name.starts_with("big") { vec![0; 50 * 1024 * 1024 + 1] } else { pdf(&name) };
+    let bytes = if name.starts_with("big") {
+        vec![0; 50 * 1024 * 1024 + 1]
+    } else {
+        pdf(&name)
+    };
     HttpResponse::Ok().content_type("application/octet-stream").body(bytes)
 }
 
 /// One page that shows `text` (ASCII).
 fn pdf(text: &str) -> Vec<u8> {
-    let text: String = text.chars().filter(|c| c.is_ascii_alphanumeric() || " .-_".contains(*c)).collect();
+    let text: String = text
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || " .-_".contains(*c))
+        .collect();
     let page = format!("BT /F1 18 Tf 40 780 Td ({text}) Tj ET");
     let objects = [
         "<</Type/Catalog/Pages 2 0 R>>".to_string(),
@@ -346,7 +369,9 @@ async fn upload(state: Shared, body: web::Bytes) -> HttpResponse {
 #[get("/media/{id}")]
 async fn uploaded(state: Shared, id: web::Path<String>) -> HttpResponse {
     match state.lock().unwrap().media.get(id.as_str()) {
-        Some(bytes) => HttpResponse::Ok().content_type("application/octet-stream").body(bytes.clone()),
+        Some(bytes) => HttpResponse::Ok()
+            .content_type("application/octet-stream")
+            .body(bytes.clone()),
         None => HttpResponse::NotFound().finish(),
     }
 }
@@ -370,7 +395,12 @@ async fn tell_receipts(url: String, channel_id: String, conversation_id: String,
 
 #[post("/send")]
 async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendRequest>) -> HttpResponse {
-    let Some(key) = req.headers().get("idempotency-key").and_then(|v| v.to_str().ok()).map(str::to_string) else {
+    let Some(key) = req
+        .headers()
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+    else {
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": "Idempotency-Key header is required" }));
     };
     let latency = {
@@ -398,7 +428,11 @@ async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendReque
     }
     let media_ids: Vec<String> = body.attachments.iter().map(|a| a.media_id.clone()).collect();
     // Stickers are the platform's own, not uploads.
-    if body.attachments.iter().any(|a| a.kind != AttachmentKind::Sticker && !s.media.contains_key(&a.media_id)) {
+    if body
+        .attachments
+        .iter()
+        .any(|a| a.kind != AttachmentKind::Sticker && !s.media.contains_key(&a.media_id))
+    {
         s.counters.rejected += 1;
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": "unknown mediaId" }));
     }
@@ -428,7 +462,12 @@ async fn send(req: HttpRequest, state: Shared, body: web::Json<PlatformSendReque
         });
         s.by_key.insert(key, i);
         if let Some(url) = s.receipts_url.clone() {
-            actix_web::rt::spawn(tell_receipts(url, body.channel_id.clone(), body.conversation_id.clone(), id.clone()));
+            actix_web::rt::spawn(tell_receipts(
+                url,
+                body.channel_id.clone(),
+                body.conversation_id.clone(),
+                id.clone(),
+            ));
         }
         id
     };

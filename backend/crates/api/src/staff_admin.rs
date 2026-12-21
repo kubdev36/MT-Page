@@ -49,8 +49,7 @@ fn invalid(message: &str) -> HttpResponse {
 }
 
 fn no_account() -> HttpResponse {
-    HttpResponse::NotFound()
-        .json(serde_json::json!({ "error": "not found", "message": "Không có tài khoản này." }))
+    HttpResponse::NotFound().json(serde_json::json!({ "error": "not found", "message": "Không có tài khoản này." }))
 }
 
 fn no_group() -> HttpResponse {
@@ -97,10 +96,7 @@ async fn list(state: web::Data<AppState>, me: Me) -> HttpResponse {
                     id: s.id,
                     username: s.username,
                     display_name: s.display_name,
-                    role: Role::parse(&s.role)
-                        .unwrap_or(Role::Agent)
-                        .as_str()
-                        .to_string(),
+                    role: Role::parse(&s.role).unwrap_or(Role::Agent).as_str().to_string(),
                     group_id: s.group_id,
                     group_name: s.group_name,
                     locked: s.locked,
@@ -136,9 +132,7 @@ async fn add(state: web::Data<AppState>, me: Me, body: web::Json<AddInput>) -> H
     }
     let input = body.into_inner();
     let Ok(username) = clean_username(&input.username) else {
-        return invalid(
-            "Tên đăng nhập cần 3 đến 50 ký tự: chữ thường không dấu, số, dấu chấm, gạch ngang, gạch dưới.",
-        );
+        return invalid("Tên đăng nhập cần 3 đến 50 ký tự: chữ thường không dấu, số, dấu chấm, gạch ngang, gạch dưới.");
     };
     let name = match clean_name(&input.display_name) {
         Ok(v) => v,
@@ -148,15 +142,7 @@ async fn add(state: web::Data<AppState>, me: Me, body: web::Json<AddInput>) -> H
         Ok(v) => v,
         Err(r) => return *r,
     };
-    match staff::add(
-        &state.pg,
-        &username,
-        &name,
-        &hash,
-        GroupRef::Id(input.group_id),
-    )
-    .await
-    {
+    match staff::add(&state.pg, &username, &name, &hash, GroupRef::Id(input.group_id)).await {
         Ok(AddStaff::Added(id)) => {
             tracing::info!(
                 stage = "staff.add",
@@ -241,9 +227,7 @@ async fn update(
         {
             return Ok(Some(false));
         }
-        staff::credentials(pg, &username)
-            .await
-            .map(|c| Some(c.is_some()))
+        staff::credentials(pg, &username).await.map(|c| Some(c.is_some()))
     };
     match done.await {
         Ok(Some(true)) => {
@@ -280,12 +264,7 @@ async fn reset_password(
     };
     match staff::set_password(&state.pg, &username, &hash).await {
         Ok(true) => {
-            tracing::info!(
-                stage = "staff.password",
-                by = me.0.id,
-                username,
-                "password reset"
-            );
+            tracing::info!(stage = "staff.password", by = me.0.id, username, "password reset");
             HttpResponse::NoContent().finish()
         }
         Ok(false) => no_account(),
@@ -310,12 +289,7 @@ async fn remove(state: web::Data<AppState>, me: Me, path: web::Path<String>) -> 
     }
     match staff::delete(&state.pg, &username).await {
         Ok(true) => {
-            tracing::info!(
-                stage = "staff.delete",
-                by = me.0.id,
-                username,
-                "staff deleted"
-            );
+            tracing::info!(stage = "staff.delete", by = me.0.id, username, "staff deleted");
             HttpResponse::NoContent().finish()
         }
         Ok(false) => no_account(),
@@ -341,14 +315,12 @@ fn clean_group_name(raw: &str) -> Result<String, Box<HttpResponse>> {
 fn group_answer(change: permission_groups::Change) -> HttpResponse {
     use permission_groups::Change;
     let conflict = |code: &str, message: &str| {
-        HttpResponse::Conflict()
-            .json(serde_json::json!({ "error": code, "conflict": code, "message": message }))
+        HttpResponse::Conflict().json(serde_json::json!({ "error": code, "conflict": code, "message": message }))
     };
     match change {
         Change::Done => HttpResponse::NoContent().finish(),
-        Change::NotFound => HttpResponse::NotFound().json(
-            serde_json::json!({ "error": "not found", "message": "Không có nhóm quyền này." }),
-        ),
+        Change::NotFound => HttpResponse::NotFound()
+            .json(serde_json::json!({ "error": "not found", "message": "Không có nhóm quyền này." })),
         Change::BuiltIn => conflict("built-in", "Không sửa hay xóa được nhóm quyền mặc định."),
         Change::NameTaken => conflict("name", "Tên nhóm quyền này đã có."),
         Change::Kept => conflict("kept", "Nhóm Giám đốc luôn có quyền quản lý nhân viên."),
@@ -397,11 +369,7 @@ struct GroupInput {
 }
 
 #[post("/permission-groups")]
-async fn create_group(
-    state: web::Data<AppState>,
-    me: Me,
-    body: web::Json<GroupInput>,
-) -> HttpResponse {
+async fn create_group(state: web::Data<AppState>, me: Me, body: web::Json<GroupInput>) -> HttpResponse {
     if let Some(r) = refused(&me) {
         return r;
     }
@@ -419,9 +387,7 @@ async fn create_group(
             );
             HttpResponse::Created().json(serde_json::json!({ "id": id }))
         }
-        Ok(permission_groups::Create::NameTaken) => {
-            group_answer(permission_groups::Change::NameTaken)
-        }
+        Ok(permission_groups::Create::NameTaken) => group_answer(permission_groups::Change::NameTaken),
         Err(e) => db_error("groups.create", e),
     }
 }

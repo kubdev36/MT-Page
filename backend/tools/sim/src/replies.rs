@@ -64,9 +64,7 @@ struct Tally {
 
 pub async fn reply(api: &str, args: ReplyArgs) -> anyhow::Result<()> {
     let cfg = AppConfig::load()?;
-    let pool = PgPool::connect(&cfg.database_url)
-        .await
-        .context("connect postgres")?;
+    let pool = PgPool::connect(&cfg.database_url).await.context("connect postgres")?;
     let tag = args.tag.clone().unwrap_or_else(|| args.run.clone());
     let conversations: Vec<i64> = sqlx::query_scalar!(
         "SELECT id FROM conversations WHERE external_conversation_id LIKE $1 ORDER BY external_conversation_id",
@@ -110,8 +108,7 @@ pub async fn reply(api: &str, args: ReplyArgs) -> anyhow::Result<()> {
         args.reject_every
     );
 
-    let client =
-        crate::session::client(&crate::session::login(api).await?, Duration::from_secs(5))?;
+    let client = crate::session::client(&crate::session::login(api).await?, Duration::from_secs(5))?;
     let started = Instant::now();
     let tasks = per_conv.into_values().map(|list| {
         let client = client.clone();
@@ -247,9 +244,7 @@ struct OutRow {
 
 pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
     let cfg = AppConfig::load()?;
-    let pool = PgPool::connect(&cfg.database_url)
-        .await
-        .context("connect postgres")?;
+    let pool = PgPool::connect(&cfg.database_url).await.context("connect postgres")?;
     let tag = args.tag.clone().unwrap_or_else(|| args.run.clone());
     let like = format!("out-{tag}-r%");
 
@@ -281,8 +276,7 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
         .fetch_one(&pool)
         .await?;
         let (sending, unpublished) = (r.sending, r.unpublished);
-        if (sending == 0 && unpublished == 0) || started.elapsed() > Duration::from_secs(args.wait)
-        {
+        if (sending == 0 && unpublished == 0) || started.elapsed() > Duration::from_secs(args.wait) {
             break (sending, unpublished);
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -302,10 +296,7 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
     )
     .fetch_all(&pool)
     .await?;
-    let by_ext: HashMap<&str, &OutRow> = rows
-        .iter()
-        .map(|r| (r.external_message_id.as_str(), r))
-        .collect();
+    let by_ext: HashMap<&str, &OutRow> = rows.iter().map(|r| (r.external_message_id.as_str(), r)).collect();
     let missing: Vec<&str> = accepted
         .iter()
         .map(|(c, _, _)| c.as_str())
@@ -320,10 +311,7 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
         })
         .count();
     let sent = rows.iter().filter(|r| r.delivery_status == "sent").count();
-    let failed = rows
-        .iter()
-        .filter(|r| r.delivery_status == "failed")
-        .count();
+    let failed = rows.iter().filter(|r| r.delivery_status == "failed").count();
     let max_attempts = rows.iter().map(|r| r.delivery_attempts).max().unwrap_or(0);
     let retried = rows.iter().filter(|r| r.delivery_attempts > 1).count();
     let r = sqlx::query!(
@@ -337,15 +325,8 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
     let (events, events_unpublished) = (r.events, r.unpublished);
 
     let platform = args.platform.as_ref().unwrap_or(&cfg.platform_url);
-    let url = format!(
-        "{}/deliveries?contains=out-{tag}-r",
-        platform.trim_end_matches('/')
-    );
-    let platform: serde_json::Value = reqwest::get(&url)
-        .await
-        .context("platform /deliveries")?
-        .json()
-        .await?;
+    let url = format!("{}/deliveries?contains=out-{tag}-r", platform.trim_end_matches('/'));
+    let platform: serde_json::Value = reqwest::get(&url).await.context("platform /deliveries")?.json().await?;
     let items = platform["items"].as_array().cloned().unwrap_or_default();
     let mut delivered: HashMap<String, (u64, String, u64)> = HashMap::new(); // key -> (seq, provider id, requests)
     for d in &items {
@@ -353,10 +334,7 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
             d["key"].as_str().unwrap_or_default().to_string(),
             (
                 d["seq"].as_u64().unwrap_or(0),
-                d["providerMessageId"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string(),
+                d["providerMessageId"].as_str().unwrap_or_default().to_string(),
                 d["requests"].as_u64().unwrap_or(0),
             ),
         );
@@ -389,10 +367,7 @@ pub async fn verify_out(args: VerifyOutArgs) -> anyhow::Result<()> {
 
     let expected_sent = accepted.len().saturating_sub(args.expect_failed);
     let checks = [
-        (
-            "every accepted reply is stored (missing = 0)",
-            missing.is_empty(),
-        ),
+        ("every accepted reply is stored (missing = 0)", missing.is_empty()),
         (
             "each reply stored once, in the right conversation",
             rows.len() == accepted.len() && wrong_conversation == 0,

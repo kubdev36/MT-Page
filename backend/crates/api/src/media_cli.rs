@@ -13,7 +13,10 @@ pub async fn run(cfg: &AppConfig, args: &[String]) -> Result<()> {
     let store = MediaStore::configured(cfg)?;
     match args.first().map(String::as_str) {
         Some("check") => {
-            store.check().await.with_context(|| format!("cannot reach {}", store.describe()))?;
+            store
+                .check()
+                .await
+                .with_context(|| format!("cannot reach {}", store.describe()))?;
             println!("ok: {}", store.describe());
             Ok(())
         }
@@ -21,7 +24,10 @@ pub async fn run(cfg: &AppConfig, args: &[String]) -> Result<()> {
             if cfg.s3.is_none() {
                 bail!("set MEDIA_STORE=s3 and the S3_* settings first: they say where to copy to");
             }
-            store.check().await.with_context(|| format!("cannot reach {}", store.describe()))?;
+            store
+                .check()
+                .await
+                .with_context(|| format!("cannot reach {}", store.describe()))?;
             let dir = args.get(1).cloned().unwrap_or_else(|| cfg.media_dir.clone());
             upload_local(&store, &dir).await
         }
@@ -31,7 +37,9 @@ pub async fn run(cfg: &AppConfig, args: &[String]) -> Result<()> {
 
 async fn upload_local(store: &MediaStore, dir: &str) -> Result<()> {
     let disk = MediaStore::new(dir);
-    let mut entries = tokio::fs::read_dir(dir).await.with_context(|| format!("cannot read {dir}"))?;
+    let mut entries = tokio::fs::read_dir(dir)
+        .await
+        .with_context(|| format!("cannot read {dir}"))?;
     let (mut copied, mut skipped, mut failed) = (0usize, 0usize, 0usize);
     while let Some(entry) = entries.next_entry().await? {
         let name = entry.file_name().to_string_lossy().to_string();
@@ -61,7 +69,10 @@ async fn upload_local(store: &MediaStore, dir: &str) -> Result<()> {
             println!("{copied} copied, {skipped} already there, {failed} failed so far");
         }
     }
-    println!("done: {copied} copied, {skipped} already there, {failed} failed, into {}", store.describe());
+    println!(
+        "done: {copied} copied, {skipped} already there, {failed} failed, into {}",
+        store.describe()
+    );
     if failed > 0 {
         bail!("{failed} files were not copied: run it again");
     }

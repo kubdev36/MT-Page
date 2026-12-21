@@ -8,7 +8,10 @@ use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
 
 pub fn every() -> Duration {
-    let ms = std::env::var("ASSIGN_EVERY_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|ms| *ms >= 100);
+    let ms = std::env::var("ASSIGN_EVERY_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|ms| *ms >= 100);
     Duration::from_millis(ms.unwrap_or(2000))
 }
 

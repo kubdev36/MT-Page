@@ -38,16 +38,28 @@ async fn main() -> Result<()> {
     let outbox_notify = Arc::new(Notify::new());
     // Write-behind (ADR-004, ADR-010): the pending cache is cleared only after each COMMIT.
     let pending = Arc::new(realtime::PendingStore::new(redis.clone()));
-    let batch = batch::spawn(pool.clone(), batch::BatchLimits::from_config(&cfg), outbox_notify.clone(), pending);
+    let batch = batch::spawn(
+        pool.clone(),
+        batch::BatchLimits::from_config(&cfg),
+        outbox_notify.clone(),
+        pending,
+    );
     let fault_sleep_after_commit = std::env::var("FAULT_SLEEP_AFTER_COMMIT_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|ms| *ms > 0)
         .map(Duration::from_millis);
     if let Some(d) = fault_sleep_after_commit {
-        tracing::warn!(stage = "startup", pause_ms = d.as_millis() as u64, "FAULT INJECTION ENABLED: sleep after commit (test only)");
+        tracing::warn!(
+            stage = "startup",
+            pause_ms = d.as_millis() as u64,
+            "FAULT INJECTION ENABLED: sleep after commit (test only)"
+        );
     }
-    let deps = IngestDeps { batch, fault_sleep_after_commit };
+    let deps = IngestDeps {
+        batch,
+        fault_sleep_after_commit,
+    };
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     tokio::spawn(async move {
@@ -60,7 +72,12 @@ async fn main() -> Result<()> {
     let wake = wakeup::spawn_source(&cfg, redis.clone(), pool.clone());
 
     let outbox_notify_for_sender = outbox_notify.clone();
-    tokio::spawn(assigner::run(pool.clone(), assigner::every(), outbox_notify.clone(), shutdown_rx.clone()));
+    tokio::spawn(assigner::run(
+        pool.clone(),
+        assigner::every(),
+        outbox_notify.clone(),
+        shutdown_rx.clone(),
+    ));
     let redis_for_sender = redis.clone();
     tokio::spawn(dispatcher::run(pool.clone(), redis, outbox_notify, shutdown_rx.clone()));
     tokio::spawn(cleanup::run(pool.clone(), cfg.clone(), shutdown_rx.clone()));
@@ -68,7 +85,9 @@ async fn main() -> Result<()> {
     let store = ::media::MediaStore::configured(&cfg)?;
     match store.check().await {
         Ok(()) => tracing::info!(stage = "startup", media = %store.describe(), "media store reachable"),
-        Err(e) => tracing::error!(stage = "media.unreachable", media = %store.describe(), error = %e, "images and files cannot be stored"),
+        Err(e) => {
+            tracing::error!(stage = "media.unreachable", media = %store.describe(), error = %e, "images and files cannot be stored")
+        }
     }
     tokio::spawn(media::Downloader::new(pool.clone(), &cfg)?.run(shutdown_rx.clone()));
 
@@ -79,7 +98,11 @@ async fn main() -> Result<()> {
         .filter(|ms| *ms > 0)
         .map(Duration::from_millis);
     if let Some(d) = fault_sleep_after_send {
-        tracing::warn!(stage = "startup", pause_ms = d.as_millis() as u64, "FAULT INJECTION ENABLED: sleep after send (test only)");
+        tracing::warn!(
+            stage = "startup",
+            pause_ms = d.as_millis() as u64,
+            "FAULT INJECTION ENABLED: sleep after send (test only)"
+        );
     }
     let sender = sender::Sender::new(pool.clone(), &cfg, outbox_notify_for_sender, fault_sleep_after_send)?;
     let outbound_wake = wakeup::spawn_redis_source(redis_for_sender, contracts::OUTBOUND_WAKE_CHANNEL);
@@ -101,7 +124,11 @@ async fn main() -> Result<()> {
         if started.elapsed() > BACKOFF_MAX {
             backoff = BACKOFF_START;
         }
-        tracing::info!(stage = "supervisor", backoff_ms = backoff.as_millis() as u64, "restarting worker instance");
+        tracing::info!(
+            stage = "supervisor",
+            backoff_ms = backoff.as_millis() as u64,
+            "restarting worker instance"
+        );
         let mut rx = shutdown_rx.clone();
         tokio::select! {
             _ = tokio::time::sleep(backoff) => {}
