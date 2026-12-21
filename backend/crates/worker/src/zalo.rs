@@ -112,7 +112,12 @@ impl ZaloApi {
     /// Returns Zalo's message id.
     pub async fn send(&self, oa: &str, user: &str, message: &OutMessage<'_>) -> Result<String, ZaloError> {
         let body = message_body(user, message);
-        let data = self.call(oa, self.http.post(format!("{}/v3.0/oa/message/cs", self.base)).json(&body)).await?;
+        let data = self
+            .call(
+                oa,
+                self.http.post(format!("{}/v3.0/oa/message/cs", self.base)).json(&body),
+            )
+            .await?;
         // "Success" without an id is not proof enough to call it sent.
         string(&data["message_id"]).ok_or_else(|| ZaloError::Unknown("Zalo trả lời thiếu mã tin nhắn".into()))
     }
@@ -137,7 +142,10 @@ impl ZaloApi {
             .map_err(|e| ZaloError::NotSent(e.to_string()))?;
         // The name as plain UTF-8, like `curl -F` in Zalo's docs: a percent-encoded one could reach the customer as is.
         let form = reqwest::multipart::Form::new().percent_encode_noop().part("file", file);
-        let request = self.http.post(format!("{}/v2.0/oa/upload/{path}", self.base)).multipart(form);
+        let request = self
+            .http
+            .post(format!("{}/v2.0/oa/upload/{path}", self.base))
+            .multipart(form);
         let data = self.call(oa, request).await.map_err(|e| match e {
             ZaloError::Unknown(e) => ZaloError::NotSent(e),
             e => e,
@@ -151,7 +159,10 @@ impl ZaloApi {
         for page in 0..HISTORY_PAGES {
             self.acquire(oa)?;
             let data = json!({ "user_id": user, "offset": page * HISTORY_PAGE, "count": HISTORY_PAGE }).to_string();
-            let request = self.http.get(format!("{}/v2.0/oa/conversation", self.base)).query(&[("data", data)]);
+            let request = self
+                .http
+                .get(format!("{}/v2.0/oa/conversation", self.base))
+                .query(&[("data", data)]);
             let answer = self.call(oa, request).await?;
             let batch: Option<Vec<HistoryItem>> = answer.as_array().and_then(|a| a.iter().map(history_item).collect());
             let batch = batch.ok_or_else(|| ZaloError::Unknown("không đọc được lịch sử của Zalo".into()))?;
@@ -165,7 +176,10 @@ impl ZaloApi {
     }
 
     async fn call(&self, oa: &str, request: reqwest::RequestBuilder) -> Result<Value, ZaloError> {
-        let token = self.tokens.get(oa).ok_or_else(|| ZaloError::NotSent("OA chưa có mã truy cập".into()))?;
+        let token = self
+            .tokens
+            .get(oa)
+            .ok_or_else(|| ZaloError::NotSent("OA chưa có mã truy cập".into()))?;
         let answer = request.header("access_token", token).send().await.map_err(|e| {
             if e.is_connect() {
                 ZaloError::NotSent("không kết nối được tới Zalo".into())
@@ -184,7 +198,13 @@ impl ZaloApi {
                 if let ZaloError::Limited(pause) = error {
                     self.limiter.pause(oa, Instant::now() + pause);
                 }
-                tracing::warn!(stage = "zalo.error", oa, code, message = body["message"].as_str(), "Zalo refused a request");
+                tracing::warn!(
+                    stage = "zalo.error",
+                    oa,
+                    code,
+                    message = body["message"].as_str(),
+                    "Zalo refused a request"
+                );
                 Err(error)
             }
             None => Err(unreadable()),
@@ -222,7 +242,9 @@ fn classify(code: i64, message: &str) -> ZaloError {
         // The docs give no details for "Send message failed". Resending would be a bet that nothing was delivered.
         -200 => return ZaloError::Unknown("Zalo báo gửi không thành công (-200)".into()),
         // Fixed by connecting the OA again, not by changing the message.
-        -216 | -220 => return ZaloError::NotSent(format!("mã truy cập của OA đã hết hạn, cần kết nối lại OA ({code})")),
+        -216 | -220 => {
+            return ZaloError::NotSent(format!("mã truy cập của OA đã hết hạn, cần kết nối lại OA ({code})"));
+        }
         -201 => "Zalo báo nội dung tin không hợp lệ",
         -204 | -205 => "OA đã bị xóa hoặc không tồn tại",
         -210 => "tin vượt giới hạn cho phép của Zalo",
@@ -280,7 +302,10 @@ struct OaRequests {
 
 impl RateLimiter {
     fn new(per_minute: usize) -> Self {
-        Self { per_minute, oas: Mutex::default() }
+        Self {
+            per_minute,
+            oas: Mutex::default(),
+        }
     }
 
     fn acquire(&self, oa: &str, now: Instant) -> Result<(), Duration> {
@@ -289,7 +314,11 @@ impl RateLimiter {
         if let Some(until) = state.paused_until.filter(|t| *t > now) {
             return Err(until - now);
         }
-        while state.recent.front().is_some_and(|t| now.duration_since(*t) >= RATE_WINDOW) {
+        while state
+            .recent
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= RATE_WINDOW)
+        {
             state.recent.pop_front();
         }
         match state.recent.front() {
@@ -344,19 +373,44 @@ mod tests {
     #[test]
     fn body_has_one_image_and_its_caption() {
         let image = Uploaded::Image("att".into());
-        let body = |text: &str, with: Option<&Uploaded>| message_body("u1", &OutMessage { text, with, quote: None });
+        let body = |text: &str, with: Option<&Uploaded>| {
+            message_body(
+                "u1",
+                &OutMessage {
+                    text,
+                    with,
+                    quote: None,
+                },
+            )
+        };
         let b = body("Dạ đây ạ", Some(&image));
         assert_eq!(b["recipient"]["user_id"], "u1");
         assert_eq!(b["message"]["text"], "Dạ đây ạ");
-        assert_eq!(b["message"]["attachment"]["payload"]["elements"][0]["attachment_id"], "att");
+        assert_eq!(
+            b["message"]["attachment"]["payload"]["elements"][0]["attachment_id"],
+            "att"
+        );
         assert!(body("", Some(&image))["message"].get("text").is_none());
         assert!(body("hi", None)["message"].get("attachment").is_none());
-        let quoting = message_body("u1", &OutMessage { text: "hi", quote: Some("m1"), ..Default::default() });
+        let quoting = message_body(
+            "u1",
+            &OutMessage {
+                text: "hi",
+                quote: Some("m1"),
+                ..Default::default()
+            },
+        );
         assert_eq!(quoting["message"], json!({ "text": "hi", "quote_message_id": "m1" }));
         let file = body("", Some(&Uploaded::File("tok".into())));
-        assert_eq!(file["message"], json!({ "attachment": { "type": "file", "payload": { "token": "tok" } } }));
+        assert_eq!(
+            file["message"],
+            json!({ "attachment": { "type": "file", "payload": { "token": "tok" } } })
+        );
         let sticker = body("", Some(&Uploaded::Sticker("stk".into())));
-        assert_eq!(sticker["message"]["attachment"]["payload"]["elements"], json!([{ "media_type": "sticker", "attachment_id": "stk" }]));
+        assert_eq!(
+            sticker["message"]["attachment"]["payload"]["elements"],
+            json!([{ "media_type": "sticker", "attachment_id": "stk" }])
+        );
     }
 
     #[test]

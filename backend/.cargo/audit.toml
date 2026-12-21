@@ -1,0 +1,9 @@
+# cargo audit (CI job "audit"). Each ignored advisory says why it does not reach us; look again when it changes.
+[advisories]
+ignore = [
+    # cookie 0.16 (through actix-web 4, no fixed release of actix-web yet): nonces of *private* (encrypted)
+    # cookies can repeat in a process that forks. We never use private or signed cookies: the session cookie is
+    # a random token checked against its hash in PostgreSQL (crates/api/src/auth.rs). Drop this when actix-web
+    # moves to cookie >= 0.18.3.
+    "RUSTSEC-2026-0594",
+]

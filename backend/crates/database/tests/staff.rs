@@ -5,8 +5,7 @@ use database::staff::{self, AddStaff, GroupRef, Role};
 use sqlx::PgPool;
 
 async fn pool() -> PgPool {
-    let pool = database::testing::pool().await.expect("test database");
-    pool
+    database::testing::pool().await.expect("test database")
 }
 
 fn unique(tag: &str) -> String {
@@ -17,10 +16,7 @@ fn unique(tag: &str) -> String {
 }
 
 fn token(n: u8) -> Vec<u8> {
-    vec![n; 32]
-        .into_iter()
-        .chain(unique("t").into_bytes())
-        .collect()
+    vec![n; 32].into_iter().chain(unique("t").into_bytes()).collect()
 }
 
 #[tokio::test]
@@ -28,27 +24,16 @@ fn token(n: u8) -> Vec<u8> {
 async fn a_session_ends_with_logout_lock_or_new_password() {
     let pool = pool().await;
     let name = unique("nv");
-    let AddStaff::Added(id) = staff::add(
-        &pool,
-        &name,
-        "Thu Hà",
-        "hash-1",
-        GroupRef::BuiltIn(Role::Agent),
-    )
-    .await
-    .unwrap() else {
+    let AddStaff::Added(id) = staff::add(&pool, &name, "Thu Hà", "hash-1", GroupRef::BuiltIn(Role::Agent))
+        .await
+        .unwrap()
+    else {
         panic!("added")
     };
     assert!(matches!(
-        staff::add(
-            &pool,
-            &name,
-            "Again",
-            "hash-2",
-            GroupRef::BuiltIn(Role::Agent)
-        )
-        .await
-        .unwrap(),
+        staff::add(&pool, &name, "Again", "hash-2", GroupRef::BuiltIn(Role::Agent))
+            .await
+            .unwrap(),
         AddStaff::UsernameTaken
     ));
     let creds = staff::credentials(&pool, &name).await.unwrap().unwrap();
@@ -56,12 +41,7 @@ async fn a_session_ends_with_logout_lock_or_new_password() {
         (creds.id, creds.password_hash.as_deref(), creds.locked),
         (id, Some("hash-1"), false)
     );
-    assert!(
-        staff::credentials(&pool, &unique("nobody"))
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(staff::credentials(&pool, &unique("nobody")).await.unwrap().is_none());
 
     // Logout ends only that session.
     let (a, b) = (token(1), token(2));
@@ -73,27 +53,15 @@ async fn a_session_ends_with_logout_lock_or_new_password() {
         .unwrap();
     let s = staff::session(&pool, &a).await.unwrap().expect("session");
     assert_eq!((s.staff.id, s.staff.display_name.as_str()), (id, "Thu Hà"));
-    assert_eq!(
-        staff::end_session(&pool, &a).await.unwrap(),
-        Some((id, name.clone()))
-    );
+    assert_eq!(staff::end_session(&pool, &a).await.unwrap(), Some((id, name.clone())));
     assert_eq!(staff::end_session(&pool, &a).await.unwrap(), None);
     assert!(staff::session(&pool, &a).await.unwrap().is_none());
     assert!(staff::session(&pool, &b).await.unwrap().is_some());
 
     // Locking ends all of them, and none works while locked.
-    assert_eq!(
-        staff::set_locked(&pool, &name, true).await.unwrap(),
-        Some(id)
-    );
+    assert_eq!(staff::set_locked(&pool, &name, true).await.unwrap(), Some(id));
     assert!(staff::session(&pool, &b).await.unwrap().is_none());
-    assert!(
-        staff::credentials(&pool, &name)
-            .await
-            .unwrap()
-            .unwrap()
-            .locked
-    );
+    assert!(staff::credentials(&pool, &name).await.unwrap().unwrap().locked);
     let c = token(3);
     staff::create_session(&pool, id, &c, Some("1.2.3.4"), None)
         .await
@@ -108,18 +76,18 @@ async fn a_session_ends_with_logout_lock_or_new_password() {
     // A new password ends them too.
     assert!(staff::set_password(&pool, &name, "hash-3").await.unwrap());
     assert!(staff::session(&pool, &c).await.unwrap().is_none());
-    assert!(
-        !staff::set_password(&pool, &unique("nobody"), "x")
-            .await
-            .unwrap()
-    );
+    assert!(!staff::set_password(&pool, &unique("nobody"), "x").await.unwrap());
 
     // An old session is not used any more, and the next login clears it away.
     let d = token(4);
     staff::create_session(&pool, id, &d, Some("1.2.3.4"), None)
         .await
         .unwrap();
-    sqlx::query("UPDATE staff_sessions SET last_seen_at = now() - interval '13 hours' WHERE token_hash = $1").bind(&d).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE staff_sessions SET last_seen_at = now() - interval '13 hours' WHERE token_hash = $1")
+        .bind(&d)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert!(staff::session(&pool, &d).await.unwrap().is_none(), "idle");
     staff::create_session(&pool, id, &token(5), Some("1.2.3.4"), None)
         .await
@@ -147,17 +115,11 @@ async fn wrong_passwords_are_counted_by_name_and_by_address() {
     staff::record_login(&pool, &unique("other"), None, Some(&ip), "wrong")
         .await
         .unwrap();
-    staff::record_login(&pool, &name, None, Some(&ip), "ok")
-        .await
-        .unwrap();
+    staff::record_login(&pool, &name, None, Some(&ip), "ok").await.unwrap();
     // Address not known (through Next): counted by name only.
-    staff::record_login(&pool, &name, None, None, "wrong")
-        .await
-        .unwrap();
+    staff::record_login(&pool, &name, None, None, "wrong").await.unwrap();
     assert_eq!(
-        staff::recent_failures(&pool, &name, Some(&ip), 15)
-            .await
-            .unwrap(),
+        staff::recent_failures(&pool, &name, Some(&ip), 15).await.unwrap(),
         (4, 4)
     );
     assert_eq!(
@@ -166,12 +128,7 @@ async fn wrong_passwords_are_counted_by_name_and_by_address() {
             .unwrap(),
         (4, 0)
     );
-    assert_eq!(
-        staff::recent_failures(&pool, &name, None, 15)
-            .await
-            .unwrap(),
-        (4, 0)
-    );
+    assert_eq!(staff::recent_failures(&pool, &name, None, 15).await.unwrap(), (4, 0));
 }
 
 #[tokio::test]
@@ -179,31 +136,22 @@ async fn wrong_passwords_are_counted_by_name_and_by_address() {
 async fn old_login_attempts_and_ended_sessions_are_deleted() {
     let pool = pool().await;
     let (old, new) = (unique("old"), unique("new"));
-    staff::record_login(&pool, &old, None, None, "wrong")
+    staff::record_login(&pool, &old, None, None, "wrong").await.unwrap();
+    staff::record_login(&pool, &new, None, None, "wrong").await.unwrap();
+    sqlx::query("UPDATE login_events SET created_at = now() - interval '31 days' WHERE username = $1")
+        .bind(&old)
+        .execute(&pool)
         .await
         .unwrap();
-    staff::record_login(&pool, &new, None, None, "wrong")
-        .await
-        .unwrap();
-    sqlx::query(
-        "UPDATE login_events SET created_at = now() - interval '31 days' WHERE username = $1",
-    )
-    .bind(&old)
-    .execute(&pool)
-    .await
-    .unwrap();
     let name = unique("idle");
-    let AddStaff::Added(id) =
-        staff::add(&pool, &name, "Idle", "hash", GroupRef::BuiltIn(Role::Agent))
-            .await
-            .unwrap()
+    let AddStaff::Added(id) = staff::add(&pool, &name, "Idle", "hash", GroupRef::BuiltIn(Role::Agent))
+        .await
+        .unwrap()
     else {
         panic!("added")
     };
     let idle = token(9);
-    staff::create_session(&pool, id, &idle, None, None)
-        .await
-        .unwrap();
+    staff::create_session(&pool, id, &idle, None, None).await.unwrap();
     sqlx::query("UPDATE staff_sessions SET last_seen_at = now() - interval '13 hours' WHERE token_hash = $1")
         .bind(&idle)
         .execute(&pool)
@@ -224,12 +172,11 @@ async fn old_login_attempts_and_ended_sessions_are_deleted() {
         }
     };
     assert_eq!((left(old).await, left(new).await), (0, 1));
-    let sessions: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM staff_sessions WHERE token_hash = $1")
-            .bind(&idle)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM staff_sessions WHERE token_hash = $1")
+        .bind(&idle)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(sessions, 0);
     assert!(staff::delete(&pool, &name).await.unwrap());
 }

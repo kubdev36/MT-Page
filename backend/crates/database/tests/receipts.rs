@@ -32,19 +32,43 @@ async fn receipts_come_in_any_order_count_once_and_need_every_part() {
         quoted_id: None,
     };
     persist_one(&pool, &env).await.unwrap();
-    let conversation = list_conversations(&pool, &scope, None, 1).await.unwrap().items.remove(0).id;
+    let conversation = list_conversations(&pool, &scope, None, 1)
+        .await
+        .unwrap()
+        .items
+        .remove(0)
+        .id;
     let reply = async |client_id: &str| -> i64 {
-        let reply = NewReply { client_message_id: client_id, content: "dạ", attachments: &[], quote: None, trace_id: "t", staff_id: None };
-        let CreateReply::Created(m) = create_reply(&pool, &scope, conversation, &reply).await.unwrap() else { panic!() };
-        sqlx::query!("UPDATE messages SET claimed_by = 'test' WHERE id = $1", m.id).execute(&pool).await.unwrap();
+        let reply = NewReply {
+            client_message_id: client_id,
+            content: "dạ",
+            attachments: &[],
+            quote: None,
+            trace_id: "t",
+            staff_id: None,
+        };
+        let CreateReply::Created(m) = create_reply(&pool, &scope, conversation, &reply).await.unwrap() else {
+            panic!()
+        };
+        sqlx::query!("UPDATE messages SET claimed_by = 'test' WHERE id = $1", m.id)
+            .execute(&pool)
+            .await
+            .unwrap();
         m.id.unwrap()
     };
     let delivery = async |id: i64| -> DeliveryDto {
-        let items = list_messages(&pool, &scope, conversation, None, 20).await.unwrap().unwrap().items;
+        let items = list_messages(&pool, &scope, conversation, None, 20)
+            .await
+            .unwrap()
+            .unwrap()
+            .items;
         items.into_iter().find(|m| m.id == Some(id)).unwrap().delivery.unwrap()
     };
     let events = async |id: i64| -> i64 {
-        let n = sqlx::query_scalar!("SELECT count(*) FROM outbox_events WHERE message_id = $1 AND event_type = 'message.updated'", id);
+        let n = sqlx::query_scalar!(
+            "SELECT count(*) FROM outbox_events WHERE message_id = $1 AND event_type = 'message.updated'",
+            id
+        );
         n.fetch_one(&pool).await.unwrap().unwrap()
     };
     let tell = async |conversation: &str, kind, ids: &[&str], at: DateTime<Utc>| -> usize {
@@ -63,15 +87,28 @@ async fn receipts_come_in_any_order_count_once_and_need_every_part() {
 
     let (version, before) = (d.version, events(first).await);
     assert_eq!(tell("conv", Seen, &["pm-1", "pm-1", "other"], later).await, 1);
-    assert_eq!(tell("conv", Seen, &["pm-1"], later + Duration::seconds(9)).await, 0, "told again");
+    assert_eq!(
+        tell("conv", Seen, &["pm-1"], later + Duration::seconds(9)).await,
+        0,
+        "told again"
+    );
     let d = delivery(first).await;
-    assert_eq!((d.receipts.received_at, d.receipts.seen_at, d.version), (Some(t), Some(later), version + 1));
+    assert_eq!(
+        (d.receipts.received_at, d.receipts.seen_at, d.version),
+        (Some(t), Some(later), version + 1)
+    );
     assert_eq!(events(first).await, before + 1);
 
     // Two parts; "seen" without "received"; another conversation cannot change it.
     let second = reply("cm-000002").await;
     assert!(mark_sent(&pool, second, "test", "z-1").await.unwrap());
-    sqlx::query!("UPDATE messages SET provider_part_ids = '{z-1,z-2,\"\"}' WHERE id = $1", second).execute(&pool).await.unwrap();
+    sqlx::query!(
+        "UPDATE messages SET provider_part_ids = '{z-1,z-2,\"\"}' WHERE id = $1",
+        second
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     assert_eq!(tell("conv", Seen, &["z-1"], t).await, 1);
     assert_eq!(delivery(second).await.receipts, Default::default(), "only a part of it");
     assert_eq!(tell("conv", Seen, &["z-2"], later).await, 1);

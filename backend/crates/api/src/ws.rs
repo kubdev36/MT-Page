@@ -46,9 +46,7 @@ async fn ws(
     // Only a page of the web app may open a socket with our cookie (another site, or another program on this host,
     // must not read the conversations).
     if !allowed_origin(&req, &state.cfg.web_origins) {
-        return Ok(
-            HttpResponse::Forbidden().json(serde_json::json!({ "error": "origin not allowed" }))
-        );
+        return Ok(HttpResponse::Forbidden().json(serde_json::json!({ "error": "origin not allowed" })));
     }
     // The guard let the request in, so the cookie is there.
     let token_hash = req
@@ -58,7 +56,9 @@ async fn ws(
     let staff = me.0;
     let mut vis = match state.visibility(&staff).await {
         Ok(v) => v,
-        Err(_) => return Ok(HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "database unavailable" }))),
+        Err(_) => {
+            return Ok(HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "database unavailable" })));
+        }
     };
     let (response, mut session, mut stream) = actix_ws::handle(&req, body)?;
     let mut events = state.hub.subscribe();
@@ -66,8 +66,7 @@ async fn ws(
     tracing::info!(stage = "ws.connected", ws_id = %ws_id, channels = ?scope);
 
     actix_web::rt::spawn(async move {
-        let hello =
-            serde_json::json!({ "type": "hello", "wsId": ws_id, "channels": scope }).to_string();
+        let hello = serde_json::json!({ "type": "hello", "wsId": ws_id, "channels": scope }).to_string();
         if session.text(hello).await.is_err() {
             return;
         }

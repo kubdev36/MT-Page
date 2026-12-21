@@ -26,7 +26,11 @@ async fn serve(flags: &[&str], settings: Settings) -> (String, ZaloData) {
     let (faults, zalo) = states(flags, settings);
     let data = zalo.clone();
     let server = HttpServer::new(move || {
-        App::new().app_data(faults.clone()).app_data(data.clone()).configure(platform::routes).configure(routes)
+        App::new()
+            .app_data(faults.clone())
+            .app_data(data.clone())
+            .configure(platform::routes)
+            .configure(routes)
     })
     .workers(1)
     .bind("127.0.0.1:0")
@@ -38,13 +42,20 @@ async fn serve(flags: &[&str], settings: Settings) -> (String, ZaloData) {
 
 async fn customer_writes(url: &str, user: &str, hours_ago: i64) {
     let body = json!({ "oaId": OA, "userId": user, "text": "Shop ơi", "hoursAgo": hours_ago });
-    let r = reqwest::Client::new().post(format!("{url}/admin/zalo/message")).json(&body).send().await.unwrap();
+    let r = reqwest::Client::new()
+        .post(format!("{url}/admin/zalo/message"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 200);
 }
 
 async fn send_as(url: &str, token: &str, user: &str, message: Value) -> reqwest::Result<Value> {
     let body = json!({ "recipient": { "user_id": user }, "message": message });
-    let request = reqwest::Client::new().post(format!("{url}/v3.0/oa/message/cs")).header("access_token", token);
+    let request = reqwest::Client::new()
+        .post(format!("{url}/v3.0/oa/message/cs"))
+        .header("access_token", token);
     request.json(&body).send().await?.json().await
 }
 
@@ -55,7 +66,14 @@ async fn send_text(url: &str, user: &str, text: &str) -> Value {
 async fn history(url: &str, user: &str) -> Vec<Value> {
     let data = json!({ "user_id": user, "offset": 0, "count": 10 });
     let request = reqwest::Client::new().get(format!("{url}/v2.0/oa/conversation?data={data}"));
-    let r: Value = request.header("access_token", TOKEN).send().await.unwrap().json().await.unwrap();
+    let r: Value = request
+        .header("access_token", TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     r["data"].as_array().unwrap_or_else(|| panic!("{r}")).clone()
 }
 
@@ -67,7 +85,11 @@ async fn the_same_request_twice_reaches_the_customer_twice() {
     let b = send_text(&url, "u1", "Còn hàng ạ").await;
     assert_eq!((&a["error"], &b["error"]), (&json!(0), &json!(0)));
     assert_ne!(a["data"]["message_id"], b["data"]["message_id"]);
-    let sources: Vec<u64> = history(&url, "u1").await.iter().map(|m| m["src"].as_u64().unwrap()).collect();
+    let sources: Vec<u64> = history(&url, "u1")
+        .await
+        .iter()
+        .map(|m| m["src"].as_u64().unwrap())
+        .collect();
     assert_eq!(sources, [0, 0, 1], "newest first");
 }
 
@@ -93,27 +115,48 @@ async fn refusals_are_http_200_with_an_error_code() {
     customer_writes(&url, "fresh", 0).await;
     customer_writes(&url, "paid", 49).await;
     customer_writes(&url, "late", 7 * 24 + 1).await;
-    assert_eq!(send_text(&url, "fresh", "x").await["data"]["quota"]["quota_type"], "reply");
+    assert_eq!(
+        send_text(&url, "fresh", "x").await["data"]["quota"]["quota_type"],
+        "reply"
+    );
     let paid = send_text(&url, "paid", "x").await;
     assert_eq!((&paid["error"], paid["data"].get("quota")), (&json!(0), None));
     assert_eq!(send_text(&url, "late", "x").await["error"], -230);
     assert_eq!(send_text(&url, "stranger", "x").await["error"], -232);
     assert_eq!(send_text(&url, "fresh", &"x".repeat(MAX_TEXT_CHARS)).await["error"], 0);
-    assert_eq!(send_text(&url, "fresh", &"x".repeat(MAX_TEXT_CHARS + 1)).await["error"], -210);
-    assert_eq!(send_as(&url, "nope", "fresh", json!({ "text": "x" })).await.unwrap()["error"], -216);
+    assert_eq!(
+        send_text(&url, "fresh", &"x".repeat(MAX_TEXT_CHARS + 1)).await["error"],
+        -210
+    );
+    assert_eq!(
+        send_as(&url, "nope", "fresh", json!({ "text": "x" })).await.unwrap()["error"],
+        -216
+    );
 }
 
 #[actix_web::test]
 async fn rate_limit_is_per_oa() {
-    let (url, _) = serve(&[], Settings { rate_limit: 2, ..Default::default() }).await;
+    let (url, _) = serve(
+        &[],
+        Settings {
+            rate_limit: 2,
+            ..Default::default()
+        },
+    )
+    .await;
     customer_writes(&url, "u1", 0).await;
     let mut codes = Vec::new();
     for _ in 0..3 {
         codes.push(send_text(&url, "u1", "x").await["error"].as_i64().unwrap());
     }
     assert_eq!(codes, [0, 0, -32]);
-    let other = send_as(&url, "at-oa-test-002-1", "u1", json!({ "text": "x" })).await.unwrap();
-    assert_eq!(other["error"], -232, "own limit, but this customer never wrote to that OA");
+    let other = send_as(&url, "at-oa-test-002-1", "u1", json!({ "text": "x" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        other["error"], -232,
+        "own limit, but this customer never wrote to that OA"
+    );
 }
 
 async fn upload(url: &str, bytes: &[u8]) -> Value {
@@ -138,7 +181,10 @@ async fn one_small_image_per_message() {
     let (url, _) = serve(&[], Settings::default()).await;
     customer_writes(&url, "u1", 0).await;
     let png = crate::png::image("a.png").to_vec();
-    let id = upload(&url, &png).await["data"]["attachment_id"].as_str().unwrap().to_string();
+    let id = upload(&url, &png).await["data"]["attachment_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let mut huge = png.clone();
     huge.resize(MAX_IMAGE_BYTES + 1, 0);
     assert_eq!(upload(&url, &huge).await["error"], -210);
@@ -153,7 +199,12 @@ async fn one_small_image_per_message() {
     let newest = history(&url, "u1").await.remove(0);
     assert_eq!(newest["type"], "photo");
     let path = newest["url"].as_str().unwrap().strip_prefix("http://sim").unwrap();
-    let seen = reqwest::get(format!("{url}{path}")).await.unwrap().bytes().await.unwrap();
+    let seen = reqwest::get(format!("{url}{path}"))
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
     assert!(seen == png, "the customer sees the uploaded bytes");
 }
 
@@ -167,7 +218,10 @@ async fn a_sticker_goes_alone() {
     }}});
     assert_eq!(send_as(&url, TOKEN, "u1", message.clone()).await.unwrap()["error"], 0);
     assert_eq!(history(&url, "u1").await[0]["type"], "sticker");
-    assert_eq!(zalo.lock().unwrap().messages.last().unwrap().sticker_id.as_deref(), Some(id));
+    assert_eq!(
+        zalo.lock().unwrap().messages.last().unwrap().sticker_id.as_deref(),
+        Some(id)
+    );
     message["text"] = json!("Dạ");
     assert_eq!(send_as(&url, TOKEN, "u1", message).await.unwrap()["error"], -201);
 }
@@ -177,14 +231,28 @@ async fn a_file_goes_alone_and_only_in_four_types() {
     let (url, zalo) = serve(&[], Settings::default()).await;
     customer_writes(&url, "u1", 0).await;
     assert_eq!(upload_to(&url, "file", "a.xlsx", b"PK").await["error"], -201);
-    assert_eq!(upload_to(&url, "file", "a.pdf", &vec![b'x'; MAX_FILE_BYTES + 1]).await["error"], -210);
+    assert_eq!(
+        upload_to(&url, "file", "a.pdf", &vec![b'x'; MAX_FILE_BYTES + 1]).await["error"],
+        -210
+    );
     let answer = upload_to(&url, "file", "Báo giá.pdf", b"%PDF-1.4").await;
     let token = answer["data"]["token"].as_str().unwrap();
 
     let mut message = json!({ "attachment": { "type": "file", "payload": { "token": token } } });
     assert_eq!(send_as(&url, TOKEN, "u1", message.clone()).await.unwrap()["error"], 0);
     assert_eq!(history(&url, "u1").await[0]["type"], "file");
-    assert_eq!(zalo.lock().unwrap().messages.last().unwrap().file.as_ref().unwrap().name, "Báo giá.pdf");
+    assert_eq!(
+        zalo.lock()
+            .unwrap()
+            .messages
+            .last()
+            .unwrap()
+            .file
+            .as_ref()
+            .unwrap()
+            .name,
+        "Báo giá.pdf"
+    );
     message["text"] = json!("Dạ đây ạ");
     assert_eq!(send_as(&url, TOKEN, "u1", message).await.unwrap()["error"], -201);
 }
@@ -194,7 +262,9 @@ async fn refresh(url: &str) -> Value {
         .post(format!("{url}/v4/oa/access_token"))
         .header("secret_key", APP_SECRET)
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(format!("app_id={APP_ID}&grant_type=refresh_token&refresh_token=rt-{OA}-1"));
+        .body(format!(
+            "app_id={APP_ID}&grant_type=refresh_token&refresh_token=rt-{OA}-1"
+        ));
     request.send().await.unwrap().json().await.unwrap()
 }
 
@@ -207,8 +277,15 @@ async fn a_refresh_token_works_once_and_kills_the_old_access_token() {
     let first = refresh(&url).await;
     assert!(refresh(&url).await.get("access_token").is_none(), "single use");
     let token = first["access_token"].as_str().unwrap();
-    assert_eq!(send_as(&url, token, "u1", json!({ "text": "x" })).await.unwrap()["error"], 0);
-    assert_eq!(send_text(&url, "u1", "x").await["error"], -216, "the old access token is dead");
+    assert_eq!(
+        send_as(&url, token, "u1", json!({ "text": "x" })).await.unwrap()["error"],
+        0
+    );
+    assert_eq!(
+        send_text(&url, "u1", "x").await["error"],
+        -216,
+        "the old access token is dead"
+    );
 }
 
 // --- webhook ---
@@ -229,7 +306,11 @@ fn receiver(listener: std::net::TcpListener, status: u16) -> (Inbox, ServerHandl
         let hook = move |req: HttpRequest, body: String, inbox: web::Data<Inbox>| async move {
             let header = |name: &str| req.headers().get(name).map(|v| v.to_str().unwrap().to_string());
             let (signature, num_retry) = (header("X-ZEvent-Signature"), header("num_retry"));
-            inbox.lock().unwrap().push(Received { signature, num_retry, body });
+            inbox.lock().unwrap().push(Received {
+                signature,
+                num_retry,
+                body,
+            });
             HttpResponse::build(actix_web::http::StatusCode::from_u16(status).unwrap()).finish()
         };
         App::new().app_data(data.clone()).default_service(web::to(hook))
@@ -258,7 +339,15 @@ async fn events_are_signed_over_the_exact_body() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let hook = format!("http://{}", listener.local_addr().unwrap());
     let (inbox, _handle) = receiver(listener, 200);
-    let (url, _) = serve(&[], Settings { webhook_url: Some(hook), echo_delay_ms: 0, ..Default::default() }).await;
+    let (url, _) = serve(
+        &[],
+        Settings {
+            webhook_url: Some(hook),
+            echo_delay_ms: 0,
+            ..Default::default()
+        },
+    )
+    .await;
     customer_writes(&url, "u1", 0).await;
     until("customer event", || inbox.lock().unwrap().len() == 1).await;
     let sent = send_text(&url, "u1", "Dạ còn ạ").await;
@@ -267,11 +356,17 @@ async fn events_are_signed_over_the_exact_body() {
     let events = inbox.lock().unwrap().clone();
     let parsed: Vec<Value> = events.iter().map(|e| serde_json::from_str(&e.body).unwrap()).collect();
     assert_eq!(parsed[0]["event_name"], "user_send_text");
-    assert_eq!((&parsed[0]["sender"]["id"], &parsed[0]["recipient"]["id"]), (&json!("u1"), &json!(OA)));
+    assert_eq!(
+        (&parsed[0]["sender"]["id"], &parsed[0]["recipient"]["id"]),
+        (&json!("u1"), &json!(OA))
+    );
     assert_eq!(parsed[1]["event_name"], "oa_send_text");
     assert_eq!(parsed[1]["message"]["msg_id"], sent["data"]["message_id"]);
     for (event, v) in events.iter().zip(&parsed) {
-        assert_eq!(event.signature, Some(signature(&event.body, v["timestamp"].as_str().unwrap())));
+        assert_eq!(
+            event.signature,
+            Some(signature(&event.body, v["timestamp"].as_str().unwrap()))
+        );
     }
 }
 
@@ -281,7 +376,15 @@ async fn an_http_error_loses_the_event() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let hook = format!("http://{}", listener.local_addr().unwrap());
     let (inbox, _handle) = receiver(listener, 503);
-    let (url, zalo) = serve(&[], Settings { webhook_url: Some(hook), retry_scale: 0.0, ..Default::default() }).await;
+    let (url, zalo) = serve(
+        &[],
+        Settings {
+            webhook_url: Some(hook),
+            retry_scale: 0.0,
+            ..Default::default()
+        },
+    )
+    .await;
     customer_writes(&url, "u1", 0).await;
     until("event given up", || zalo.lock().unwrap().counters.webhooks_lost == 1).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -295,10 +398,17 @@ async fn a_refused_connection_is_retried_until_the_webhook_is_disabled() {
     let addr = listener.local_addr().unwrap();
     drop(listener);
     // 30 s becomes 3 s: time to open the receiver before the retry.
-    let settings = Settings { webhook_url: Some(format!("http://{addr}")), retry_scale: 0.1, ..Default::default() };
+    let settings = Settings {
+        webhook_url: Some(format!("http://{addr}")),
+        retry_scale: 0.1,
+        ..Default::default()
+    };
     let (url, zalo) = serve(&[], settings).await;
     customer_writes(&url, "u1", 0).await;
-    until("first retry planned", || zalo.lock().unwrap().counters.webhook_retries == 1).await;
+    until("first retry planned", || {
+        zalo.lock().unwrap().counters.webhook_retries == 1
+    })
+    .await;
     let (inbox, handle) = receiver(std::net::TcpListener::bind(addr).unwrap(), 200);
     until("event sent again", || inbox.lock().unwrap().len() == 1).await;
     assert_eq!(inbox.lock().unwrap()[0].num_retry.as_deref(), Some("1"));

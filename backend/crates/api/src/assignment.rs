@@ -88,10 +88,14 @@ async fn mine(state: web::Data<AppState>, me: Me) -> HttpResponse {
     };
     let id = me.0.id;
     let in_use: Vec<_> = configs.iter().filter(|c| c.mode == s.mode).collect();
-    let member = in_use.iter().any(|c| c.members.iter().any(|m| m.staff_id == id && m.member));
+    let member = in_use
+        .iter()
+        .any(|c| c.members.iter().any(|m| m.staff_id == id && m.member));
     let leader = in_use.iter().any(|c| {
         c.members.iter().any(|m| m.staff_id == id && m.leader)
-            || c.teams.iter().any(|t| t.members.iter().any(|m| m.staff_id == id && m.leader))
+            || c.teams
+                .iter()
+                .any(|t| t.members.iter().any(|m| m.staff_id == id && m.leader))
     });
     let teams: Vec<_> = in_use
         .iter()
@@ -157,14 +161,23 @@ async fn people(state: web::Data<AppState>) -> HttpResponse {
 async fn power(state: &AppState, me: &Me, c: &ConversationDto) -> Result<Power, sqlx::Error> {
     let s = assignment::settings(&state.pg).await?;
     let configs = assignment::configs(&state.pg).await?;
-    Ok(assignment::power_with(&s, &configs, me.0.id, me.0.can(assignment::ASSIGN), &c.channel_id, c.assignee_id))
+    Ok(assignment::power_with(
+        &s,
+        &configs,
+        me.0.id,
+        me.0.can(assignment::ASSIGN),
+        &c.channel_id,
+        c.assignee_id,
+    ))
 }
 
 #[get("/conversations/{id}/assignment")]
 async fn conversation(state: web::Data<AppState>, me: Me, path: web::Path<i64>) -> HttpResponse {
     let id = path.into_inner();
     let work = async {
-        let Some(c) = assignment::conversation(&state.pg, id).await? else { return Ok(None) };
+        let Some(c) = assignment::conversation(&state.pg, id).await? else {
+            return Ok(None);
+        };
         let power = power(&state, &me, &c).await?;
         let history = assignment::history(&state.pg, id, HISTORY).await?;
         Ok::<_, sqlx::Error>(Some((c, power, history)))
@@ -199,7 +212,12 @@ struct AssignInput {
 }
 
 #[post("/conversations/{id}/assignment")]
-async fn assign(state: web::Data<AppState>, me: Me, path: web::Path<i64>, body: web::Json<AssignInput>) -> HttpResponse {
+async fn assign(
+    state: web::Data<AppState>,
+    me: Me,
+    path: web::Path<i64>,
+    body: web::Json<AssignInput>,
+) -> HttpResponse {
     let id = path.into_inner();
     if body.staff_id.is_some() && body.team_id.is_some() {
         return invalid("Chỉ chia cho một nhân viên hoặc một nhóm.");
@@ -211,12 +229,26 @@ async fn assign(state: web::Data<AppState>, me: Me, path: web::Path<i64>, body: 
     };
     let reason = match power(&state, &me, &c).await {
         Ok(Power::Any) => "manual",
-        Ok(Power::Transfer(to)) if body.team_id.is_none() && body.staff_id.is_some_and(|s| to.contains(&s)) => "transfer",
-        Ok(Power::Transfer(_)) => return no_right("Bạn chỉ được chuyển hội thoại của mình cho nhân viên trong danh sách chuyển/nhận."),
+        Ok(Power::Transfer(to)) if body.team_id.is_none() && body.staff_id.is_some_and(|s| to.contains(&s)) => {
+            "transfer"
+        }
+        Ok(Power::Transfer(_)) => {
+            return no_right("Bạn chỉ được chuyển hội thoại của mình cho nhân viên trong danh sách chuyển/nhận.");
+        }
         Ok(Power::Nothing) => return no_right("Bạn không được chia hội thoại này."),
         Err(e) => return db_error("assignment.assign", e),
     };
-    match assignment::assign(&state.pg, id, body.version, body.staff_id, body.team_id, me.0.id, reason).await {
+    match assignment::assign(
+        &state.pg,
+        id,
+        body.version,
+        body.staff_id,
+        body.team_id,
+        me.0.id,
+        reason,
+    )
+    .await
+    {
         Ok(Assign::Done(c)) => HttpResponse::Ok().json(c),
         Ok(Assign::Stale(c)) => HttpResponse::Conflict().json(serde_json::json!({
             "error": "stale",
@@ -269,7 +301,11 @@ async fn split(state: web::Data<AppState>, me: Me, body: web::Json<SplitInput>) 
                     Ok(c) => serde_json::json!({ "id": id, "conversation": c }),
                     Err(why) => serde_json::json!({ "id": id, "error": why }),
                 })
-                .chain(hidden.into_iter().map(|id| serde_json::json!({ "id": id, "error": "Không có hội thoại này." })))
+                .chain(
+                    hidden
+                        .into_iter()
+                        .map(|id| serde_json::json!({ "id": id, "error": "Không có hội thoại này." })),
+                )
                 .collect();
             HttpResponse::Ok().json(serde_json::json!({ "items": items }))
         }
@@ -308,13 +344,21 @@ async fn stats(state: web::Data<AppState>, me: Me, q: web::Query<StatsQuery>) ->
     };
     if let Some(picked) = q.channels.as_deref() {
         // Only pages the person may see stay.
-        let picked: Vec<String> = picked.split(',').map(str::trim).filter(|c| !c.is_empty()).map(String::from).collect();
+        let picked: Vec<String> = picked
+            .split(',')
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .map(String::from)
+            .collect();
         scope.channels = Some(match scope.channels {
             None => picked,
             Some(allowed) => picked.into_iter().filter(|c| allowed.contains(c)).collect(),
         });
     }
-    let (start, end) = (assignment::vietnam_day(from), assignment::vietnam_day(to + chrono::Duration::days(1)));
+    let (start, end) = (
+        assignment::vietnam_day(from),
+        assignment::vietnam_day(to + chrono::Duration::days(1)),
+    );
     match assignment::stats(&state.pg, &scope, start, end).await {
         Ok(stats) => HttpResponse::Ok().json(stats),
         Err(e) => db_error("assignment.stats", e),

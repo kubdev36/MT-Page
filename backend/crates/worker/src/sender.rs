@@ -7,7 +7,9 @@ mod zalo;
 use std::{sync::Arc, time::Duration};
 
 use common::AppConfig;
-use contracts::{AttachmentKind, PlatformAttachment, PlatformSendRequest, PlatformSendResponse, PlatformUploadResponse};
+use contracts::{
+    AttachmentKind, PlatformAttachment, PlatformSendRequest, PlatformSendResponse, PlatformUploadResponse,
+};
 use database::outbound::{self, OutboundJob};
 use media::MediaStore;
 use serde::de::DeserializeOwned;
@@ -118,7 +120,9 @@ impl Sender {
         };
         match recorded {
             Ok(true) => {}
-            Ok(false) => tracing::warn!(stage = "outbound.claim_lost", message_key = %key, "claim lost, another sender owns the reply"),
+            Ok(false) => {
+                tracing::warn!(stage = "outbound.claim_lost", message_key = %key, "claim lost, another sender owns the reply")
+            }
             Err(e) => tracing::error!(stage = "outbound.record_failed", message_key = %key, error = %e,
                 "could not record the result, the reply is claimed again after the claim timeout"),
         }
@@ -169,8 +173,16 @@ impl Sender {
         // Uploaded again on every attempt: only the message itself is deduplicated by the platform.
         let mut attachments = Vec::with_capacity(job.attachments.len());
         for a in job.attachments.iter() {
-            let media_id = if a.kind == AttachmentKind::Sticker { a.id.clone() } else { self.upload(&a.id).await? };
-            attachments.push(PlatformAttachment { kind: a.kind, media_id, name: a.name.clone() });
+            let media_id = if a.kind == AttachmentKind::Sticker {
+                a.id.clone()
+            } else {
+                self.upload(&a.id).await?
+            };
+            attachments.push(PlatformAttachment {
+                kind: a.kind,
+                media_id,
+                name: a.name.clone(),
+            });
         }
         let body = PlatformSendRequest {
             channel_id: job.channel_id.clone(),
@@ -180,27 +192,45 @@ impl Sender {
             attachments,
             quote_message_id: job.quoted_id.clone(),
         };
-        let request =
-            self.http.post(&self.send_url).header("Idempotency-Key", key).header("X-Trace-Id", &job.trace_id).json(&body);
+        let request = self
+            .http
+            .post(&self.send_url)
+            .header("Idempotency-Key", key)
+            .header("X-Trace-Id", &job.trace_id)
+            .json(&body);
         Ok(call::<PlatformSendResponse>(request).await?.provider_message_id)
     }
 
     async fn upload(&self, media_id: &str) -> Result<String, SendError> {
         let bytes = self.media.read(media_id).await.map_err(|e| {
             let msg = short(format!("cannot read attachment {media_id}: {e}"));
-            if e.kind() == std::io::ErrorKind::NotFound { SendError::Permanent(msg) } else { SendError::Transient(msg) }
+            if e.kind() == std::io::ErrorKind::NotFound {
+                SendError::Permanent(msg)
+            } else {
+                SendError::Transient(msg)
+            }
         })?;
         let content_type = media::image_content_type(&bytes).unwrap_or("application/octet-stream");
-        let request = self.http.post(&self.upload_url).header("Content-Type", content_type).body(bytes);
+        let request = self
+            .http
+            .post(&self.upload_url)
+            .header("Content-Type", content_type)
+            .body(bytes);
         Ok(call::<PlatformUploadResponse>(request).await?.media_id)
     }
 }
 
 async fn call<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, SendError> {
-    let resp = request.send().await.map_err(|e| SendError::Transient(short(format!("request failed: {e}"))))?;
+    let resp = request
+        .send()
+        .await
+        .map_err(|e| SendError::Transient(short(format!("request failed: {e}"))))?;
     let status = resp.status();
     if status.is_success() {
-        return resp.json().await.map_err(|e| SendError::Transient(short(format!("invalid platform answer: {e}"))));
+        return resp
+            .json()
+            .await
+            .map_err(|e| SendError::Transient(short(format!("invalid platform answer: {e}"))));
     }
     let text = resp.text().await.unwrap_or_default();
     let msg = short(format!("HTTP {}: {}", status.as_u16(), text.trim()));
@@ -224,7 +254,11 @@ fn backoff(attempts: i32) -> Duration {
 }
 
 fn short(s: String) -> String {
-    if s.chars().count() <= MAX_ERROR_CHARS { s } else { s.chars().take(MAX_ERROR_CHARS).collect::<String>() + "…" }
+    if s.chars().count() <= MAX_ERROR_CHARS {
+        s
+    } else {
+        s.chars().take(MAX_ERROR_CHARS).collect::<String>() + "…"
+    }
 }
 
 #[cfg(test)]

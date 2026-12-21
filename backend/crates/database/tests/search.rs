@@ -12,8 +12,7 @@ use database::{
 use sqlx::PgPool;
 
 async fn pool() -> PgPool {
-    let pool = database::testing::pool().await.expect("test database");
-    pool
+    database::testing::pool().await.expect("test database")
 }
 
 fn channel(tag: &str) -> String {
@@ -57,7 +56,9 @@ async fn search_ignores_accents_and_finds_old_messages_and_customers() {
     let scope = [ch.clone()];
     let find = async |text: &str| -> Vec<(String, Option<String>)> {
         let hits = search(&pool, &scope, text).await.unwrap();
-        hits.into_iter().map(|h| (h.conversation.external_customer_id, h.message.map(|m| m.message_key))).collect()
+        hits.into_iter()
+            .map(|h| (h.conversation.external_customer_id, h.message.map(|m| m.message_key)))
+            .collect()
     };
     let by = |who: &str, n: Option<i64>| (who.to_string(), n.map(|n| format!("{ch}:m{n}")));
 
@@ -80,29 +81,60 @@ async fn an_undelivered_reply_asks_for_attention_until_it_is_dealt_with() {
     let pool = pool().await;
     let ch = channel("undelivered");
     let scope = [ch.clone()];
-    persist_batch(&pool, &[env(&ch, "a", 1, "hi"), env(&ch, "b", 2, "hi")]).await.unwrap();
-    let conversation = list_conversations(&pool, &scope, None, 10).await.unwrap().items.remove(1);
+    persist_batch(&pool, &[env(&ch, "a", 1, "hi"), env(&ch, "b", 2, "hi")])
+        .await
+        .unwrap();
+    let conversation = list_conversations(&pool, &scope, None, 10)
+        .await
+        .unwrap()
+        .items
+        .remove(1);
     let waiting = async || -> Vec<i64> {
-        undelivered_conversations(&pool, &scope, 10).await.unwrap().into_iter().map(|c| c.id).collect()
+        undelivered_conversations(&pool, &scope, 10)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id)
+            .collect()
     };
     let delivery = |change: ReplyChange| -> DeliveryDto {
-        let ReplyChange::Changed(m) = change else { panic!("not changed") };
+        let ReplyChange::Changed(m) = change else {
+            panic!("not changed")
+        };
         m.delivery.unwrap()
     };
 
-    let reply = NewReply { client_message_id: "r1", content: "dạ", attachments: &[], quote: None, trace_id: "t", staff_id: None };
-    let CreateReply::Created(m) = create_reply(&pool, &scope, conversation.id, &reply).await.unwrap() else { panic!() };
+    let reply = NewReply {
+        client_message_id: "r1",
+        content: "dạ",
+        attachments: &[],
+        quote: None,
+        trace_id: "t",
+        staff_id: None,
+    };
+    let CreateReply::Created(m) = create_reply(&pool, &scope, conversation.id, &reply).await.unwrap() else {
+        panic!()
+    };
     let id = m.id.unwrap();
     let fail = async || {
-        sqlx::query!("UPDATE messages SET claimed_by = 'test' WHERE id = $1", id).execute(&pool).await.unwrap();
+        sqlx::query!("UPDATE messages SET claimed_by = 'test' WHERE id = $1", id)
+            .execute(&pool)
+            .await
+            .unwrap();
         assert!(mark_failed(&pool, id, "test", "refused").await.unwrap());
     };
-    assert!(matches!(dismiss(&pool, &scope, id).await.unwrap(), ReplyChange::Unchanged(_)), "still being sent");
+    assert!(
+        matches!(dismiss(&pool, &scope, id).await.unwrap(), ReplyChange::Unchanged(_)),
+        "still being sent"
+    );
     assert!(waiting().await.is_empty());
 
     fail().await;
     assert_eq!(waiting().await, [conversation.id]);
-    assert!(matches!(dismiss(&pool, &["another".into()], id).await.unwrap(), ReplyChange::NotFound));
+    assert!(matches!(
+        dismiss(&pool, &["another".into()], id).await.unwrap(),
+        ReplyChange::NotFound
+    ));
     assert!(delivery(dismiss(&pool, &scope, id).await.unwrap()).dismissed);
     assert!(waiting().await.is_empty());
 

@@ -1,7 +1,7 @@
 use actix_web::{HttpResponse, get, post, web};
 use database::read::{
-    AssigneeFilter, ConversationCursor, MessageCursor, list_conversations_for, list_labelled_for, list_messages, list_shared, list_unlabelled_for,
-    mark_read,
+    AssigneeFilter, ConversationCursor, MessageCursor, list_conversations_for, list_labelled_for, list_messages,
+    list_shared, list_unlabelled_for, mark_read,
 };
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +13,13 @@ const MAX_UNDELIVERED: i64 = 100;
 const MAX_SEARCH_CHARS: usize = 100;
 
 pub fn routes(cfg: &mut web::ServiceConfig) {
-    cfg.service(conversations).service(unread_count).service(undelivered).service(search).service(messages).service(shared).service(read);
+    cfg.service(conversations)
+        .service(unread_count)
+        .service(undelivered)
+        .service(search)
+        .service(messages)
+        .service(shared)
+        .service(read);
 }
 
 /// Inbox header counter. The list is paged, so the client cannot count it from what it has loaded.
@@ -44,7 +50,13 @@ async fn undelivered(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQuer
         Ok(v) => v,
         Err(e) => return db_error("conversations.visibility", e),
     };
-    match common::timing::pg(database::read::undelivered_conversations(&state.pg, &scope, MAX_UNDELIVERED)).await {
+    match common::timing::pg(database::read::undelivered_conversations(
+        &state.pg,
+        &scope,
+        MAX_UNDELIVERED,
+    ))
+    .await
+    {
         Ok(mut items) => {
             items.retain(|c| vis.sees_conversation(c));
             HttpResponse::Ok().json(serde_json::json!({ "items": items }))
@@ -147,19 +159,48 @@ async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQue
     let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     if let Some(labels) = q.labels.as_deref() {
         let page = if labels == "none" {
-            common::timing::pg(list_unlabelled_for(&state.pg, &scope, &vis, who, before.as_ref(), limit)).await
+            common::timing::pg(list_unlabelled_for(
+                &state.pg,
+                &scope,
+                &vis,
+                who,
+                before.as_ref(),
+                limit,
+            ))
+            .await
         } else {
             let Ok(ids) = labels.split(',').map(str::parse).collect::<Result<Vec<i64>, _>>() else {
                 return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid labels" }));
             };
-            common::timing::pg(list_labelled_for(&state.pg, &scope, &vis, who, &ids, before.as_ref(), limit)).await
+            common::timing::pg(list_labelled_for(
+                &state.pg,
+                &scope,
+                &vis,
+                who,
+                &ids,
+                before.as_ref(),
+                limit,
+            ))
+            .await
         };
         return match page {
-            Ok(page) => HttpResponse::Ok().json(Page { items: page.items, next_cursor: page.next_cursor }),
+            Ok(page) => HttpResponse::Ok().json(Page {
+                items: page.items,
+                next_cursor: page.next_cursor,
+            }),
             Err(e) => db_error("conversations.by_label", e),
         };
     }
-    let page = match common::timing::pg(list_conversations_for(&state.pg, &scope, &vis, who, before.as_ref(), limit)).await {
+    let page = match common::timing::pg(list_conversations_for(
+        &state.pg,
+        &scope,
+        &vis,
+        who,
+        before.as_ref(),
+        limit,
+    ))
+    .await
+    {
         Ok(page) => page,
         Err(e) => return db_error("conversations.list", e),
     };
@@ -167,21 +208,22 @@ async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQue
     // stored conversation from a later page; the client keeps the first copy of each conversation.
     // Not yet stored means nobody has it yet: only those who see the whole channel get it, and no filter by owner keeps it.
     let items = match before {
-        None if who == AssigneeFilter::Any => match read_merge::merge_conversations(&state.pg, &state.pending, &vis.whole(&scope), page.items).await {
-            Ok(items) => items,
-            Err(e) => return db_error("conversations.read_merge", e),
-        },
+        None if who == AssigneeFilter::Any => {
+            match read_merge::merge_conversations(&state.pg, &state.pending, &vis.whole(&scope), page.items).await {
+                Ok(items) => items,
+                Err(e) => return db_error("conversations.read_merge", e),
+            }
+        }
         _ => page.items,
     };
-    HttpResponse::Ok().json(Page { items, next_cursor: page.next_cursor })
+    HttpResponse::Ok().json(Page {
+        items,
+        next_cursor: page.next_cursor,
+    })
 }
 
 #[get("/conversations/{id}/messages")]
-async fn messages(
-    state: web::Data<AppState>,
-    path: web::Path<i64>,
-    q: web::Query<HistoryQuery>,
-) -> HttpResponse {
+async fn messages(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<HistoryQuery>) -> HttpResponse {
     let scope = match state.scope(q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
@@ -199,7 +241,10 @@ async fn messages(
     // Negative id = provisional conversation; empty once committed (the client switches to the real one).
     if id < 0 {
         return match read_merge::pending_for_conversation(&state.pg, &state.pending, &scope, id).await {
-            Ok(items) => HttpResponse::Ok().json(Page { items, next_cursor: None }),
+            Ok(items) => HttpResponse::Ok().json(Page {
+                items,
+                next_cursor: None,
+            }),
             Err(e) => db_error("messages.read_merge", e),
         };
     }
@@ -217,7 +262,10 @@ async fn messages(
         },
         Some(_) => page.items,
     };
-    HttpResponse::Ok().json(Page { items, next_cursor: page.next_cursor })
+    HttpResponse::Ok().json(Page {
+        items,
+        next_cursor: page.next_cursor,
+    })
 }
 
 /// Stored messages with images, videos, files or links, newest first. A pending one is announced again once stored.
@@ -236,7 +284,10 @@ async fn shared(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<
     };
     let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     match common::timing::pg(list_shared(&state.pg, &scope, path.into_inner(), before, limit)).await {
-        Ok(Some(page)) => HttpResponse::Ok().json(Page { items: page.items, next_cursor: page.next_cursor }),
+        Ok(Some(page)) => HttpResponse::Ok().json(Page {
+            items: page.items,
+            next_cursor: page.next_cursor,
+        }),
         Ok(None) => not_found(),
         Err(e) => db_error("messages.shared", e),
     }

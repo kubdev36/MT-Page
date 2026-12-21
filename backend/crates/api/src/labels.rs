@@ -64,31 +64,15 @@ struct GroupInput {
 }
 
 #[put("/label-groups/{id}")]
-async fn update_group(
-    state: web::Data<AppState>,
-    path: web::Path<i64>,
-    body: web::Json<GroupInput>,
-) -> HttpResponse {
+async fn update_group(state: web::Data<AppState>, path: web::Path<i64>, body: web::Json<GroupInput>) -> HttpResponse {
     let name = match domain::label_name(&body.name) {
         Ok(v) => v,
         Err(e) => return bad_request(e),
     };
-    if let Some(unknown) = body
-        .channels
-        .iter()
-        .find(|c| !state.cfg.mock_channels.contains(c))
-    {
+    if let Some(unknown) = body.channels.iter().find(|c| !state.cfg.mock_channels.contains(c)) {
         return forbidden(format!("channel '{unknown}' is not allowed"));
     }
-    done(
-        common::timing::pg(labels::update_group(
-            &state.pg,
-            path.into_inner(),
-            name,
-            &body.channels,
-        ))
-        .await,
-    )
+    done(common::timing::pg(labels::update_group(&state.pg, path.into_inner(), name, &body.channels)).await)
 }
 
 #[delete("/label-groups/{id}")]
@@ -97,15 +81,9 @@ async fn delete_group(state: web::Data<AppState>, path: web::Path<i64>) -> HttpR
 }
 
 #[post("/label-groups/{id}/labels")]
-async fn create_label(
-    state: web::Data<AppState>,
-    path: web::Path<i64>,
-    body: web::Json<LabelInput>,
-) -> HttpResponse {
+async fn create_label(state: web::Data<AppState>, path: web::Path<i64>, body: web::Json<LabelInput>) -> HttpResponse {
     match domain::clean_label(body.into_inner()) {
-        Ok(label) => created(
-            common::timing::pg(labels::create_label(&state.pg, path.into_inner(), &label)).await,
-        ),
+        Ok(label) => created(common::timing::pg(labels::create_label(&state.pg, path.into_inner(), &label)).await),
         Err(e) => bad_request(e),
     }
 }
@@ -118,11 +96,7 @@ struct Ids {
 
 /// Into this group.
 #[post("/label-groups/{id}/copy")]
-async fn copy_labels(
-    state: web::Data<AppState>,
-    path: web::Path<i64>,
-    body: web::Json<Ids>,
-) -> HttpResponse {
+async fn copy_labels(state: web::Data<AppState>, path: web::Path<i64>, body: web::Json<Ids>) -> HttpResponse {
     match common::timing::pg(labels::copy_labels(&state.pg, &body.ids, path.into_inner())).await {
         Ok(Some(copied)) => HttpResponse::Ok().json(serde_json::json!({ "copied": copied })),
         Ok(None) => unknown(),
@@ -131,15 +105,9 @@ async fn copy_labels(
 }
 
 #[put("/labels/{id}")]
-async fn update_label(
-    state: web::Data<AppState>,
-    path: web::Path<i64>,
-    body: web::Json<LabelInput>,
-) -> HttpResponse {
+async fn update_label(state: web::Data<AppState>, path: web::Path<i64>, body: web::Json<LabelInput>) -> HttpResponse {
     match domain::clean_label(body.into_inner()) {
-        Ok(label) => done(
-            common::timing::pg(labels::update_label(&state.pg, path.into_inner(), &label)).await,
-        ),
+        Ok(label) => done(common::timing::pg(labels::update_label(&state.pg, path.into_inner(), &label)).await),
         Err(e) => bad_request(e),
     }
 }
@@ -193,52 +161,25 @@ async fn change(
         return not_stored_yet();
     }
     let result = if on {
-        common::timing::pg(labels::add_label(
-            &state.pg,
-            &scope,
-            id,
-            label,
-            &me.0.display_name,
-        ))
-        .await
+        common::timing::pg(labels::add_label(&state.pg, &scope, id, label, &me.0.display_name)).await
     } else {
-        common::timing::pg(labels::remove_label(
-            &state.pg,
-            &scope,
-            id,
-            label,
-            &me.0.display_name,
-        ))
-        .await
+        common::timing::pg(labels::remove_label(&state.pg, &scope, id, label, &me.0.display_name)).await
     };
     match result {
         Ok(LabelChange::Changed(c) | LabelChange::Unchanged(c)) => HttpResponse::Ok().json(c),
         Ok(LabelChange::ConversationNotFound) => not_found(),
-        Ok(LabelChange::LabelNotUsable) => {
-            bad_request("the label cannot be used for this channel".to_string())
-        }
+        Ok(LabelChange::LabelNotUsable) => bad_request("the label cannot be used for this channel".to_string()),
         Err(e) => db_error("labels.change", e),
     }
 }
 
 #[get("/conversations/{id}/label-events")]
-async fn history(
-    state: web::Data<AppState>,
-    path: web::Path<i64>,
-    q: web::Query<ScopeQuery>,
-) -> HttpResponse {
+async fn history(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
     let scope = match state.scope(q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
-    match common::timing::pg(labels::history(
-        &state.pg,
-        &scope,
-        path.into_inner(),
-        MAX_HISTORY,
-    ))
-    .await
-    {
+    match common::timing::pg(labels::history(&state.pg, &scope, path.into_inner(), MAX_HISTORY)).await {
         Ok(items) => HttpResponse::Ok().json(serde_json::json!({ "items": items })),
         Err(e) => db_error("labels.history", e),
     }
@@ -272,5 +213,6 @@ fn write_error(e: sqlx::Error) -> HttpResponse {
         Some("uq_label_group_channels") => "channel",
         _ => return db_error("labels.write", e),
     };
-    HttpResponse::Conflict().json(serde_json::json!({ "error": format!("this {conflict} is already in use"), "conflict": conflict }))
+    HttpResponse::Conflict()
+        .json(serde_json::json!({ "error": format!("this {conflict} is already in use"), "conflict": conflict }))
 }

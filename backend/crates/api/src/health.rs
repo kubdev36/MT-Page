@@ -23,8 +23,16 @@ struct Check {
 impl Check {
     fn from(result: Result<(), String>, required: bool) -> Self {
         match result {
-            Ok(()) => Self { ok: true, required, error: None },
-            Err(e) => Self { ok: false, required, error: Some(e) },
+            Ok(()) => Self {
+                ok: true,
+                required,
+                error: None,
+            },
+            Err(e) => Self {
+                ok: false,
+                required,
+                error: Some(e),
+            },
         }
     }
 }

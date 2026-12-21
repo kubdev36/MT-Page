@@ -61,7 +61,14 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { webhook_url: None, retry_scale: 1.0, rate_limit: 100, echo: true, echo_delay_ms: 200, history_lag_ms: 0 }
+        Self {
+            webhook_url: None,
+            retry_scale: 1.0,
+            rate_limit: 100,
+            echo: true,
+            echo_delay_ms: 200,
+            history_lag_ms: 0,
+        }
     }
 }
 
@@ -175,7 +182,10 @@ const OUT_OF_QUOTA: ApiError = (-211, "Out of quota");
 const BAD_TOKEN: ApiError = (-216, "Access token is invalid");
 const EXPIRED_TOKEN: ApiError = (-220, "access_token is expired or removed");
 const WINDOW_CLOSED: ApiError = (-230, "User has not interacted with the OA in the past 7 days");
-const NEVER_INTERACTED: ApiError = (-232, "User has not interacted with the OA, or the last interaction has expired");
+const NEVER_INTERACTED: ApiError = (
+    -232,
+    "User has not interacted with the OA, or the last interaction has expired",
+);
 
 #[derive(Deserialize)]
 struct SendRequest {
@@ -250,7 +260,11 @@ impl Zalo {
     /// Token, then rate limit. Returns the OA.
     fn authorize(&mut self, token: &str, now: DateTime<Utc>) -> Result<String, ApiError> {
         let limit = self.settings.rate_limit;
-        let (id, oa) = self.oas.iter_mut().find(|(_, oa)| oa.access_token == token).ok_or(BAD_TOKEN)?;
+        let (id, oa) = self
+            .oas
+            .iter_mut()
+            .find(|(_, oa)| oa.access_token == token)
+            .ok_or(BAD_TOKEN)?;
         if oa.access_expires_at <= now {
             return Err(EXPIRED_TOKEN);
         }
@@ -274,13 +288,20 @@ impl Zalo {
         if m.text.chars().count() > MAX_TEXT_CHARS {
             return Err(TOO_LARGE);
         }
-        let attached = m.attachment.as_ref().map(|a| self.check_attachment(oa_id, a)).transpose()?;
+        let attached = m
+            .attachment
+            .as_ref()
+            .map(|a| self.check_attachment(oa_id, a))
+            .transpose()?;
         // ASSUMPTION: the docs show no text next to a file or a sticker.
         if matches!(attached, Some(Attached::File(_) | Attached::Sticker(_))) && !m.text.is_empty() {
             return Err(INVALID);
         }
         if let Some(quoted) = &m.quote_message_id
-            && !self.messages.iter().any(|x| &x.message_id == quoted && &x.user_id == user)
+            && !self
+                .messages
+                .iter()
+                .any(|x| &x.message_id == quoted && &x.user_id == user)
         {
             return Err(INVALID);
         }
@@ -293,17 +314,25 @@ impl Zalo {
 
     fn check_attachment(&self, oa_id: &str, a: &Attachment) -> Result<Attached, ApiError> {
         let known = |id: &str, file: bool| {
-            self.uploads.get(id).is_some_and(|u| u.oa_id == oa_id && u.file_name.is_some() == file)
+            self.uploads
+                .get(id)
+                .is_some_and(|u| u.oa_id == oa_id && u.file_name.is_some() == file)
         };
         if a.kind == "file" {
             let token = &a.payload.token;
-            return if known(token, true) { Ok(Attached::File(token.clone())) } else { Err(INVALID) };
+            return if known(token, true) {
+                Ok(Attached::File(token.clone()))
+            } else {
+                Err(INVALID)
+            };
         }
         if a.kind != "template" || a.payload.template_type != "media" {
             return Err(INVALID);
         }
         // Zalo takes one image per message.
-        let [element] = a.payload.elements.as_slice() else { return Err(INVALID) };
+        let [element] = a.payload.elements.as_slice() else {
+            return Err(INVALID);
+        };
         match (element.media_type.as_str(), &element.attachment_id, &element.url) {
             ("image", Some(id), None) if known(id, false) => Ok(Attached::Image(self.upload_url(id))),
             ("image", None, Some(url)) => Ok(Attached::Image(url.clone())),
@@ -319,7 +348,11 @@ impl Zalo {
     fn sent_file(&self, token: &str) -> SentFile {
         let upload = &self.uploads[token];
         let name = upload.file_name.clone().unwrap_or_default();
-        SentFile { name, size: upload.bytes.len(), url: self.upload_url(token) }
+        SentFile {
+            name,
+            size: upload.bytes.len(),
+            url: self.upload_url(token),
+        }
     }
 
     fn record(&mut self, mut m: Message) -> Message {
@@ -349,12 +382,23 @@ impl Zalo {
     fn history(&self, oa_id: &str, user_id: &str, offset: usize, count: usize, now: DateTime<Utc>) -> Vec<Value> {
         let visible = now - chrono::Duration::milliseconds(self.settings.history_lag_ms);
         let of_user = |m: &&Message| m.oa_id == oa_id && m.user_id == user_id && m.time <= visible;
-        self.messages.iter().rev().filter(of_user).skip(offset).take(count).map(history_item).collect()
+        self.messages
+            .iter()
+            .rev()
+            .filter(of_user)
+            .skip(offset)
+            .take(count)
+            .map(history_item)
+            .collect()
     }
 }
 
 fn history_item(m: &Message) -> Value {
-    let (from, to) = if m.src == 0 { (&m.oa_id, &m.user_id) } else { (&m.user_id, &m.oa_id) };
+    let (from, to) = if m.src == 0 {
+        (&m.oa_id, &m.user_id)
+    } else {
+        (&m.user_id, &m.oa_id)
+    };
     let mut item = json!({
         "src": m.src, "time": m.time.timestamp_millis(), "message_id": m.message_id, "message": m.text,
         "from_id": from, "to_id": to,
@@ -406,7 +450,11 @@ fn event_of(m: &Message) -> (String, String) {
     if let Some(quoted) = &m.quote_message_id {
         message["quote_msg_id"] = json!(quoted);
     }
-    let (by, from, to) = if m.src == 0 { ("oa", &m.oa_id, &m.user_id) } else { ("user", &m.user_id, &m.oa_id) };
+    let (by, from, to) = if m.src == 0 {
+        ("oa", &m.oa_id, &m.user_id)
+    } else {
+        ("user", &m.user_id, &m.oa_id)
+    };
     let mut sender = json!({ "id": from });
     if let Some(admin) = &m.admin_id {
         sender["admin_id"] = json!(admin);
@@ -432,7 +480,9 @@ fn emit(state: &ZaloData, m: &Message, delay: Duration) {
         for attempt in 0..=WEBHOOK_RETRY_SECS.len() {
             let (url, scale) = {
                 let s = state.lock().unwrap();
-                let Some(url) = s.settings.webhook_url.clone() else { return };
+                let Some(url) = s.settings.webhook_url.clone() else {
+                    return;
+                };
                 if s.webhook_disabled {
                     break;
                 }
@@ -499,8 +549,13 @@ fn injected_failure(state: &ZaloData) -> HttpResponse {
 
 /// The caller cannot know whether the call was executed: the connection breaks inside the body.
 fn broken_answer() -> HttpResponse {
-    let parts = [Ok(web::Bytes::from_static(b"{\"data\":")), Err(std::io::Error::other("connection lost (injected)"))];
-    HttpResponse::Ok().content_type("application/json").streaming(stream::iter(parts))
+    let parts = [
+        Ok(web::Bytes::from_static(b"{\"data\":")),
+        Err(std::io::Error::other("connection lost (injected)")),
+    ];
+    HttpResponse::Ok()
+        .content_type("application/json")
+        .streaming(stream::iter(parts))
 }
 
 /// The start of every API call: fault, token, rate limit. `Err` is the answer to give.
@@ -510,7 +565,11 @@ async fn enter(req: &HttpRequest, faults: &Shared, state: &ZaloData) -> Result<(
     if fault == Fault::Down {
         return Err(HttpResponse::ServiceUnavailable().body("<html>503 Service Unavailable</html>"));
     }
-    let token = req.headers().get("access_token").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let token = req
+        .headers()
+        .get("access_token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
     let authorized = state.lock().unwrap().authorize(token, Utc::now());
     authorized.map(|oa| (oa, fault)).map_err(|e| refuse(state, e))
 }
@@ -521,7 +580,9 @@ async fn send(req: HttpRequest, faults: Shared, state: ZaloData, body: web::Byte
         Ok(v) => v,
         Err(answer) => return answer,
     };
-    let Ok(input) = serde_json::from_slice::<SendRequest>(&body) else { return refuse(&state, INVALID) };
+    let Ok(input) = serde_json::from_slice::<SendRequest>(&body) else {
+        return refuse(&state, INVALID);
+    };
     let now = Utc::now();
     let checked = state.lock().unwrap().check_send(&oa_id, &input, now);
     let attached = match checked {
@@ -593,7 +654,11 @@ async fn upload(req: HttpRequest, faults: Shared, state: ZaloData, mut form: Mul
     let (mut bytes, mut name) = (web::BytesMut::new(), String::new());
     while let Ok(Some(mut field)) = form.try_next().await {
         let is_file = field.name() == Some("file");
-        if let Some(given) = field.content_disposition().and_then(|d| d.get_filename()).filter(|_| is_file) {
+        if let Some(given) = field
+            .content_disposition()
+            .and_then(|d| d.get_filename())
+            .filter(|_| is_file)
+        {
             name = given.to_string();
         }
         while let Ok(Some(chunk)) = field.try_next().await {
@@ -607,7 +672,10 @@ async fn upload(req: HttpRequest, faults: Shared, state: ZaloData, mut form: Mul
         return refuse(&state, TOO_LARGE);
     }
     let accepted = if as_file {
-        let extension = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        let extension = name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
         FILE_TYPES.contains(&extension.as_str()) && !bytes.is_empty()
     } else {
         bytes.starts_with(&[0xFF, 0xD8, 0xFF]) || bytes.starts_with(b"\x89PNG")
@@ -623,7 +691,14 @@ async fn upload(req: HttpRequest, faults: Shared, state: ZaloData, mut form: Mul
         let used = &mut s.oas.get_mut(&oa_id).expect("authorized OA").uploads;
         (*used < UPLOADS_PER_MONTH).then(|| *used += 1).map(|()| {
             let id = s.next_id("za");
-            s.uploads.insert(id.clone(), Upload { oa_id, file_name: as_file.then_some(name), bytes: bytes.freeze() });
+            s.uploads.insert(
+                id.clone(),
+                Upload {
+                    oa_id,
+                    file_name: as_file.then_some(name),
+                    bytes: bytes.freeze(),
+                },
+            );
             id
         })
     };
@@ -670,7 +745,10 @@ async fn conversation(req: HttpRequest, faults: Shared, state: ZaloData, q: web:
     if !(1..=HISTORY_PAGE).contains(&count) {
         return refuse(&state, TOO_LARGE);
     }
-    let items = state.lock().unwrap().history(&oa_id, &user, offset as usize, count as usize, Utc::now());
+    let items = state
+        .lock()
+        .unwrap()
+        .history(&oa_id, &user, offset as usize, count as usize, Utc::now());
     success(json!(items))
 }
 
@@ -680,12 +758,16 @@ async fn user_detail(req: HttpRequest, faults: Shared, state: ZaloData, q: web::
         Ok((oa, _)) => oa,
         Err(answer) => return answer,
     };
-    let Some(user) = user_id_of(&q.json()) else { return refuse(&state, INVALID) };
+    let Some(user) = user_id_of(&q.json()) else {
+        return refuse(&state, INVALID);
+    };
     let (last, base) = {
         let s = state.lock().unwrap();
         (s.oas[&oa_id].last_interaction.get(&user).copied(), s.base_url.clone())
     };
-    let Some(last) = last else { return refuse(&state, NEVER_INTERACTED) };
+    let Some(last) = last else {
+        return refuse(&state, NEVER_INTERACTED);
+    };
     success(json!({
         "user_id": user, "display_name": format!("Khách {user}"), "avatar": format!("{base}/images/avatar-{user}.png"),
         "user_is_follower": false, "user_last_interaction_date": last.format("%d/%m/%Y").to_string(),
@@ -713,7 +795,9 @@ async fn access_token(req: HttpRequest, faults: Shared, state: ZaloData, form: w
         return refused("Invalid request");
     }
     let refreshed = state.lock().unwrap().refresh(&form.refresh_token, Utc::now());
-    let Some((access, refresh)) = refreshed else { return refused("Invalid refresh token") };
+    let Some((access, refresh)) = refreshed else {
+        return refused("Invalid refresh token");
+    };
     if fault == Fault::LoseResponse {
         return broken_answer(); // the old refresh token is used up: the OA must be connected again
     }
@@ -726,7 +810,9 @@ async fn access_token(req: HttpRequest, faults: Shared, state: ZaloData, form: w
 #[get("/zalo/uploads/{id}")]
 async fn uploaded(state: ZaloData, id: web::Path<String>) -> HttpResponse {
     match state.lock().unwrap().uploads.get(id.as_str()) {
-        Some(u) => HttpResponse::Ok().content_type("application/octet-stream").body(u.bytes.clone()),
+        Some(u) => HttpResponse::Ok()
+            .content_type("application/octet-stream")
+            .body(u.bytes.clone()),
         None => HttpResponse::NotFound().finish(),
     }
 }

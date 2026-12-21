@@ -58,17 +58,22 @@ pub async fn run(args: VerifyArgs) -> anyhow::Result<()> {
             break;
         }
         if started.elapsed() > Duration::from_secs(args.wait) {
-            println!("WARN not drained after {}s: open_jobs={open_jobs} unpublished_outbox={unpublished}", args.wait);
+            println!(
+                "WARN not drained after {}s: open_jobs={open_jobs} unpublished_outbox={unpublished}",
+                args.wait
+            );
             break;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
 
     // 2. Compare ID sets.
-    let stored: Vec<String> =
-        sqlx::query_scalar!("SELECT external_message_id FROM messages WHERE external_message_id LIKE $1", like)
-            .fetch_all(&pool)
-            .await?;
+    let stored: Vec<String> = sqlx::query_scalar!(
+        "SELECT external_message_id FROM messages WHERE external_message_id LIKE $1",
+        like
+    )
+    .fetch_all(&pool)
+    .await?;
     let stored_set: BTreeSet<String> = stored.iter().cloned().collect();
     let missing: Vec<&String> = accepted.difference(&stored_set).collect();
     let extra: Vec<&String> = stored_set.difference(&accepted).collect();
@@ -137,7 +142,10 @@ pub async fn run(args: VerifyArgs) -> anyhow::Result<()> {
         ("exactly one outbox event per message", outbox_events == stored_n),
         ("outbox fully published", outbox_unpublished == 0),
         if args.reads {
-            ("unread sum <= messages (conversations read during the run)", unread_sum <= stored_n)
+            (
+                "unread sum <= messages (conversations read during the run)",
+                unread_sum <= stored_n,
+            )
         } else {
             ("unread sum == messages (no reads in test)", unread_sum == stored_n)
         },
@@ -154,10 +162,16 @@ pub async fn run(args: VerifyArgs) -> anyhow::Result<()> {
         extra.len()
     );
     if !missing.is_empty() {
-        println!("missing ids (first 20): {:?}", missing.iter().take(20).collect::<Vec<_>>());
+        println!(
+            "missing ids (first 20): {:?}",
+            missing.iter().take(20).collect::<Vec<_>>()
+        );
     }
     if !extra.is_empty() {
-        println!("note: {} stored ids never got a 200 (e.g. response lost/timeout); not a loss", extra.len());
+        println!(
+            "note: {} stored ids never got a 200 (e.g. response lost/timeout); not a loss",
+            extra.len()
+        );
     }
     println!(
         "persistence latency (received -> committed) p50={:.1}ms p95={:.1}ms p99={:.1}ms max={:.1}ms",

@@ -22,7 +22,9 @@ pub(crate) async fn insert_pending(
             // Nothing to download for a location, a link without a picture or an unsupported one.
             let main = a.source_url.as_ref().map(|url| (a.id.as_str(), url, a.kind));
             let poster_id = a.video.as_ref().and_then(|v| v.poster_id.as_deref());
-            let poster = poster_id.zip(a.poster_url.as_ref()).map(|(id, url)| (id, url, AttachmentKind::Image));
+            let poster = poster_id
+                .zip(a.poster_url.as_ref())
+                .map(|(id, url)| (id, url, AttachmentKind::Image));
             for (id, url, kind) in main.into_iter().chain(poster) {
                 ids.push(id);
                 channels.push(env.channel_id.as_str());
@@ -107,21 +109,33 @@ pub async fn mark_retry(pool: &PgPool, id: &str, error: &str, delay: Duration) -
 }
 
 pub async fn mark_failed(pool: &PgPool, id: &str, error: &str) -> Result<(), sqlx::Error> {
-    sqlx::query!("UPDATE media SET status = 'failed', last_error = $2 WHERE id = $1 AND status = 'pending'", id, error)
-        .execute(pool)
-        .await?;
+    sqlx::query!(
+        "UPDATE media SET status = 'failed', last_error = $2 WHERE id = $1 AND status = 'pending'",
+        id,
+        error
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
 /// Id an upload already has at a platform that keeps uploads (Zalo).
 pub async fn provider_attachment(pool: &PgPool, id: &str) -> Result<Option<String>, sqlx::Error> {
-    let found = sqlx::query_scalar!("SELECT provider_attachment_id FROM media WHERE id = $1", id).fetch_optional(pool).await?;
+    let found = sqlx::query_scalar!("SELECT provider_attachment_id FROM media WHERE id = $1", id)
+        .fetch_optional(pool)
+        .await?;
     Ok(found.flatten())
 }
 
 /// `None` = the platform no longer knows it.
 pub async fn set_provider_attachment(pool: &PgPool, id: &str, attachment_id: Option<&str>) -> Result<(), sqlx::Error> {
-    sqlx::query!("UPDATE media SET provider_attachment_id = $2 WHERE id = $1", id, attachment_id).execute(pool).await?;
+    sqlx::query!(
+        "UPDATE media SET provider_attachment_id = $2 WHERE id = $1",
+        id,
+        attachment_id
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -169,7 +183,11 @@ pub async fn uploads(pool: &PgPool, ids: &[String]) -> Result<Option<Vec<Attachm
         let file = r.kind == AttachmentKind::File.as_str();
         Some(AttachmentDto {
             id: id.clone(),
-            kind: if file { AttachmentKind::File } else { AttachmentKind::Image },
+            kind: if file {
+                AttachmentKind::File
+            } else {
+                AttachmentKind::Image
+            },
             name: r.name.clone(),
             size: r.size_bytes.filter(|_| file).map(|n| n as u64),
             ..Default::default()
@@ -183,7 +201,9 @@ pub async fn quick_uploads(pool: &PgPool, ids: &[String]) -> Result<Option<Vec<A
     if ids.is_empty() {
         return Ok(Some(Vec::new()));
     }
-    let quick: Vec<String> = sqlx::query_scalar!("SELECT id FROM media WHERE id = ANY($1) AND quick", ids).fetch_all(pool).await?;
+    let quick: Vec<String> = sqlx::query_scalar!("SELECT id FROM media WHERE id = ANY($1) AND quick", ids)
+        .fetch_all(pool)
+        .await?;
     if quick.len() != ids.len() {
         return Ok(None);
     }
@@ -238,7 +258,10 @@ pub enum MediaState {
     Pending,
     Failed,
     /// `file_name`: only of a file.
-    Stored { content_type: String, file_name: Option<String> },
+    Stored {
+        content_type: String,
+        file_name: Option<String>,
+    },
 }
 
 /// `None` = unknown or out of the caller's scope. Those of quick messages are in every scope.
@@ -251,7 +274,10 @@ pub async fn find(pool: &PgPool, channels: &[String], id: &str) -> Result<Option
     .fetch_optional(pool)
     .await?;
     Ok(row.map(|r| match (r.status.as_str(), r.content_type) {
-        ("stored", Some(content_type)) => MediaState::Stored { content_type, file_name: r.name },
+        ("stored", Some(content_type)) => MediaState::Stored {
+            content_type,
+            file_name: r.name,
+        },
         ("failed", _) => MediaState::Failed,
         _ => MediaState::Pending,
     }))

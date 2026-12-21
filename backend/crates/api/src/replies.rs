@@ -9,10 +9,18 @@ use contracts::{AttachmentDto, AttachmentKind, SendReplyRequest};
 use database::outbound::{self, CreateReply, NewReply, ReplyChange};
 use serde::Deserialize;
 
-use crate::{auth::Me, conversations::{db_error, forbidden, not_found}, state::AppState, webhook::trace_id_from};
+use crate::{
+    auth::Me,
+    conversations::{db_error, forbidden, not_found},
+    state::AppState,
+    webhook::trace_id_from,
+};
 
 pub fn routes(cfg: &mut web::ServiceConfig) {
-    cfg.service(send_reply).service(retry_reply).service(confirm_reply).service(dismiss_reply);
+    cfg.service(send_reply)
+        .service(retry_reply)
+        .service(confirm_reply)
+        .service(dismiss_reply);
 }
 
 #[derive(Deserialize)]
@@ -46,7 +54,11 @@ async fn send_reply(
         return not_stored_yet();
     }
     let attachments = match input.sticker_id {
-        Some(id) => vec![AttachmentDto { id, kind: AttachmentKind::Sticker, ..Default::default() }],
+        Some(id) => vec![AttachmentDto {
+            id,
+            kind: AttachmentKind::Sticker,
+            ..Default::default()
+        }],
         None => match common::timing::pg(database::media::uploads(&state.pg, &input.attachment_ids)).await {
             Ok(Some(v)) => v,
             Ok(None) => return unusable_attachment(),
@@ -82,7 +94,9 @@ async fn send_reply(
         }
         Ok(CreateReply::NotFound) => not_found(),
         Ok(CreateReply::InvalidAttachment) => unusable_attachment(),
-        Ok(CreateReply::InvalidQuote) => bad_request("the quoted message is not in this conversation or was not sent".to_string()),
+        Ok(CreateReply::InvalidQuote) => {
+            bad_request("the quoted message is not in this conversation or was not sent".to_string())
+        }
         Err(e) => db_error("reply.store", e),
     }
 }
@@ -127,7 +141,9 @@ fn change_answer(state: &AppState, stage: &'static str, result: Result<ReplyChan
             HttpResponse::Ok().json(message)
         }
         Ok(ReplyChange::Unchanged(message)) => HttpResponse::Ok().json(message),
-        Ok(ReplyChange::NotFound) => HttpResponse::NotFound().json(serde_json::json!({ "error": "reply not found in your scope" })),
+        Ok(ReplyChange::NotFound) => {
+            HttpResponse::NotFound().json(serde_json::json!({ "error": "reply not found in your scope" }))
+        }
         Err(e) => db_error(stage, e),
     }
 }

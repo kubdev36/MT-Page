@@ -10,8 +10,11 @@ use tokio::sync::{mpsc, oneshot};
 use crate::batch::BatchItem;
 
 /// Retries for transient DB errors inside one job attempt (ADR-001 rule 4: apalis has no backoff).
-pub const DB_RETRY_DELAYS: [Duration; 3] =
-    [Duration::from_millis(100), Duration::from_millis(400), Duration::from_millis(1600)];
+pub const DB_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_millis(100),
+    Duration::from_millis(400),
+    Duration::from_millis(1600),
+];
 
 #[derive(Clone)]
 pub struct IngestDeps {
@@ -31,7 +34,16 @@ pub async fn handle_ingest(
     let trace_id = envelope.trace_id.clone();
 
     let (reply_tx, reply_rx) = oneshot::channel();
-    if deps.batch.send(BatchItem { envelope, picked_at, reply: reply_tx }).await.is_err() {
+    if deps
+        .batch
+        .send(BatchItem {
+            envelope,
+            picked_at,
+            reply: reply_tx,
+        })
+        .await
+        .is_err()
+    {
         tracing::error!(stage = "batch.unavailable", job_id = %task_id, trace_id = %trace_id, message_key = %message_key);
         return Err("batch flusher is not running".into());
     }

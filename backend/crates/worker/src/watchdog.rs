@@ -20,15 +20,21 @@ pub struct Heartbeat {
 impl Heartbeat {
     /// Counts as a heartbeat: registering the instance takes a moment.
     pub fn new() -> Self {
-        Self { start: Instant::now(), last_ms: AtomicU64::new(0) }
+        Self {
+            start: Instant::now(),
+            last_ms: AtomicU64::new(0),
+        }
     }
 
     pub fn beat(&self) {
-        self.last_ms.store(self.start.elapsed().as_millis() as u64, Ordering::Release);
+        self.last_ms
+            .store(self.start.elapsed().as_millis() as u64, Ordering::Release);
     }
 
     fn silent(&self) -> Duration {
-        self.start.elapsed().saturating_sub(Duration::from_millis(self.last_ms.load(Ordering::Acquire)))
+        self.start
+            .elapsed()
+            .saturating_sub(Duration::from_millis(self.last_ms.load(Ordering::Acquire)))
     }
 }
 
@@ -54,7 +60,9 @@ mod tests {
     #[tokio::test]
     async fn fires_when_heartbeats_stop() {
         let beat = Heartbeat::new();
-        let silent = tokio::time::timeout(LIMIT * 3, wait_for_silence(&beat, LIMIT)).await.expect("must fire");
+        let silent = tokio::time::timeout(LIMIT * 3, wait_for_silence(&beat, LIMIT))
+            .await
+            .expect("must fire");
         assert!(silent >= LIMIT, "{silent:?}");
     }
 

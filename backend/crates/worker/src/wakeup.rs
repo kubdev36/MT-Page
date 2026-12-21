@@ -42,7 +42,9 @@ async fn redis_loop(client: redis::Client, channel: &'static str, notify: Arc<No
     loop {
         match redis_once(&client, channel, &notify).await {
             Ok(()) => tracing::warn!(stage = "queue.wake", channel, "redis wake-up subscription ended"),
-            Err(e) => tracing::warn!(stage = "queue.wake", channel, error = %e, "redis wake-up subscription failed, polling only"),
+            Err(e) => {
+                tracing::warn!(stage = "queue.wake", channel, error = %e, "redis wake-up subscription failed, polling only")
+            }
         }
         // A hint may have been missed while disconnected: fetch once now.
         notify.notify_one();
@@ -78,7 +80,11 @@ async fn pg_loop(pool: sqlx::PgPool, notify: Arc<Notify>) {
 async fn pg_once(pool: &sqlx::PgPool, notify: &Notify) -> Result<(), sqlx::Error> {
     let mut listener = sqlx::postgres::PgListener::connect_with(pool).await?;
     listener.listen(APALIS_CHANNEL).await?;
-    tracing::info!(stage = "queue.wake", channel = APALIS_CHANNEL, "listening (pg notify wake-up)");
+    tracing::info!(
+        stage = "queue.wake",
+        channel = APALIS_CHANNEL,
+        "listening (pg notify wake-up)"
+    );
     loop {
         listener.recv().await?;
         notify.notify_one();

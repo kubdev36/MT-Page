@@ -34,9 +34,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: backend
+      # First: it takes a second and needs nothing built.
+      - name: Format (rustfmt.toml)
+        run: cargo fmt --all --check
       - name: MinIO (same image and keys as docker compose)
         run: |
           docker run -d --name minio --user 0 -p 59000:9000 -e MINIO_ROOT_USER=mtm-local -e MINIO_ROOT_PASSWORD=mtm-local-secret \
@@ -49,8 +54,30 @@ jobs:
           docker logs minio; exit 1
       - name: Build
         run: cargo build --workspace --all-targets --locked
+      - name: Clippy (warnings fail)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test (unit and integration)
         run: cargo test --workspace --locked -- --include-ignored
+
+  # Known vulnerabilities in the libraries we ship (RustSec, npm advisories). Dev-only npm packages are left out:
+  # they never reach a server.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Rust (RustSec)
+        working-directory: backend
+        run: cargo audit
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: npm packages
+        run: pnpm audit --prod
 
   web:
     runs-on: ubuntu-latest
@@ -65,5 +92,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Type check
         run: pnpm --filter mtm-web typecheck
+      # Errors fail; warnings are listed (eslint.config.mjs says which rules are warnings for now, and why).
+      - name: Lint
+        run: pnpm --filter mtm-web lint
       - name: Test
         run: pnpm --filter mtm-web test

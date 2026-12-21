@@ -25,7 +25,9 @@ async fn subscribe_once(client: &redis::Client, hub: &Hub, is_reconnect: bool) -
     tracing::info!(stage = "realtime.redis", channel = REALTIME_CHANNEL, "subscribed");
     if is_reconnect {
         // Events published while we were away are gone from Pub/Sub; tell clients to reload.
-        hub.publish(&RealtimeEvent::Resync { reason: "server realtime link reconnected".into() });
+        hub.publish(&RealtimeEvent::Resync {
+            reason: "server realtime link reconnected".into(),
+        });
     }
 
     let mut stream = pubsub.on_message();

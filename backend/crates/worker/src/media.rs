@@ -126,10 +126,17 @@ impl Downloader {
         use DownloadError::{Permanent, Transient};
         let url = Url::parse(&job.source_url).map_err(|e| Permanent(format!("invalid url: {e}")))?;
         if !host_allowed(&url, &self.allowed_hosts) {
-            return Err(Permanent(format!("host '{}' is not in MEDIA_ALLOWED_HOSTS", url.host_str().unwrap_or(""))));
+            return Err(Permanent(format!(
+                "host '{}' is not in MEDIA_ALLOWED_HOSTS",
+                url.host_str().unwrap_or("")
+            )));
         }
-        let mut response =
-            self.http.get(url).send().await.map_err(|e| Transient(format!("request failed: {}", e.without_url())))?;
+        let mut response = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| Transient(format!("request failed: {}", e.without_url())))?;
         let status = response.status();
         if !status.is_success() {
             let retryable = status.is_server_error()
@@ -171,8 +178,10 @@ impl Downloader {
 
 async fn read_voice(response: &mut reqwest::Response) -> Result<Vec<u8>, DownloadError> {
     let mut bytes = Vec::new();
-    while let Some(chunk) =
-        response.chunk().await.map_err(|e| DownloadError::Transient(format!("read failed: {}", e.without_url())))?
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| DownloadError::Transient(format!("read failed: {}", e.without_url())))?
     {
         if bytes.len() + chunk.len() > MAX_VOICE_BYTES {
             return Err(DownloadError::Permanent(format!("larger than {MAX_VOICE_BYTES} bytes")));
@@ -189,10 +198,16 @@ async fn copy(
     kind: &str,
 ) -> Result<(&'static str, usize), DownloadError> {
     use DownloadError::{Permanent, Transient};
-    let limit = if matches!(kind, "file" | "video") { MAX_INBOUND_FILE_BYTES } else { MAX_IMAGE_BYTES };
+    let limit = if matches!(kind, "file" | "video") {
+        MAX_INBOUND_FILE_BYTES
+    } else {
+        MAX_IMAGE_BYTES
+    };
     let (mut head, mut size) = (Vec::with_capacity(HEAD_BYTES), 0);
-    while let Some(chunk) =
-        response.chunk().await.map_err(|e| Transient(format!("read failed: {}", e.without_url())))?
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| Transient(format!("read failed: {}", e.without_url())))?
     {
         // Counted while reading: Content-Length may be missing or wrong.
         size += chunk.len();
@@ -200,7 +215,10 @@ async fn copy(
             return Err(Permanent(format!("larger than {limit} bytes")));
         }
         head.extend(chunk.iter().take(HEAD_BYTES - head.len()));
-        writer.write(&chunk).await.map_err(|e| Transient(format!("cannot write the file: {e}")))?;
+        writer
+            .write(&chunk)
+            .await
+            .map_err(|e| Transient(format!("cannot write the file: {e}")))?;
     }
     let content_type = match kind {
         // Not looked at: it is only ever offered for download.

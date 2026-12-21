@@ -92,7 +92,12 @@ impl PendingStore {
         if let Some(c) = self.conn.lock().expect("lock").clone() {
             return Ok(c);
         }
-        if self.down_until.lock().expect("lock").is_some_and(|t| Instant::now() < t) {
+        if self
+            .down_until
+            .lock()
+            .expect("lock")
+            .is_some_and(|t| Instant::now() < t)
+        {
             return Err("redis unavailable (cooling down)".to_string());
         }
         if self.connecting.swap(true, Ordering::AcqRel) {
@@ -179,10 +184,16 @@ impl PendingStore {
         let mut pipe = redis::pipe();
         pipe.atomic();
         for k in message_keys {
-            pipe.cmd("SET").arg(format!("{DONE_KEY_PREFIX}{k}")).arg(1).arg("EX").arg(DONE_TTL_SECS).ignore();
+            pipe.cmd("SET")
+                .arg(format!("{DONE_KEY_PREFIX}{k}"))
+                .arg(1)
+                .arg("EX")
+                .arg(DONE_TTL_SECS)
+                .ignore();
         }
         pipe.cmd("HDEL").arg(PENDING_HASH).arg(message_keys).ignore();
-        self.run(OP_TIMEOUT, |mut c| async move { pipe.query_async::<()>(&mut c).await }).await?;
+        self.run(OP_TIMEOUT, |mut c| async move { pipe.query_async::<()>(&mut c).await })
+            .await?;
         self.forget(message_keys);
         Ok(())
     }
@@ -196,19 +207,37 @@ impl PendingStore {
         if let Some(view) = self.cached() {
             return Ok(view);
         }
-        let values: Vec<String> =
-            self.run(READ_TIMEOUT, |mut c| async move { redis::cmd("HVALS").arg(PENDING_HASH).query_async(&mut c).await }).await?;
+        let values: Vec<String> = self
+            .run(READ_TIMEOUT, |mut c| async move {
+                redis::cmd("HVALS").arg(PENDING_HASH).query_async(&mut c).await
+            })
+            .await?;
         let all: Vec<MessageDto> = values.iter().filter_map(|v| serde_json::from_str(v).ok()).collect();
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        let view = PendingView { messages: all.clone(), generation, verified: false };
-        *self.snapshot.lock().expect("lock") = Some(Snapshot { taken: Instant::now(), generation, verified: false, all });
+        let view = PendingView {
+            messages: all.clone(),
+            generation,
+            verified: false,
+        };
+        *self.snapshot.lock().expect("lock") = Some(Snapshot {
+            taken: Instant::now(),
+            generation,
+            verified: false,
+            all,
+        });
         Ok(view)
     }
 
     /// The reader checked snapshot `generation` against PG and found `stored` already persisted:
     /// they leave the snapshot, and readers until it expires skip the check.
     pub fn verified(&self, generation: u64, stored: &[String]) {
-        if let Some(s) = self.snapshot.lock().expect("lock").as_mut().filter(|s| s.generation == generation) {
+        if let Some(s) = self
+            .snapshot
+            .lock()
+            .expect("lock")
+            .as_mut()
+            .filter(|s| s.generation == generation)
+        {
             s.all.retain(|m| !stored.contains(&m.message_key));
             s.verified = true;
         }
@@ -221,16 +250,22 @@ impl PendingStore {
         }
         self.forget(message_keys);
         self.run(OP_TIMEOUT, |mut c| async move {
-            redis::cmd("HDEL").arg(PENDING_HASH).arg(message_keys).query_async::<()>(&mut c).await
+            redis::cmd("HDEL")
+                .arg(PENDING_HASH)
+                .arg(message_keys)
+                .query_async::<()>(&mut c)
+                .await
         })
         .await
     }
 
     fn cached(&self) -> Option<PendingView> {
         match self.snapshot.lock().expect("lock").as_ref() {
-            Some(s) if s.taken.elapsed() < SNAPSHOT_TTL => {
-                Some(PendingView { messages: s.all.clone(), generation: s.generation, verified: s.verified })
-            }
+            Some(s) if s.taken.elapsed() < SNAPSHOT_TTL => Some(PendingView {
+                messages: s.all.clone(),
+                generation: s.generation,
+                verified: s.verified,
+            }),
             _ => None,
         }
     }

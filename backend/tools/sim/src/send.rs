@@ -139,9 +139,19 @@ pub async fn run(api: &str, args: SendArgs) -> anyhow::Result<()> {
                 Ok(r) => {
                     let status = r.status().as_u16();
                     let json: serde_json::Value = r.json().await.unwrap_or_default();
-                    Outcome { message_id, status, duplicate: json["duplicate"].as_bool() == Some(true), latency_ms }
+                    Outcome {
+                        message_id,
+                        status,
+                        duplicate: json["duplicate"].as_bool() == Some(true),
+                        latency_ms,
+                    }
                 }
-                Err(_) => Outcome { message_id, status: 0, duplicate: false, latency_ms },
+                Err(_) => Outcome {
+                    message_id,
+                    status: 0,
+                    duplicate: false,
+                    latency_ms,
+                },
             }
         }));
     }
@@ -151,18 +161,29 @@ pub async fn run(api: &str, args: SendArgs) -> anyhow::Result<()> {
     let elapsed = started.elapsed();
 
     // Every id that got at least one 200 must end up in the database.
-    let accepted: BTreeSet<&str> =
-        outcomes.iter().filter(|o| o.status == 200).map(|o| o.message_id.as_str()).collect();
+    let accepted: BTreeSet<&str> = outcomes
+        .iter()
+        .filter(|o| o.status == 200)
+        .map(|o| o.message_id.as_str())
+        .collect();
     let path = dir.join("accepted.txt");
     std::fs::write(&path, accepted.iter().copied().collect::<Vec<_>>().join("\n"))
         .with_context(|| format!("write {}", path.display()))?;
 
     let count = |f: &dyn Fn(&Outcome) -> bool| outcomes.iter().filter(|o| f(o)).count();
-    let mut lat: Vec<f64> = outcomes.iter().filter(|o| o.status == 200).map(|o| o.latency_ms).collect();
+    let mut lat: Vec<f64> = outcomes
+        .iter()
+        .filter(|o| o.status == 200)
+        .map(|o| o.latency_ms)
+        .collect();
     lat.sort_by(|a, b| a.total_cmp(b));
 
     println!("--- send summary ({run})");
-    println!("sent={total} in {:.1}s (actual {:.0} req/s)", elapsed.as_secs_f64(), total as f64 / elapsed.as_secs_f64());
+    println!(
+        "sent={total} in {:.1}s (actual {:.0} req/s)",
+        elapsed.as_secs_f64(),
+        total as f64 / elapsed.as_secs_f64()
+    );
     println!(
         "200 new={} 200 duplicate={} 4xx={} 5xx={} network_error={}",
         count(&|o| o.status == 200 && !o.duplicate),
