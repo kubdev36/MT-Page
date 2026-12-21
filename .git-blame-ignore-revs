@@ -1,0 +1,5 @@
+# Commits git blame skips: mechanical changes only.
+# git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Format the backend with rustfmt
+1577c007fed71c8663db8326a92f56dd6cc8f7f4

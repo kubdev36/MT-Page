@@ -10,8 +10,7 @@ use sqlx::PgPool;
 const CHANNEL: &str = "oa-test-001";
 
 async fn pool() -> PgPool {
-    let pool = database::testing::pool().await.expect("test database");
-    pool
+    database::testing::pool().await.expect("test database")
 }
 
 fn env(run: &str, n: u32, sent_at: DateTime<Utc>) -> MessageEnvelope {

@@ -46,7 +46,7 @@ export function AssignmentTab({ conversation: c, onAssignee }: { conversation: C
   if (state.isPending) return <Hint text="Đang tải…" />;
   if (state.error || !state.data) return <Hint text="Chưa tải được. Hãy thử lại." />;
 
-  const { conversation: now, can, to, history } = state.data;
+  const { conversation: now, can, history } = state.data;
   const teams = me?.teams ?? [];
   const teamName = (id: number) => teams.find((t) => t.id === id)?.name ?? `Nhóm #${id}`;
   const owner = now.assigneeId != null ? people.byId.get(now.assigneeId) : undefined;

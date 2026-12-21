@@ -13,8 +13,7 @@ use database::{
 use sqlx::PgPool;
 
 async fn pool() -> PgPool {
-    let pool = database::testing::pool().await.expect("test database");
-    pool
+    database::testing::pool().await.expect("test database")
 }
 
 fn channel(tag: &str) -> String {

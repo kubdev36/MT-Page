@@ -21,8 +21,7 @@ use sqlx::PgPool;
 static CLAIMS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn pool() -> PgPool {
-    let pool = database::testing::pool().await.expect("test database");
-    pool
+    database::testing::pool().await.expect("test database")
 }
 
 fn unique(tag: &str) -> String {

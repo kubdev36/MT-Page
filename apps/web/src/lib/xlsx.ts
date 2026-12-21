@@ -88,7 +88,6 @@ export async function readXlsx(file: Blob): Promise<string[][]> {
 
 function xml(s: string) {
   // Characters XML 1.0 cannot hold at all are dropped.
-  // eslint-disable-next-line no-control-regex
   return s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
