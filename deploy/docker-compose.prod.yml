@@ -50,6 +50,26 @@ services:
     logging: *logging
     networks: [internal]
 
+  # A backup of the database every night (deploy/backup.sh), into deploy/backups/ on the server. The same image as
+  # postgres, so pg_dump matches the server. Copy the files off the server too (deploy/README.md).
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    init: true
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    command: ["schedule"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_TIME_UTC: ${BACKUP_TIME_UTC:-19:00}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    depends_on:
+      postgres: { condition: service_healthy }
+    logging: *logging
+    networks: [internal]
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped
