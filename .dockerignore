@@ -1,0 +1,19 @@
+# Build context of backend/Dockerfile and apps/web/Dockerfile (both built from the root of the repo).
+# Left out: what each image builds again itself, what is big, and anything secret.
+.git
+**/node_modules
+**/.next
+**/target
+backend/logs
+backend/runs
+backend/media
+**/test-results
+**/playwright-report
+spikes
+tests
+deploy
+# Secrets and local settings never go into an image.
+**/.env
+**/.env.*
+!**/.env.example
+deploy/certs

@@ -55,6 +55,8 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 
 Docker Desktop, Rust stable (≥ 1.85, edition 2024), PowerShell hoặc bash. Máy chạy worker cần `ffmpeg` (`winget install Gyan.FFmpeg`) để nghe được tin thoại; thiếu thì mọi thứ khác vẫn chạy, tin thoại chỉ tải về được.
 
+Phần dưới là chạy trên máy dev. Triển khai lên máy chủ bằng Docker (image cho API, worker, web; nginx https): xem [deploy/README.md](deploy/README.md).
+
 ## Chạy nhanh
 
 ```powershell
