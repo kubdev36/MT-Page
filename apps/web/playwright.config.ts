@@ -2,9 +2,12 @@
 // must be running (scripts/start-all.ps1). The web app is started here unless one already answers.
 //   pnpm --filter mtm-web e2e            headless
 //   pnpm --filter mtm-web e2e --headed   to watch
+// MTM_WEB_SERVER=start runs the production build (pnpm --filter mtm-web build first), as users get it: CI does. The
+// default, next dev, mounts the pages twice (React's StrictMode) and compiles a page on its first visit.
 import { defineConfig, devices } from "@playwright/test";
 
 const web = process.env.MTM_WEB ?? "http://localhost:3000";
+const built = process.env.MTM_WEB_SERVER === "start";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -24,7 +27,7 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }],
   webServer: {
-    command: "pnpm dev",
+    command: built ? "pnpm start" : "pnpm dev",
     url: web,
     reuseExistingServer: true,
     timeout: 120_000,

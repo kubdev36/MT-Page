@@ -15,10 +15,13 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web/package.json apps/web/
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile --filter mtm-web
-COPY apps/web/ apps/web/
+# The sticker pictures before the code: downloaded again only when the list or the script changes, not on every
+# change of the app (the whole source would make this layer new each time).
+COPY apps/web/src/lib/stickers.json apps/web/src/lib/
 COPY scripts/get-stickers.mjs scripts/
 ARG STICKERS=true
 RUN if [ "$STICKERS" = "true" ]; then node scripts/get-stickers.mjs; fi
+COPY apps/web/ apps/web/
 ARG MTM_API_URL=http://api:3001
 ARG NEXT_PUBLIC_WS_URL=/ws
 ARG NEXT_PUBLIC_CHANNELS=oa-test-001,oa-test-002,oa-test-003

@@ -89,7 +89,31 @@ docker compose exec backup /bin/sh /backup.sh restore mtmpage-20261221-190000.du
 docker compose start api worker
 ```
 
-Bản sao lưu từ máy khác: chép vào `deploy/backups/` rồi làm như trên. Đã thử: khôi phục xong, đăng nhập và migration chạy bình thường.
+Bản sao lưu từ máy khác: chép vào `deploy/backups/` rồi làm như trên.
+
+Sau khi khôi phục:
+
+- Những ai đăng nhập sau thời điểm của bản sao lưu phải đăng nhập lại.
+- Ảnh và file gửi sau thời điểm đó vẫn nằm trong MinIO nhưng không còn tin nhắn nào trỏ tới. Ngược lại, nếu MinIO cũng mất, tin cũ sẽ hiện ảnh hỏng.
+
+### Diễn tập khôi phục (nên làm mỗi tháng)
+
+Một bản sao lưu chỉ đáng tin khi đã khôi phục được. Cách dưới khôi phục bản mới nhất vào một Postgres **tạm**, tách riêng: database đang chạy không bị đụng tới, không phải dừng gì. Chạy trong `deploy/`:
+
+```bash
+F=$(ls -1t backups/mtmpage-*.dump | head -1); echo "$F"
+docker run -d --name restore-test -e POSTGRES_PASSWORD=test postgres:16-alpine
+until docker exec restore-test pg_isready -U postgres -d postgres >/dev/null 2>&1; do sleep 1; done; sleep 2
+docker exec restore-test createdb -U postgres mtmpage
+docker cp "$F" restore-test:/tmp/backup.dump
+docker exec restore-test pg_restore -U postgres --no-owner -d mtmpage /tmp/backup.dump
+docker exec restore-test psql -U postgres -d mtmpage -c "select (select count(*) from conversations) hoi_thoai, (select count(*) from messages) tin_nhan, (select count(*) from staff) nhan_vien, (select max(received_at) from messages) tin_moi_nhat"
+docker rm -f restore-test
+```
+
+Đạt khi `pg_restore` không báo lỗi, các con số gần với số thật trên giao diện, và `tin_moi_nhat` là ngay trước giờ sao lưu.
+
+Đã diễn tập ngày 21/12/2026 với một bản sao dữ liệu dev: 922 hội thoại, 18.425 tin nhắn, file 2,2 MB. Sao lưu bằng `backup.sh now`, sau đó cố ý xóa ghi chú, đổi tên nhân viên và thêm một bảng. Chạy `backup.sh restore` mất khoảng 10 giây. Số dòng của cả 29 bảng khớp với lúc sao lưu, các thay đổi sau thời điểm sao lưu đều mất đúng như mong muốn, và `mtm-api migrate` cùng `mtm-api staff list` chạy bình thường trên database vừa khôi phục.
 
 ## An toàn
 
