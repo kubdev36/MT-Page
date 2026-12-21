@@ -2,7 +2,7 @@
 // agent in its list, a shift "Ca sáng" Thứ 2 - Thứ 6 with the agent in it, and a day off. The settings found are put
 // back at the end.
 import { type APIRequestContext, expect, test } from "@playwright/test";
-import { accounts, AGENT, apiAs, CHANNEL, DIRECTOR, signIn } from "./helpers";
+import { accounts, AGENT, apiAs, CHANNEL, DIRECTOR, restoreAssignment, signIn } from "./helpers";
 
 type Setup = {
   settings: Record<string, unknown>;
@@ -27,8 +27,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  const back = await director.put("/assignment", { data: { settings: saved.settings, configs: saved.configs } });
-  expect(back.status(), await back.text()).toBe(200);
+  await restoreAssignment(director, saved);
   await director.dispose();
 });
 

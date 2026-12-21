@@ -154,8 +154,6 @@ export function applyRead(qc: QueryClient, conv: ConversationDto) {
   }
 }
 
-let connectedBefore = false;
-
 /**
  * Realtime is a hint, REST is the truth: events are upserted by key (duplicates are harmless) and never move
  * a message backwards (any order is fine); after a reconnect or `resync` we refetch over REST, because Redis
@@ -192,8 +190,9 @@ export function useRealtime(onInbound: (message: MessageDto) => void) {
         `${wsUrl()}?channels=${encodeURIComponent(CHANNELS.join(","))}`,
       );
       ws.onopen = () => {
-        if (connectedBefore) resync(qc); // we may have missed events while down, or between two pages
-        connectedBefore = true;
+        // Every time, the first too: what was published before the socket was open (while down, between two
+        // pages, or between the first REST answers and this moment) never comes over it.
+        resync(qc);
         attempt.current = 0;
         setStatus("open");
       };
