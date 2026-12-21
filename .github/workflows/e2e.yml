@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 75
     env:
       SQLX_OFFLINE: "true"
+      MTM_WEB_SERVER: start
       CARGO_TERM_COLOR: always
       SUITE: ${{ github.event_name == 'workflow_dispatch' && inputs.suite || (github.event_name == 'schedule' && 'all' || 'core') }}
     steps:
@@ -51,6 +52,9 @@ jobs:
       - name: Build (release)
         working-directory: backend
         run: cargo build --release --workspace --locked
+      # The browser tests run against the production build of the web app, as users get it, not next dev.
+      - name: Build the web app
+        run: pnpm --filter mtm-web build
       # One step: the API, the worker and the mock platform run in the background until the tests are done.
       - name: Start the stack and run the tests (${{ env.SUITE }})
         shell: pwsh
