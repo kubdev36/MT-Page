@@ -1,7 +1,7 @@
 // Thông tin khách hàng: the phone a customer writes is taken at once; a newer one replaces it and the older is kept
 // in the list; a staff member saves the details, everyone sees the new name; search finds the customer by phone.
 import { expect, type Page, test } from "@playwright/test";
-import { accounts, customerSays, DIRECTOR, newCustomer, openConversation, runId, signIn } from "./helpers";
+import { accounts, conversationItem, customerSays, DIRECTOR, newCustomer, openConversation, runId, signIn } from "./helpers";
 
 test.beforeAll(() => accounts());
 
@@ -79,4 +79,29 @@ test("the phone a customer writes is taken, a staff member saves the details, an
   const box = page.getByPlaceholder("Tìm khách, nội dung chat");
   await box.fill(spaced(first));
   await expect(page.getByRole("button", { name: new RegExp(name) }).first()).toBeVisible();
+});
+
+test("'Có SĐT' keeps the conversations whose customer has a phone, marked by an icon, and takes in a new one", async ({ page }) => {
+  const run = runId();
+  const has = newCustomer(run, "co-sdt");
+  const later = newCustomer(run, "chua-sdt");
+  await customerSays(has, `Số em ${phoneOf(run, "0987")}`);
+  await customerSays(later, "Còn ốp lưng không shop?");
+  await signIn(page, DIRECTOR.username);
+  await expect(conversationItem(page, later.id)).toBeVisible();
+  await expect(conversationItem(page, has.id).getByLabel("Có số điện thoại")).toBeVisible();
+  await expect(conversationItem(page, later.id).getByLabel("Có số điện thoại")).toHaveCount(0);
+
+  await page.getByTitle("Hội thoại có số điện thoại").click();
+  await expect(page.getByText("Đang lọc:").locator("..")).toContainText("Hội thoại có số điện thoại");
+  await expect(conversationItem(page, has.id)).toBeVisible();
+  await expect(conversationItem(page, later.id)).toHaveCount(0);
+
+  // The customer writes a number: in the list at once, with the icon.
+  await customerSays(later, `à số em là ${phoneOf(run, "0978")}`);
+  await expect(conversationItem(page, later.id).getByLabel("Có số điện thoại")).toBeVisible();
+
+  await page.getByRole("button", { name: "Bỏ lọc" }).click();
+  await expect(page.getByText("Đang lọc:")).toHaveCount(0);
+  await expect(conversationItem(page, has.id)).toBeVisible();
 });

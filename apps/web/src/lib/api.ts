@@ -573,11 +573,11 @@ export const api = {
     ),
   /**
    * `labels`: ids separated by commas (any of them) or "none". `assignee`: a staff id, "me", "team:<id>" or "none".
-   * Those answers have stored conversations only.
+   * `withPhone`: "Có SĐT", only those whose customer has a phone. Those answers have stored conversations only.
    */
-  conversations: (before?: string | null, labels?: string, assignee?: string) =>
+  conversations: (before?: string | null, labels?: string, assignee?: string, withPhone?: boolean, match?: "any" | "all" | "only") =>
     http<Page<ConversationDto>>(
-      `/conversations?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}${labels ? `&labels=${labels}` : ""}${assignee ? `&assignee=${encodeURIComponent(assignee)}` : ""}`,
+      `/conversations?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}${labels ? `&labels=${labels}` : ""}${assignee ? `&assignee=${encodeURIComponent(assignee)}` : ""}${withPhone ? "&phone=1" : ""}${labels && labels !== "none" && match && match !== "any" ? `&match=${match}` : ""}`,
     ),
   messages: (conversationId: number, before?: string | null) =>
     http<Page<MessageDto>>(
@@ -588,6 +588,8 @@ export const api = {
     http<Page<MessageDto>>(
       `/conversations/${conversationId}/shared?${scope()}&limit=30${before ? `&before=${encodeURIComponent(before)}` : ""}`,
     ),
+  /** How many conversations the person sees have each label; labels on none are absent. */
+  labelCounts: () => http<{ items: { labelId: number; count: number }[] }>(`/conversations/label-counts?${scope()}`),
   unreadCount: () => http<{ count: number }>(`/conversations/unread-count?${scope()}`),
   /** Conversations with a reply that did not reach the customer, also those the list has not loaded. */
   undelivered: () => http<{ items: ConversationDto[] }>(`/conversations/undelivered?${scope()}`),

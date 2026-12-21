@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT x.id AS \"label_id!\", count(*) AS \"count!\"\n           FROM conversations c, unnest(c.label_ids) AS x (id)\n           WHERE c.channel_id = ANY($1) AND c.label_ids <> '{}'\n             AND ($2 OR c.channel_id = ANY($3) OR c.assignee_id = $4 OR c.team_id = ANY($5))\n           GROUP BY x.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "label_id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Bool",
+        "TextArray",
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "fb7ed527695fd97a18be36adc7732570c40e3a72f1c31cea59bb1b4e3f91d07a"
+}

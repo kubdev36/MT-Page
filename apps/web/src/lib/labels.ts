@@ -35,19 +35,8 @@ export function withLabels(known: States, c: ConversationDto): ConversationDto {
     : c;
 }
 
-/** Conversations with any of these labels, or without one. `null` = all. */
-export type LabelFilter = number[] | "none" | null;
-
-export function matchesLabels(
-  c: ConversationDto,
-  filter: LabelFilter,
-  existing: ReadonlyMap<number, Label>,
-) {
-  if (filter === null) return true;
-  return filter === "none"
-    ? !c.labelIds.some((id) => existing.has(id))
-    : c.labelIds.some((id) => filter.includes(id));
-}
+export { type LabelFilter, type LabelMatch, LABEL_MATCHES, matchesLabels } from "./label-match";
+import type { LabelFilter } from "./label-match";
 
 const NO_GROUPS: LabelGroup[] = [];
 

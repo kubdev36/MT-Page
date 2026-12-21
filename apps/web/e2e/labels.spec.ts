@@ -60,8 +60,12 @@ test("a label goes on with a click, stays after a reload, and filters the list",
   // Filtered by it: the one without it goes away.
   await expect(conversationItem(page, other.id)).toBeVisible();
   await page.getByRole("button", { name: "Lọc theo nhãn" }).click();
-  await page.getByRole("checkbox", { name }).check();
-  await page.getByRole("button", { name: "Đóng" }).click();
+  const dialog = page.getByRole("dialog", { name: "Lọc hội thoại theo nhãn" });
+  await dialog.getByRole("checkbox", { name }).click();
+  // Nothing changes before "Xác nhận".
+  await expect(conversationItem(page, other.id)).toBeVisible();
+  await dialog.getByRole("button", { name: "Xác nhận" }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByText("Đang lọc:")).toBeVisible();
   await expect(conversationItem(page, tagged.id)).toBeVisible();
   await expect(conversationItem(page, other.id)).toHaveCount(0);
