@@ -30,11 +30,12 @@ nano deploy/.env
 # 3. Build và chạy. Lần đầu mất khoảng 10-15 phút (build Rust)
 docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
 
-# 4. Tạo tài khoản đăng nhập đầu tiên (hỏi mật khẩu)
+# 4. Tạo tài khoản đăng nhập đầu tiên (hỏi mật khẩu), rồi cho nó mọi quyền
 docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env run --rm api mtm-api staff add admin "Quản trị"
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env run --rm api mtm-api staff role admin director
 ```
 
-Mở `https://<DOMAIN>` và đăng nhập.
+Mở `https://<DOMAIN>` và đăng nhập bằng `admin`. Tài khoản mới tạo bằng lệnh là nhân viên thường (`agent`), không quản lý được ai: bước `staff role ... director` cho tài khoản đầu tiên mọi quyền, kể cả tạo nhân viên và phân quyền. Các tài khoản sau tạo trên giao diện ở **Cài đặt › Nhân viên**.
 
 Thứ tự khởi động do compose lo: PostgreSQL → `migrate` (cập nhật schema rồi dừng) → API và worker → web → nginx. API và worker chỉ chạy khi `migrate` thành công.
 
