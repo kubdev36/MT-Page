@@ -66,6 +66,12 @@ type Change = { seq: number; at: number; queryHash: string; apply: () => void };
 let changes: Change[] = [];
 let lastSeq = 0;
 const KEEP_MS = 60_000;
+/**
+ * Per list, `lastSeq` when its fetch under way started. Here and not in the subscription: a fetch that starts before
+ * it, or under one subscription and ends under the next (React mounts the page twice in development), would end
+ * with no start known and nothing made again, leaving a new conversation stuck as "Đang tạo hội thoại…".
+ */
+const started = new Map<string, number>();
 
 /** Change a cached list now, and again after a fetch of it that was under way (see replayAfterFetch). */
 function change<T>(qc: QueryClient, queryKey: QueryKey, update: (old: T) => T) {
@@ -78,7 +84,6 @@ function change<T>(qc: QueryClient, queryKey: QueryKey, update: (old: T) => T) {
 
 /** Makes again the changes realtime made to a list while it was being fetched, once the answer is in the cache. */
 function replayAfterFetch(qc: QueryClient) {
-  const started = new Map<string, number>();
   return qc.getQueryCache().subscribe((e) => {
     if (e.type !== "updated") return;
     const hash = e.query.queryHash;
