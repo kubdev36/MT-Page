@@ -196,12 +196,17 @@ export const CHANNELS = (
 ).split(",");
 /**
  * The API on port 3001 of the host the page came from: the login cookie is sent with the socket only when the
- * host names match (ports do not count for cookies).
+ * host names match (ports do not count for cookies). NEXT_PUBLIC_WS_URL changes it: a whole URL, or a path like
+ * `/ws` on the host and port of the page (behind nginx, which passes it to the API).
  */
-export const wsUrl = () =>
-  process.env.NEXT_PUBLIC_WS_URL ??
+export const wsUrl = () => socketUrl(process.env.NEXT_PUBLIC_WS_URL, window.location);
+
+export function socketUrl(configured: string | undefined, page: { protocol: string; hostname: string; host: string }) {
   // A page over https may only open wss://, and a Secure cookie only travels on it.
-  `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.hostname}:3001/ws`;
+  const scheme = page.protocol === "https:" ? "wss" : "ws";
+  if (!configured) return `${scheme}://${page.hostname}:3001/ws`;
+  return configured.startsWith("/") ? `${scheme}://${page.host}${configured}` : configured;
+}
 
 /** Signed out, or the session ran out: to the login page, then back here. */
 export function toLogin() {

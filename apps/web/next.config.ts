@@ -1,5 +1,7 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
+// Read by `next build` and kept in the build: in the Docker image it is a build argument, not a runtime setting.
 const API = process.env.MTM_API_URL ?? "http://127.0.0.1:3001";
 
 /**
@@ -22,6 +24,10 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // `next build` also writes .next/standalone: a server.js with only the files it needs, for the Docker image
+  // (apps/web/Dockerfile). Traced from the root of the monorepo, where pnpm keeps the packages.
+  output: "standalone",
+  outputFileTracingRoot: path.join(__dirname, "../.."),
   // REST goes through Next (same origin, no CORS). WebSocket connects to the API directly.
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${API}/:path*` }];

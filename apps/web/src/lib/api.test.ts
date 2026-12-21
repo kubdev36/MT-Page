@@ -1,7 +1,7 @@
 // What the web UI and the backend must agree on (api.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { HttpError, isNewer, messagePreview, needsAttention, provisionalId } from "./api.ts";
+import { HttpError, isNewer, messagePreview, needsAttention, provisionalId, socketUrl } from "./api.ts";
 import { msg, reply } from "./testing.ts";
 
 test("a provisional conversation id is the backend's (contracts::provisional_conversation_id)", () => {
@@ -56,4 +56,15 @@ test("no answer, 409 and a busy server are worth retrying; a refusal is not", ()
     [false, false, false, false, false],
   );
   assert.equal(new HttpError(409, "trùng", "shortcut").conflict, "shortcut");
+});
+
+test("the socket goes to port 3001 of the page's host, or where NEXT_PUBLIC_WS_URL says", () => {
+  const dev = { protocol: "http:", hostname: "localhost", host: "localhost:3000" };
+  const prod = { protocol: "https:", hostname: "chat.example.vn", host: "chat.example.vn" };
+  assert.equal(socketUrl(undefined, dev), "ws://localhost:3001/ws");
+  assert.equal(socketUrl(undefined, prod), "wss://chat.example.vn:3001/ws");
+  // Behind nginx: the same host and port as the page, wss under https.
+  assert.equal(socketUrl("/ws", prod), "wss://chat.example.vn/ws");
+  assert.equal(socketUrl("/ws", { ...prod, host: "chat.example.vn:8443" }), "wss://chat.example.vn:8443/ws");
+  assert.equal(socketUrl("wss://api.example.vn/ws", prod), "wss://api.example.vn/ws");
 });
