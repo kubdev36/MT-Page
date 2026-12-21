@@ -55,3 +55,67 @@ impl Hub {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use contracts::{Audience, RealtimeEvent};
+    use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+
+    use super::{HUB_CAPACITY, Hub};
+
+    fn resync(reason: &str) -> RealtimeEvent {
+        RealtimeEvent::Resync { reason: reason.into() }
+    }
+
+    #[tokio::test]
+    async fn every_socket_gets_the_same_serialized_event() {
+        let hub = Hub::new();
+        let (mut a, mut b) = (hub.subscribe(), hub.subscribe());
+        hub.publish(&resync("test"));
+        let (from_a, from_b) = (a.recv().await.unwrap(), b.recv().await.unwrap());
+        // Serialized once and shared, not once per socket.
+        assert!(std::sync::Arc::ptr_eq(&from_a.json, &from_b.json));
+        let parsed: RealtimeEvent = serde_json::from_str(&from_a.json).unwrap();
+        assert!(matches!(parsed, RealtimeEvent::Resync { reason } if reason == "test"));
+    }
+
+    #[tokio::test]
+    async fn the_message_says_which_channel_and_who_it_is_for() {
+        let hub = Hub::new();
+        let mut rx = hub.subscribe();
+
+        hub.publish(&resync("all"));
+        let m = rx.recv().await.unwrap();
+        assert_eq!(m.channel_id, None, "a resync is for every client");
+        assert_eq!(m.audience, Audience::Channel);
+        assert!(!m.assignment_changed);
+
+        hub.publish(&RealtimeEvent::AssignmentChanged { event_id: "e1".into() });
+        let m = rx.recv().await.unwrap();
+        assert!(
+            m.assignment_changed,
+            "sockets must work out again what their person sees"
+        );
+        assert_eq!(m.channel_id, None);
+    }
+
+    #[tokio::test]
+    async fn publishing_with_no_socket_connected_is_fine() {
+        let hub = Hub::new();
+        hub.publish(&resync("nobody listens"));
+        // A socket that connects later does not get what was sent before it.
+        let mut late = hub.subscribe();
+        assert!(matches!(late.try_recv(), Err(TryRecvError::Empty)));
+    }
+
+    #[tokio::test]
+    async fn a_socket_too_slow_is_told_it_lagged() {
+        let hub = Hub::new();
+        let mut slow = hub.subscribe();
+        for i in 0..HUB_CAPACITY + 10 {
+            hub.publish(&resync(&i.to_string()));
+        }
+        // The socket then sends `resync` to its browser (crates/api/src/ws.rs), which reloads over REST.
+        assert!(matches!(slow.recv().await, Err(RecvError::Lagged(10))));
+    }
+}

@@ -1,5 +1,5 @@
 # Build and test on every push and pull request. The integration tests run against their own
-# PostgreSQL and MinIO here, as on a developer machine (database mtmpage_test, bucket mtm-test).
+# PostgreSQL, Redis and MinIO here, as on a developer machine (database mtmpage_test, bucket mtm-test).
 name: CI
 
 on:
@@ -25,6 +25,12 @@ jobs:
         ports: ["55432:5432"]
         options: >-
           --health-cmd "pg_isready -U poc" --health-interval 2s --health-timeout 5s --health-retries 30
+      # The tests of crates/realtime (pending cache, subscriber, wake-ups).
+      redis:
+        image: redis:7-alpine
+        ports: ["56379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       SQLX_OFFLINE: "true"
       CARGO_TERM_COLOR: always
