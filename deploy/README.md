@@ -55,10 +55,40 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --
 | Xem log | `docker compose logs -f api worker` (log JSON, mỗi file tối đa 20 MB × 5) |
 | Đổi mật khẩu nhân viên | `docker compose run --rm api mtm-api staff password <tên>` |
 | Kiểm tra kho ảnh, file | `docker compose run --rm api mtm-api media check` |
-| Sao lưu DB | `docker compose exec postgres pg_dump -U mtm -Fc mtmpage > backup-$(date +%F).dump` |
+| Sao lưu DB ngay | `docker compose exec backup /bin/sh /backup.sh now` |
+| Xem các bản sao lưu | `docker compose exec backup /bin/sh /backup.sh list` |
 | Tắt | `docker compose down` (dữ liệu nằm trong volume `pg_data`, `minio_data`, không mất) |
 
-**Sao lưu chưa tự động.** Nên đặt lịch (cron) chạy lệnh sao lưu DB mỗi ngày và chép file ra ngoài máy chủ. Ảnh, file trong MinIO cũng cần sao lưu (ví dụ `mc mirror`), hoặc dùng bucket của nhà cung cấp cloud có sẵn sao lưu.
+## Sao lưu
+
+Dịch vụ `backup` sao lưu **database** mỗi đêm lúc 2 giờ sáng (giờ Việt Nam) vào `deploy/backups/` trên máy chủ, giữ 14 bản gần nhất. Bản cũ hơn tự xóa.
+
+- Mỗi bản được kiểm tra đọc được (`pg_restore --list`) rồi mới giữ. Sao lưu lỗi thì không để lại file dở, các bản cũ còn nguyên, và log ghi `backup: ERROR` (`docker compose logs backup`). Hôm sau thử lại.
+- Không làm chậm hệ thống: `pg_dump` đọc trên một ảnh chụp dữ liệu, không khóa bảng. Khoảng 100 nghìn tin nhắn: vài giây, khoảng 12 MB mỗi bản.
+- File sao lưu chứa **toàn bộ dữ liệu** (tin nhắn, khách, tài khoản): chỉ root đọc được, và `deploy/backups/` không vào git.
+- Đổi giờ, số bản giữ: `BACKUP_TIME_UTC` (mặc định `19:00` UTC = 2 giờ sáng Việt Nam), `BACKUP_KEEP` trong `deploy/.env`.
+
+**Chép ra ngoài máy chủ.** Bản sao lưu nằm trên cùng máy chủ: hỏng ổ, VPS bị xóa hay hết hạn là mất cả bản sao lưu. Nên chép `deploy/backups/` ra nơi khác mỗi ngày, ví dụ bằng `rclone` (Google Drive, S3...) trong cron của máy chủ, chạy sau giờ sao lưu:
+
+```bash
+# crontab -e trên máy chủ (rclone đã cấu hình remote "drive"): 3 giờ sáng giờ Việt Nam
+0 20 * * * rclone copy /đường/dẫn/MT-Page/deploy/backups drive:mtm-backups --max-age 48h
+```
+
+**Ảnh và file** (MinIO) không nằm trong bản sao lưu: chúng nặng, sao lưu trên cùng máy chỉ tốn gấp đôi ổ đĩa. Khi có nơi lưu trữ ngoài, đồng bộ chúng ra đó (`mc mirror`), hoặc chuyển sang bucket của nhà cung cấp cloud có sẵn sao lưu.
+
+### Khôi phục
+
+Thay **toàn bộ** database bằng một bản sao lưu. Dữ liệu sau thời điểm của bản đó sẽ mất.
+
+```bash
+docker compose exec backup /bin/sh /backup.sh list                      # chọn bản
+docker compose stop api worker
+docker compose exec backup /bin/sh /backup.sh restore mtmpage-20261221-190000.dump --yes
+docker compose start api worker
+```
+
+Bản sao lưu từ máy khác: chép vào `deploy/backups/` rồi làm như trên. Đã thử: khôi phục xong, đăng nhập và migration chạy bình thường.
 
 ## An toàn
 

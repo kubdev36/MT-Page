@@ -1,3 +1,4 @@
 # Secrets and certificates of a server: never in git.
 .env
 certs/
+backups/
