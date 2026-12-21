@@ -39,6 +39,11 @@ pub struct AppConfig {
     pub database_url: String,
     pub redis_url: String,
     pub api_bind: String,
+    /// `APP_ENV=production`: the settings that keep logins and webhooks safe must be set, or nothing starts.
+    pub production: bool,
+    /// `POST /webhooks/mock*` have no signature: anyone who reaches the API could post as a customer.
+    /// On by default in development, off by default in production, where turning it on is refused.
+    pub mock_webhooks: bool,
     pub mock_channels: Vec<String>,
     /// `Secure` on the login cookie: set it when the web app is served over https.
     pub cookie_secure: bool,
@@ -235,7 +240,21 @@ impl AppConfig {
             );
         }
 
+        let production = match get("APP_ENV", "development").as_str() {
+            "development" => false,
+            "production" => true,
+            other => bail!("APP_ENV must be development | production, got '{other}'"),
+        };
+        let mock_webhooks = match lookup("MOCK_WEBHOOKS").as_deref() {
+            None => !production,
+            Some("true" | "1") => true,
+            Some("false" | "0") => false,
+            Some(other) => bail!("MOCK_WEBHOOKS must be true | false, got '{other}'"),
+        };
+
         let cfg = Self {
+            production,
+            mock_webhooks,
             database_url: get("DATABASE_URL", "postgres://poc:poc@127.0.0.1:55432/mtmpage"),
             redis_url: get("REDIS_URL", "redis://127.0.0.1:56379"),
             api_bind: get("API_BIND", "127.0.0.1:3001"),
@@ -369,13 +388,43 @@ impl AppConfig {
                 "WORKER_CONCURRENCY must be <= QUEUE_FETCH_BATCH (apalis event channel, see config.rs)"
             );
         }
-        if self.mock_channels.is_empty() {
+        if self.mock_webhooks && self.mock_channels.is_empty() {
             bail!("MOCK_CHANNELS must list at least one channel");
+        }
+        if self.production {
+            self.validate_production()?;
         }
         if self.queue_missed_heartbeats < 2 {
             bail!("QUEUE_MISSED_HEARTBEATS must be >= 2 to tolerate one slow heartbeat");
         }
         Ok(())
+    }
+
+    /// Each of these is only a warning in development; in production it is a hole, so nothing starts.
+    fn validate_production(&self) -> Result<()> {
+        let mut wrong = Vec::new();
+        if self.mock_webhooks {
+            wrong.push("MOCK_WEBHOOKS must be false (the mock webhooks have no signature)");
+        }
+        if !self.cookie_secure {
+            wrong.push("COOKIE_SECURE must be true (serve the web app over https)");
+        }
+        if self.web_origins.is_empty() {
+            wrong.push("WEB_ORIGINS must list where the web app is served from, like https://chat.example.vn");
+        }
+        if self.web_origins.iter().any(|o| !o.starts_with("https://")) {
+            wrong.push("WEB_ORIGINS must all be https://");
+        }
+        if self.database_url.contains("poc:poc@") {
+            wrong.push("DATABASE_URL still has the local test password (poc:poc)");
+        }
+        if self.s3.as_ref().is_some_and(|s| s.secret_access_key == "mtm-local-secret") {
+            wrong.push("S3_SECRET_ACCESS_KEY is still the key of the local MinIO");
+        }
+        if wrong.is_empty() {
+            return Ok(());
+        }
+        bail!("APP_ENV=production, but:\n- {}", wrong.join("\n- "))
     }
 
     pub fn database_url_redacted(&self) -> String {
@@ -483,6 +532,66 @@ mod tests {
         }
         assert!(load(&[("MEDIA_STORE", "nfs")]).is_err());
         assert!(load(&[minio[0], ("S3_ENDPOINT", "ftp://x"), minio[2], minio[3], minio[4]]).is_err());
+    }
+
+    fn load_pairs(pairs: &[(&str, &str)]) -> Result<AppConfig> {
+        let pairs: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        AppConfig::from_lookup(move |k| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()))
+    }
+
+    const SAFE_PRODUCTION: [(&str, &str); 4] = [
+        ("APP_ENV", "production"),
+        ("COOKIE_SECURE", "true"),
+        ("WEB_ORIGINS", "https://chat.example.vn"),
+        ("DATABASE_URL", "postgres://mtm:a-real-password@db/mtmpage"),
+    ];
+
+    #[test]
+    fn the_mock_webhooks_are_on_in_development_and_off_in_production() {
+        let dev = load_pairs(&[]).unwrap();
+        assert!(!dev.production && dev.mock_webhooks);
+        assert!(!load_pairs(&[("MOCK_WEBHOOKS", "false")]).unwrap().mock_webhooks);
+
+        let prod = load_pairs(&SAFE_PRODUCTION).unwrap();
+        assert!(prod.production && !prod.mock_webhooks);
+
+        assert!(load_pairs(&[("APP_ENV", "prod")]).unwrap_err().to_string().contains("APP_ENV"));
+        assert!(load_pairs(&[("MOCK_WEBHOOKS", "yes")]).unwrap_err().to_string().contains("MOCK_WEBHOOKS"));
+    }
+
+    #[test]
+    fn production_does_not_start_with_an_unsafe_setting() {
+        let with = |key: &str, value: &str| {
+            let mut pairs: Vec<(&str, &str)> = SAFE_PRODUCTION.iter().copied().filter(|(k, _)| *k != key).collect();
+            pairs.push((key, value));
+            load_pairs(&pairs)
+        };
+        for (key, value) in [
+            ("MOCK_WEBHOOKS", "true"),
+            ("COOKIE_SECURE", "false"),
+            ("WEB_ORIGINS", ""),
+            ("WEB_ORIGINS", "http://chat.example.vn"),
+            ("DATABASE_URL", "postgres://poc:poc@127.0.0.1:55432/mtmpage"),
+        ] {
+            let err = with(key, value).unwrap_err().to_string();
+            assert!(err.contains("APP_ENV=production") && err.contains(key), "{key}={value}: {err}");
+        }
+
+        let mut local_minio = SAFE_PRODUCTION.to_vec();
+        local_minio.extend([
+            ("MEDIA_STORE", "s3"),
+            ("S3_BUCKET", "b"),
+            ("S3_ACCESS_KEY_ID", "mtm-local"),
+            ("S3_SECRET_ACCESS_KEY", "mtm-local-secret"),
+        ]);
+        assert!(load_pairs(&local_minio).unwrap_err().to_string().contains("S3_SECRET_ACCESS_KEY"));
+
+        // Every problem at once, not one per restart. The mock webhooks are off unless asked for.
+        let err = load_pairs(&[("APP_ENV", "production")]).unwrap_err().to_string();
+        for key in ["COOKIE_SECURE", "WEB_ORIGINS", "DATABASE_URL"] {
+            assert!(err.contains(key), "{key}: {err}");
+        }
+        assert!(!err.contains("MOCK_WEBHOOKS"), "{err}");
     }
 
     #[test]

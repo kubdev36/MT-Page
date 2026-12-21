@@ -52,6 +52,26 @@ jobs:
       - name: Test (unit and integration)
         run: cargo test --workspace --locked -- --include-ignored
 
+  # Known vulnerabilities in the libraries we ship (RustSec, npm advisories). Dev-only npm packages are left out:
+  # they never reach a server.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Rust (RustSec)
+        working-directory: backend
+        run: cargo audit
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: npm packages
+        run: pnpm audit --prod
+
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 15

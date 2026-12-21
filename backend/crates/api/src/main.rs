@@ -75,10 +75,13 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     let pg = database::connect_lazy(&cfg)?;
     let redis = redis::Client::open(cfg.redis_url.as_str()).context("invalid REDIS_URL")?;
     let bind = cfg.api_bind.clone();
+    let mock_webhooks = cfg.mock_webhooks;
 
     tracing::info!(
         stage = "startup",
         bind = %bind,
+        production = cfg.production,
+        mock_webhooks,
         channels = ?cfg.mock_channels,
         database = %cfg.database_url_redacted(),
         "api starting"
@@ -152,9 +155,15 @@ async fn serve(cfg: AppConfig) -> Result<()> {
                     Ok(res)
                 }
             })
+            // Outermost: on every answer, the 401s and 403s of the guard too.
+            .wrap(security_headers())
             .configure(health::routes)
             .configure(auth::routes)
-            .configure(webhook::routes)
+            .configure(|c| {
+                if mock_webhooks {
+                    webhook::routes(c);
+                }
+            })
             .configure(conversations::routes)
             .configure(replies::routes)
             .configure(labels::routes)
@@ -170,4 +179,42 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     .run()
     .await
     .context("http server stopped with error")
+}
+
+/// On every answer of the API. It serves JSON and files, never a page: nothing it sends may run a script, load
+/// anything, or be framed by another site, even a file opened in a tab on its own. A header a handler set itself
+/// is kept.
+fn security_headers() -> actix_web::middleware::DefaultHeaders {
+    actix_web::middleware::DefaultHeaders::new()
+        .add(("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; sandbox"))
+        .add(("X-Content-Type-Options", "nosniff"))
+        .add(("X-Frame-Options", "DENY"))
+        .add(("Referrer-Policy", "no-referrer"))
+        .add(("Cross-Origin-Resource-Policy", "same-site"))
+}
+
+#[cfg(test)]
+mod tests {
+    use actix_web::{App, HttpResponse, test, web};
+
+    #[actix_web::test]
+    async fn every_answer_has_the_security_headers_and_a_handler_keeps_its_own() {
+        let app = test::init_service(
+            App::new()
+                .wrap(super::security_headers())
+                .route("/json", web::get().to(|| async { HttpResponse::Unauthorized().finish() }))
+                .route(
+                    "/own",
+                    web::get().to(|| async { HttpResponse::Ok().insert_header(("Referrer-Policy", "origin")).finish() }),
+                ),
+        )
+        .await;
+        let res = test::call_service(&app, test::TestRequest::get().uri("/json").to_request()).await;
+        let h = res.headers();
+        assert_eq!(h.get("content-security-policy").unwrap(), "default-src 'none'; frame-ancestors 'none'; sandbox");
+        assert_eq!(h.get("x-content-type-options").unwrap(), "nosniff");
+        assert_eq!(h.get("x-frame-options").unwrap(), "DENY");
+        let res = test::call_service(&app, test::TestRequest::get().uri("/own").to_request()).await;
+        assert_eq!(res.headers().get("referrer-policy").unwrap(), "origin");
+    }
 }

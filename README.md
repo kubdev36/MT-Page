@@ -196,6 +196,8 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
+| `APP_ENV` | `development` | `production`: API và worker không khởi động khi cấu hình chưa an toàn (`COOKIE_SECURE` chưa bật, `WEB_ORIGINS` trống hoặc không phải https, `DATABASE_URL` hay khóa S3 còn là giá trị thử, webhook giả còn bật). Lỗi liệt kê hết những gì cần sửa |
+| `MOCK_WEBHOOKS` | `true` (`false` khi `production`) | Bật `/webhooks/mock` và `/webhooks/mock/receipts`. Hai route này **không có chữ ký**: ai gọi được API là giả được tin của khách. `production` không cho bật |
 | `DATABASE_URL` | `postgres://poc:poc@127.0.0.1:55432/mtmpage` | |
 | `REDIS_URL` | `redis://127.0.0.1:56379` | |
 | `API_BIND` | `127.0.0.1:3001` | |
