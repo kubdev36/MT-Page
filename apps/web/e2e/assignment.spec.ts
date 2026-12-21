@@ -11,6 +11,7 @@ import {
   DIRECTOR,
   newCustomer,
   openConversation,
+  restoreAssignment,
   runId,
   signIn,
 } from "./helpers";
@@ -56,8 +57,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  const back = await director.put("/assignment", { data: { settings: saved.settings, configs: saved.configs } });
-  expect(back.status(), await back.text()).toBe(200);
+  await restoreAssignment(director, saved);
   await director.dispose();
 });
 

@@ -41,6 +41,39 @@ export async function apiAs(username: string): Promise<APIRequestContext> {
   return ctx;
 }
 
+/**
+ * Puts back the assignment settings read before a test changed them. Their configurations, teams and shifts are made
+ * again, without their ids: the test's own save deleted them, and the API refuses ids it does not have.
+ */
+export async function restoreAssignment(api: APIRequestContext, saved: { settings: unknown; configs: unknown[] }) {
+  const configs = (saved.configs as Record<string, unknown>[]).map((c) => ({
+    ...c,
+    id: undefined,
+    teams: ((c.teams ?? []) as Record<string, unknown>[]).map((t) => ({ ...t, id: undefined })),
+    shifts: ((c.shifts ?? []) as Record<string, unknown>[]).map((s) => ({ ...s, id: undefined })),
+  }));
+  const back = await api.put("/assignment", { data: { settings: saved.settings, configs } });
+  expect(back.status(), await back.text()).toBe(200);
+}
+
+/**
+ * The label or quick message group of the test channel (a channel uses one group): the one there is, else one made
+ * for the run. `made`: delete it when done.
+ */
+export async function groupOfChannel(api: APIRequestContext, kind: "label-groups" | "quick-message-groups", run: string) {
+  const list = await api.get(`/${kind}`);
+  expect(list.ok(), `${kind}: ${list.status()}`).toBeTruthy();
+  const { items } = (await list.json()) as { items: { id: number; channels: string[] }[] };
+  const there = items.find((g) => g.channels.includes(CHANNEL));
+  if (there) return { id: there.id, made: false };
+  const made = await api.post(`/${kind}`, { data: { name: `E2E ${run}` } });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  const { id } = (await made.json()) as { id: number };
+  const attached = await api.put(`/${kind}/${id}`, { data: { name: `E2E ${run}`, channels: [CHANNEL] } });
+  expect(attached.ok(), await attached.text()).toBeTruthy();
+  return { id, made: true };
+}
+
 /** A customer writes on the page, as the platform's webhook tells it. Answers the conversation's external id. */
 export async function customerSays(customer: { id: string; conversation: string }, content: string) {
   const ctx = await request.newContext({ baseURL: API });
