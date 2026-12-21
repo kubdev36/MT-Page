@@ -11,10 +11,19 @@ const list = new URL("../apps/web/src/lib/stickers.json", import.meta.url);
 const pictures = new URL("../apps/web/public/stickers/", import.meta.url);
 const ID = /^[0-9a-f]{20}$/;
 
-async function get(url) {
-  const answer = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-  if (!answer.ok) throw new Error(`${url}: HTTP ${answer.status}`);
-  return answer;
+// Hundreds of pictures, one after another: a network error or a 5xx on one of them is tried again, a few times,
+// so that it does not fail a whole image build. A 4xx is not: asking again would not change it.
+async function get(url, tries = 4) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const answer = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      if (answer.ok) return answer;
+      if (answer.status < 500 || attempt >= tries) throw new Error(`${url}: HTTP ${answer.status}`, { cause: "final" });
+    } catch (e) {
+      if (e.cause === "final" || attempt >= tries) throw e;
+    }
+    await new Promise((done) => setTimeout(done, 1000 * 2 ** attempt));
+  }
 }
 
 const at = process.argv.indexOf("--popular");
