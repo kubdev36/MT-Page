@@ -31,7 +31,7 @@ jobs:
       CARGO_TERM_COLOR: always
       SUITE: ${{ github.event_name == 'workflow_dispatch' && inputs.suite || (github.event_name == 'schedule' && 'all' || 'core') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -39,8 +39,8 @@ jobs:
           key: release
       - name: ffmpeg (voice messages, T28)
         run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -64,7 +64,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-logs-${{ env.SUITE }}
           path: |
