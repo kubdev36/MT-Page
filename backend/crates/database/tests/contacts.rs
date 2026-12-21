@@ -274,3 +274,50 @@ async fn search_finds_a_customer_by_name_and_by_phone() {
         assert_eq!(hit.conversation.customer_name.as_deref(), Some(name.as_str()));
     }
 }
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn the_list_with_a_phone_keeps_only_customers_with_one() {
+    use database::assignment::Visibility;
+    use database::read::{AssigneeFilter, ListFilter, list_conversations_for};
+    let pool = pool().await;
+    let with = run_id("has-phone");
+    let without = run_id("no-phone");
+    // The newest of the channel: on the first page.
+    persist_one(&pool, &env(&without, 1, "còn hàng không shop", Utc::now()))
+        .await
+        .unwrap();
+    persist_one(&pool, &env(&with, 1, "sdt em 0909 123 456", Utc::now()))
+        .await
+        .unwrap();
+    let (with_id, without_id) = (
+        conversation_id(&pool, &with).await,
+        conversation_id(&pool, &without).await,
+    );
+
+    let filter = ListFilter {
+        with_phone: true,
+        ..AssigneeFilter::Any.into()
+    };
+    let page = list_conversations_for(&pool, &channels(), &Visibility::everything(0), filter, None, 50)
+        .await
+        .unwrap();
+    let ids: Vec<i64> = page.items.iter().map(|c| c.id).collect();
+    assert!(ids.contains(&with_id));
+    assert!(!ids.contains(&without_id));
+    assert!(page.items.iter().all(|c| c.customer_phone.is_some()));
+
+    // Without the filter both are there.
+    let all = list_conversations_for(
+        &pool,
+        &channels(),
+        &Visibility::everything(0),
+        AssigneeFilter::Any,
+        None,
+        50,
+    )
+    .await
+    .unwrap();
+    let ids: Vec<i64> = all.items.iter().map(|c| c.id).collect();
+    assert!(ids.contains(&with_id) && ids.contains(&without_id));
+}

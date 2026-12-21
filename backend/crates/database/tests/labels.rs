@@ -332,3 +332,70 @@ async fn names_shortcuts_and_channels_are_used_once() {
     labels::delete_group(&pool, g1).await.unwrap();
     labels::delete_group(&pool, g2).await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn labels_match_one_of_them_all_of_them_or_only_them_and_are_counted() {
+    use database::{
+        assignment::Visibility,
+        read::{AssigneeFilter, LabelMatch, ListFilter, label_counts, list_labelled_for},
+    };
+    let pool = pool().await;
+    let ch = unique("label-match");
+    let scope = [ch.clone()];
+    let g = labels::create_group(&pool, &unique("g")).await.unwrap();
+    assert!(labels::update_group(&pool, g, &unique("g"), &scope).await.unwrap());
+    let mut ids = Vec::new();
+    for name in ["A", "B", "C"] {
+        ids.push(
+            labels::create_label(&pool, g, &label(name, None))
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+    }
+    let (a, b, c) = (ids[0], ids[1], ids[2]);
+    // ab: A and B; a: A only; abc: all three; c: C only.
+    for who in ["ab", "a", "abc", "c"] {
+        write(&pool, &ch, who).await;
+    }
+    let all = list_conversations(&pool, &scope, None, 10).await.unwrap().items;
+    let id_of = |who: &str| all.iter().find(|c| c.external_customer_id == who).unwrap().id;
+    for (who, on) in [
+        ("ab", vec![a, b]),
+        ("a", vec![a]),
+        ("abc", vec![a, b, c]),
+        ("c", vec![c]),
+    ] {
+        for l in on {
+            labels::add_label(&pool, &scope, id_of(who), l, "Thu Hà").await.unwrap();
+        }
+    }
+    let vis = Visibility::everything(0);
+    let found = async |chosen: &[i64], label_match: LabelMatch| -> Vec<String> {
+        let filter = ListFilter {
+            label_match,
+            ..AssigneeFilter::Any.into()
+        };
+        let mut who: Vec<String> = list_labelled_for(&pool, &scope, &vis, filter, chosen, None, 10)
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|c| c.external_customer_id)
+            .collect();
+        who.sort();
+        who
+    };
+    assert_eq!(found(&[a, b], LabelMatch::Any).await, ["a", "ab", "abc"]);
+    assert_eq!(found(&[a, b], LabelMatch::All).await, ["ab", "abc"]);
+    assert_eq!(found(&[a, b], LabelMatch::Only).await, ["a", "ab"]);
+    // A deleted label does not count against "only them".
+    labels::delete_labels(&pool, &[c]).await.unwrap();
+    assert_eq!(found(&[a, b], LabelMatch::Only).await, ["a", "ab", "abc"]);
+
+    let mut counts = label_counts(&pool, &scope, &vis).await.unwrap();
+    counts.retain(|(id, _)| *id == a || *id == b);
+    counts.sort();
+    assert_eq!(counts, [(a, 3), (b, 2)]);
+}

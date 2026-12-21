@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, CircleAlert, CornerUpLeft, Hourglass, Inbox, Mail, Search, Settings, Users, X } from "lucide-react";
+import { ChevronDown, CircleAlert, CornerUpLeft, Hourglass, Inbox, Mail, Phone, Search, Settings, Users, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { api, type ConversationDto, convKey, customerLabel, type Person, type SearchHit } from "@/lib/api";
 import { useDrafts } from "@/lib/drafts";
 import { excerpt, fold } from "@/lib/search";
-import { type LabelFilter, useLabels, withLabels } from "@/lib/labels";
+import { LABEL_MATCHES, type LabelFilter, type LabelMatch, useLabels, withLabels } from "@/lib/labels";
 import { LabelChip } from "../LabelChip";
 import { Avatar } from "./Avatar";
 import { StaffAvatar } from "./StaffAvatar";
@@ -22,8 +22,11 @@ export function ConversationList({
   undelivered,
   labelFilter,
   onLabelFilter,
+  labelMatch,
   assignee,
   onAssignee,
+  withPhone,
+  onWithPhone,
   isLoading,
   error,
   selected,
@@ -41,9 +44,12 @@ export function ConversationList({
   undelivered: ReadonlySet<string>;
   labelFilter: LabelFilter;
   onLabelFilter: (f: LabelFilter) => void;
+  labelMatch: LabelMatch;
   /** See AssigneeFilterPanel. */
   assignee: string;
   onAssignee: (f: string) => void;
+  withPhone: boolean;
+  onWithPhone: (on: boolean) => void;
   isLoading: boolean;
   error: Error | null;
   selected: string | null;
@@ -134,7 +140,9 @@ export function ConversationList({
 
       {labelFilter !== null && (
         <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200 bg-blue-50 px-3 py-2 text-xs text-slate-600">
-          <span className="mr-1">Đang lọc:</span>
+          <span className="mr-1">
+            Đang lọc{labelFilter !== "none" && labelFilter.length > 1 ? ` (${LABEL_MATCHES.find(([m]) => m === labelMatch)?.[1].toLowerCase()})` : ""}:
+          </span>
           {labelFilter === "none" ? (
             <span className="font-semibold">Chưa gắn nhãn</span>
           ) : (
@@ -152,6 +160,17 @@ export function ConversationList({
           <span className="mr-1">Nhân viên được phân công:</span>
           <span className="font-semibold">{assigneeLabel}</span>
           <button onClick={() => onAssignee("")} className="ml-auto flex items-center gap-0.5 font-medium text-[#3b6fcf] hover:underline">
+            <X className="size-3.5" />
+            Bỏ lọc
+          </button>
+        </div>
+      )}
+
+      {withPhone && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-slate-200 bg-blue-50 px-3 py-2 text-xs text-slate-600">
+          <span className="mr-1">Đang lọc:</span>
+          <span className="font-semibold">Hội thoại có số điện thoại</span>
+          <button onClick={() => onWithPhone(false)} className="ml-auto flex items-center gap-0.5 font-medium text-[#3b6fcf] hover:underline">
             <X className="size-3.5" />
             Bỏ lọc
           </button>
@@ -234,9 +253,20 @@ export function ConversationList({
               </div>
               <div className="flex w-[74px] shrink-0 flex-col items-end gap-1.5">
                 <span className="text-xs whitespace-nowrap text-slate-600">{relativeTime(message?.sentAt ?? c.lastMessageAt, now)}</span>
-                <span className="mt-0.5 flex items-center gap-1" title={unread ? `${c.unreadCount} tin chưa đọc` : "Đã đọc"}>
-                  {unread && c.unreadCount > 1 && <span className="text-[11px] font-semibold text-[#f0643c] tabular-nums">{c.unreadCount > 99 ? "99+" : c.unreadCount}</span>}
-                  <Mail className={cn("size-[18px]", unread ? "text-[#f0643c]" : "text-slate-700")} strokeWidth={1.6} />
+                <span className="mt-0.5 flex items-center gap-1.5">
+                  {c.customerPhone && (
+                    <span
+                      title={`Có số điện thoại: ${c.customerPhone}`}
+                      aria-label="Có số điện thoại"
+                      className="flex size-[18px] items-center justify-center rounded-[4px] bg-emerald-600"
+                    >
+                      <Phone className="size-3 text-white" fill="currentColor" strokeWidth={0} />
+                    </span>
+                  )}
+                  <span className="flex items-center gap-1" title={unread ? `${c.unreadCount} tin chưa đọc` : "Đã đọc"}>
+                    {unread && c.unreadCount > 1 && <span className="text-[11px] font-semibold text-[#f0643c] tabular-nums">{c.unreadCount > 99 ? "99+" : c.unreadCount}</span>}
+                    <Mail className={cn("size-[18px]", unread ? "text-[#f0643c]" : "text-slate-700")} strokeWidth={1.6} />
+                  </span>
                 </span>
                 {replier != null && <StaffAvatar person={people.byId.get(replier)} id={replier} size={20} hint="Người trả lời gần nhất" />}
               </div>

@@ -11,7 +11,7 @@ import { TopNav } from "@/components/inbox/TopNav";
 import { alertNewMessage } from "@/lib/alerts";
 import { useAssignmentMe, usePresence } from "@/lib/assignment";
 import { api, CHANNELS, type ConversationDto, convKey, type MessageDto, needsAttention, sortConversations } from "@/lib/api";
-import { type LabelFilter, matchesLabels, useLabels, withLabels } from "@/lib/labels";
+import { type LabelFilter, type LabelMatch, matchesLabels, useLabels, withLabels } from "@/lib/labels";
 import { applyRead, flattenConversations, LOST_EVENT, qk, resync, useRealtime } from "@/lib/realtime";
 import { useUnsaved } from "@/lib/replies";
 
@@ -37,9 +37,12 @@ export default function InboxPage() {
   const [filter, setFilter] = useState<QuickFilter>("all");
   const labels = useLabels();
   const [chosenLabels, setLabelFilter] = useState<LabelFilter>(null);
+  const [labelMatch, setLabelMatch] = useState<LabelMatch>("any");
   const labelFilter = labels.existing(chosenLabels);
   // "Tìm theo nhân viên được phân công": "" = all, "me", "none", a staff id or "team:<id>".
   const [assignee, setAssignee] = useState("");
+  // "Có SĐT": only those whose customer has a phone.
+  const [withPhone, setWithPhone] = useState(false);
   const assignment = useAssignmentMe();
   usePresence();
   // The open conversation went to someone else and this person no longer sees it.
@@ -57,10 +60,10 @@ export default function InboxPage() {
   });
   // The list is paged, so the server finds the conversations by label. What is loaded already is checked here.
   const labelParam = Array.isArray(labelFilter) ? labelFilter.join(",") : (labelFilter ?? "");
-  const filtered = labelParam !== "" || assignee !== "";
+  const filtered = labelParam !== "" || assignee !== "" || withPhone;
   const byLabel = useInfiniteQuery({
-    queryKey: [...qk.byLabel, labelParam, assignee],
-    queryFn: ({ pageParam }) => api.conversations(pageParam, labelParam, assignee),
+    queryKey: [...qk.byLabel, labelParam, labelMatch, assignee, withPhone],
+    queryFn: ({ pageParam }) => api.conversations(pageParam, labelParam, assignee, withPhone, labelMatch),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: filtered,
@@ -93,12 +96,13 @@ export default function InboxPage() {
   const accepts = useCallback(
     (c: ConversationDto) =>
       (channel === "all" || c.channelId === channel) &&
-      matchesLabels(c, labelFilter, labelIds) &&
+      matchesLabels(c, labelFilter, labelIds, labelMatch) &&
       matchesAssignee(c, assignee, assignment?.staffId) &&
+      (!withPhone || !!c.customerPhone) &&
       (filter === "all" || convKey(c) === selectedKey || (filter === "unread" ? c.unreadCount > 0 : attentionKeys.has(convKey(c)))),
     // `labelFilter` is made anew every time: its text stands for it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [channel, filter, selectedKey, attentionKeys, labelParam, labelIds, assignee, assignment?.staffId],
+    [channel, filter, selectedKey, attentionKeys, labelParam, labelMatch, labelIds, assignee, assignment?.staffId, withPhone],
   );
   const items = useMemo(() => {
     const loaded = new Map(all.map((c) => [convKey(c), c]));
@@ -142,8 +146,12 @@ export default function InboxPage() {
           undelivered={attention.size}
           labelFilter={labelFilter}
           onLabelFilter={setLabelFilter}
+          labelMatch={labelMatch}
+          onLabelMatch={setLabelMatch}
           assignee={assignee}
           onAssignee={setAssignee}
+          withPhone={withPhone}
+          onWithPhone={setWithPhone}
         />
         <ConversationList
           items={items}
@@ -152,8 +160,11 @@ export default function InboxPage() {
           undelivered={attentionKeys}
           labelFilter={labelFilter}
           onLabelFilter={setLabelFilter}
+          labelMatch={labelMatch}
           assignee={assignee}
           onAssignee={setAssignee}
+          withPhone={withPhone}
+          onWithPhone={setWithPhone}
           isLoading={list.isLoading}
           error={list.error as Error | null}
           hasMore={list.hasNextPage && filter !== "undelivered"}

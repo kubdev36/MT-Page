@@ -1,7 +1,7 @@
 use actix_web::{HttpResponse, get, post, web};
 use database::read::{
-    AssigneeFilter, ConversationCursor, MessageCursor, list_conversations_for, list_labelled_for, list_messages,
-    list_shared, list_unlabelled_for, mark_read,
+    AssigneeFilter, ConversationCursor, LabelMatch, ListFilter, MessageCursor, label_counts, list_conversations_for,
+    list_labelled_for, list_messages, list_shared, list_unlabelled_for, mark_read,
 };
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +15,7 @@ const MAX_SEARCH_CHARS: usize = 100;
 pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.service(conversations)
         .service(unread_count)
+        .service(labels_count)
         .service(undelivered)
         .service(search)
         .service(messages)
@@ -36,6 +37,25 @@ async fn unread_count(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQue
     match read_merge::unread_conversations(&state.pg, &state.pending, &scope, &vis).await {
         Ok(count) => HttpResponse::Ok().json(serde_json::json!({ "count": count })),
         Err(e) => db_error("conversations.unread_count", e),
+    }
+}
+
+/// "Lọc hội thoại theo nhãn": how many conversations the person sees have each label.
+#[get("/conversations/label-counts")]
+async fn labels_count(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQuery>) -> HttpResponse {
+    let scope = match state.scope(q.channels.as_deref()) {
+        Ok(s) => s,
+        Err(e) => return forbidden(e),
+    };
+    let vis = match state.visibility(&me.0).await {
+        Ok(v) => v,
+        Err(e) => return db_error("conversations.visibility", e),
+    };
+    match common::timing::pg(label_counts(&state.pg, &scope, &vis)).await {
+        Ok(rows) => HttpResponse::Ok().json(serde_json::json!({
+            "items": rows.into_iter().map(|(id, count)| serde_json::json!({ "labelId": id, "count": count })).collect::<Vec<_>>(),
+        })),
+        Err(e) => db_error("conversations.label_counts", e),
     }
 }
 
@@ -122,6 +142,11 @@ struct ListQuery {
     labels: Option<String>,
     /// "Tìm theo nhân viên được phân công": a staff id, `me`, `team:<id>` or `none` (waiting). Stored conversations only.
     assignee: Option<String>,
+    /// `1`: "Có SĐT", only those whose customer has a phone. Stored conversations only.
+    phone: Option<String>,
+    /// With `labels` (ids): `any` (default, one of them), `all` (all of them) or `only` (none but them).
+    #[serde(rename = "match")]
+    label_match: Option<String>,
 }
 
 fn assignee_filter(raw: Option<&str>, me: i64) -> Result<AssigneeFilter, ()> {
@@ -145,6 +170,22 @@ async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQue
     let Ok(who) = assignee_filter(q.assignee.as_deref(), me.0.id) else {
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid assignee" }));
     };
+    let with_phone = match q.phone.as_deref() {
+        None | Some("") | Some("0") => false,
+        Some("1") => true,
+        Some(_) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid phone" })),
+    };
+    let label_match = match q.label_match.as_deref() {
+        None | Some("") | Some("any") => LabelMatch::Any,
+        Some("all") => LabelMatch::All,
+        Some("only") => LabelMatch::Only,
+        Some(_) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid match" })),
+    };
+    let filter = ListFilter {
+        who,
+        with_phone,
+        label_match,
+    };
     let vis = match state.visibility(&me.0).await {
         Ok(v) => v,
         Err(e) => return db_error("conversations.visibility", e),
@@ -163,7 +204,7 @@ async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQue
                 &state.pg,
                 &scope,
                 &vis,
-                who,
+                filter,
                 before.as_ref(),
                 limit,
             ))
@@ -176,7 +217,7 @@ async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQue
                 &state.pg,
                 &scope,
                 &vis,
-                who,
+                filter,
                 &ids,
                 before.as_ref(),
                 limit,
@@ -195,7 +236,7 @@ async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQue
         &state.pg,
         &scope,
         &vis,
-        who,
+        filter,
         before.as_ref(),
         limit,
     ))
@@ -206,9 +247,10 @@ async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQue
     };
     // Pending conversations are the newest, so only the first page gets them. The merge may also pull in a
     // stored conversation from a later page; the client keeps the first copy of each conversation.
-    // Not yet stored means nobody has it yet: only those who see the whole channel get it, and no filter by owner keeps it.
+    // Not yet stored means nobody has it yet: only those who see the whole channel get it, and no filter by owner keeps
+    // it. Nor "Có SĐT": its phone is taken when it is stored.
     let items = match before {
-        None if who == AssigneeFilter::Any => {
+        None if filter == ListFilter::default() => {
             match read_merge::merge_conversations(&state.pg, &state.pending, &vis.whole(&scope), page.items).await {
                 Ok(items) => items,
                 Err(e) => return db_error("conversations.read_merge", e),

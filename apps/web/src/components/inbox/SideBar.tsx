@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import type { LabelFilter } from "@/lib/labels";
+import type { LabelFilter, LabelMatch } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import { AssigneeFilterPanel } from "./AssigneeFilterPanel";
 import { LabelFilterPanel } from "./LabelFilterPanel";
@@ -35,8 +35,12 @@ export function SideBar({
   undelivered,
   labelFilter,
   onLabelFilter,
+  labelMatch,
+  onLabelMatch,
   assignee,
   onAssignee,
+  withPhone,
+  onWithPhone,
 }: {
   filter: QuickFilter;
   onFilter: (f: QuickFilter) => void;
@@ -45,9 +49,14 @@ export function SideBar({
   undelivered: number;
   labelFilter: LabelFilter;
   onLabelFilter: (f: LabelFilter) => void;
+  labelMatch: LabelMatch;
+  onLabelMatch: (m: LabelMatch) => void;
   /** See AssigneeFilterPanel. */
   assignee: string;
   onAssignee: (f: string) => void;
+  /** "Có SĐT": only those whose customer has a phone. Goes with the other filters. */
+  withPhone: boolean;
+  onWithPhone: (on: boolean) => void;
 }) {
   const [choosing, setChoosing] = useState(false);
   const [choosingAssignee, setChoosingAssignee] = useState(false);
@@ -74,7 +83,7 @@ export function SideBar({
     },
     { icon: EyeOff, title: "Đã ẩn (ngoài POC)" },
     { icon: Megaphone, title: "Quảng cáo (ngoài POC)" },
-    { icon: Phone, title: "Có SĐT (ngoài POC)" },
+    { icon: Phone, title: "Hội thoại có số điện thoại", onClick: () => onWithPhone(!withPhone), active: withPhone },
     { icon: Reply, title: "Chưa trả lời (ngoài POC)" },
     { icon: Calendar, title: "Lịch hẹn (ngoài POC)" },
     {
@@ -111,7 +120,7 @@ export function SideBar({
           )}
         </button>
       ))}
-      {choosing && <LabelFilterPanel filter={labelFilter} onFilter={onLabelFilter} onClose={() => setChoosing(false)} />}
+      {choosing && <LabelFilterPanel filter={labelFilter} onFilter={onLabelFilter} match={labelMatch} onMatch={onLabelMatch} onClose={() => setChoosing(false)} />}
       {choosingAssignee && <AssigneeFilterPanel filter={assignee} onFilter={onAssignee} onClose={() => setChoosingAssignee(false)} />}
       <div className="flex-1" />
       <Link href="/settings/labels" title="Cài đặt" className="flex size-10 items-center justify-center rounded-md hover:bg-white/10 hover:text-white">

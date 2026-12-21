@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\",\n                    c.label_ids AS \"label_ids!\", c.labels_version AS \"labels_version!\",\n                    c.assignee_id AS \"assignee_id?\", c.team_id AS \"team_id?\", c.assignment_version AS \"assignment_version!\",\n                    COALESCE(m.direction = 'outbound', false) AS \"last_message_outbound!\", c.last_staff_id AS \"last_staff_id?\",\n                    cu.name AS \"customer_name?\", cu.phone AS \"customer_phone?\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.channel_id = ANY($1) AND c.label_ids && $5 AND c.label_ids <> '{}'\n            AND ($6 OR c.channel_id = ANY($7) OR c.assignee_id = $8 OR c.team_id = ANY($9))\n            AND ($10::int8 IS NULL OR c.assignee_id = $10) AND ($11::int8 IS NULL OR c.team_id = $11)\n            AND (NOT $12 OR (c.assignee_id IS NULL AND c.team_id IS NULL))\n            AND ($2::text IS NULL\n                 OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))\n          ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC\n          LIMIT $4",
+  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\",\n                    c.label_ids AS \"label_ids!\", c.labels_version AS \"labels_version!\",\n                    c.assignee_id AS \"assignee_id?\", c.team_id AS \"team_id?\", c.assignment_version AS \"assignment_version!\",\n                    COALESCE(m.direction = 'outbound', false) AS \"last_message_outbound!\", c.last_staff_id AS \"last_staff_id?\",\n                    cu.name AS \"customer_name?\", cu.phone AS \"customer_phone?\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.channel_id = ANY($1) AND c.label_ids && $5 AND c.label_ids <> '{}'\n            AND ($6 OR c.channel_id = ANY($7) OR c.assignee_id = $8 OR c.team_id = ANY($9))\n            AND ($10::int8 IS NULL OR c.assignee_id = $10) AND ($11::int8 IS NULL OR c.team_id = $11)\n            AND (NOT $12 OR (c.assignee_id IS NULL AND c.team_id IS NULL))\n            AND (NOT $13 OR cu.phone IS NOT NULL)\n            AND ($14 <> 'all' OR c.label_ids @> $5)\n            AND ($14 <> 'only' OR NOT EXISTS (\n                SELECT 1 FROM unnest(c.label_ids) AS x (id) JOIN labels l ON l.id = x.id WHERE x.id <> ALL($5)))\n            AND ($2::text IS NULL\n                 OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))\n          ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC\n          LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -205,7 +205,9 @@
         "Int8Array",
         "Int8",
         "Int8",
-        "Bool"
+        "Bool",
+        "Bool",
+        "Text"
       ]
     },
     "nullable": [
@@ -229,5 +231,5 @@
       true
     ]
   },
-  "hash": "8211f620dc90606e1038a0d210328c5fb404c366a502031789b00ab600c6dc46"
+  "hash": "2d65c3409f38f2e16e4f0c00029c68d19e6be7650af5ce4e28bda542bfb20c14"
 }
