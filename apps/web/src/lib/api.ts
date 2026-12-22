@@ -134,6 +134,12 @@ export const customerLabel = (c: Pick<ConversationDto, "customerName" | "externa
   c.customerName || c.externalCustomerId;
 
 /** Labels for the channels attached to the group. A channel uses one group. */
+/** Báo cáo > Nhãn hội thoại, one label (see the API's LabelReportRowDto). `groupId` null: deleted. */
+export type LabelReportRow = { labelId: number; name: string; groupId: number | null; total: number; added: number; removed: number; byDay: number[] };
+export type LabelReport = { days: number; rows: LabelReportRow[] };
+/** "Nhãn hội thoại" (the labels conversations have) or "Lịch sử gắn gỡ nhãn". */
+export type LabelReportKind = "usage" | "history";
+
 export type LabelGroup = { id: number; name: string; channels: string[]; labels: Label[] };
 
 export type Label = LabelInput & { id: number; position: number; createdAt: string };
@@ -204,6 +210,44 @@ export type SearchHit = {
 
 export type Page<T> = { items: T[]; nextCursor: string | null };
 
+export type Repeat = "none" | "daily" | "weekly" | "monthly";
+export type AppointmentStatus = "pending" | "done" | "cancelled";
+/** The tabs of Lịch hẹn, as in Vpage. */
+export type AppointmentTab = "all" | "upcoming" | "done" | "overdue" | "cancelled";
+
+/** A Lịch hẹn. A pending one past `remindAt` is "Quá hạn". */
+export type AppointmentDto = {
+  id: number;
+  conversationId: number;
+  content: string;
+  remindAt: string;
+  recipientIds: number[];
+  repeat: Repeat;
+  /** "YYYY-MM-DD", Vietnam time: the last day an occurrence may fall on. */
+  repeatUntil: string | null;
+  status: AppointmentStatus;
+  createdBy: number | null;
+  createdByName: string | null;
+  createdAt: string;
+  finishedByName: string | null;
+  finishedAt: string | null;
+  /** In the lists not of one conversation; absent = not one the person sees now. */
+  conversation?: ConversationDto;
+};
+
+export type AppointmentInput = {
+  content: string;
+  remindAt: string;
+  recipientIds: number[];
+  repeat: Repeat;
+  repeatUntil: string | null;
+};
+
+export type AppointmentCounts = Record<AppointmentTab, number>;
+
+/** The ⏰ of a conversation in the list: its soonest appointment not finished, and how many it has. */
+export type OpenAppointmentMark = { conversationId: number; appointmentId: number; content: string; remindAt: string; count: number };
+
 export type RealtimeEvent =
   | { type: "hello"; wsId: string; channels: string[] }
   | { type: "message.persisted"; eventId: string; channelId: string; message: MessageDto; conversation: ConversationDto }
@@ -230,6 +274,8 @@ export type RealtimeEvent =
     }
   // Cài đặt > Chia hội thoại was saved: who sees what may have changed.
   | { type: "assignment.changed"; eventId: string }
+  // A Lịch hẹn of the person was added, changed, finished or is due.
+  | { type: "appointments.changed"; eventId: string; staff: number[] }
   | { type: "resync"; reason: string };
 
 export const CHANNELS = (
@@ -535,6 +581,13 @@ export const api = {
       `/assignment/stats?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` +
         (channels ? `&channels=${encodeURIComponent(channels.join(","))}` : ""),
     ),
+  /** Days "YYYY-MM-DD", Vietnam time, both included, 93 at most. `channels` absent: every page. */
+  labelReport: (kind: LabelReportKind, from: string, to: string, channels?: string[], group?: number) =>
+    http<LabelReport>(
+      `/reports/labels/${kind}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` +
+        (channels ? `&channels=${encodeURIComponent(channels.join(","))}` : "") +
+        (group !== undefined ? `&group=${group}` : ""),
+    ),
   assign: (id: number, to: { staffId?: number | null; teamId?: number | null }, version: number) =>
     http<ConversationDto>(`/conversations/${id}/assignment`, withBody("POST", { ...to, version })),
   /** `staffIds` empty = "Chia theo tỉ lệ đã cài đặt". */
@@ -672,6 +725,20 @@ export const api = {
   updateCustomer: (conversationId: number, input: CustomerInput) =>
     http<CustomerDto>(`/conversations/${conversationId}/customer?${scope()}`, withBody("PUT", input)),
   /** Newest first. */
+  appointments: (conversationId: number) =>
+    http<{ items: AppointmentDto[] }>(`/conversations/${conversationId}/appointments?${scope()}`).then((r) => r.items),
+  myAppointments: (tab: AppointmentTab) =>
+    http<{ items: AppointmentDto[]; counts: AppointmentCounts }>(`/appointments?tab=${tab}&${scope()}`),
+  openAppointments: () =>
+    http<{ items: OpenAppointmentMark[] }>(`/appointments/open?${scope()}`).then((r) => r.items),
+  /** "Bạn có N lịch nhắc hẹn": those not finished the person is told of. */
+  waitingAppointments: () => http<{ count: number }>(`/appointments/waiting?${scope()}`).then((r) => r.count),
+  createAppointment: (conversationId: number, input: AppointmentInput) =>
+    http<AppointmentDto>(`/conversations/${conversationId}/appointments?${scope()}`, withBody("POST", input)),
+  updateAppointment: (id: number, input: AppointmentInput) =>
+    http<AppointmentDto>(`/appointments/${id}?${scope()}`, withBody("PUT", input)),
+  finishAppointment: (id: number, how: "done" | "cancel") =>
+    http<AppointmentDto>(`/appointments/${id}/${how}?${scope()}`, { method: "POST" }),
   notes: (conversationId: number) => http<{ items: NoteDto[] }>(`/conversations/${conversationId}/notes?${scope()}`),
   createNote: (conversationId: number, note: NoteInput) =>
     http<NoteDto>(`/conversations/${conversationId}/notes?${scope()}`, withBody("POST", note)),

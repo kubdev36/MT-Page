@@ -111,3 +111,19 @@ test("a draft stays when the agent goes to another conversation and back", async
   await openConversation(page, first.id);
   await expect(composer(page)).toHaveValue("Chưa gửi, để đó");
 });
+
+test("a draft stays after a reload, and goes once sent", async ({ page }) => {
+  const customer = newCustomer(run, "hoa");
+  await customerSays(customer, "Tin của Hoa");
+  await openConversation(page, customer.id);
+  await composer(page).fill(`Viết dở ${run}`);
+  await page.reload();
+  await openConversation(page, customer.id);
+  await expect(composer(page)).toHaveValue(`Viết dở ${run}`);
+
+  await composer(page).press("Enter");
+  await expect(bubble(page, `Viết dở ${run}`)).toBeVisible();
+  await page.reload();
+  await openConversation(page, customer.id);
+  await expect(composer(page)).toHaveValue("");
+});

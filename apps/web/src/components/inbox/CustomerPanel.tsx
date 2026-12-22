@@ -3,6 +3,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import type { ConversationDto } from "@/lib/api";
 import { useMark, useMarks } from "@/lib/marks";
+import { AppointmentDialog } from "./Appointments";
 import { AssignmentTab } from "./AssignmentTab";
 import { CustomerDetails } from "./CustomerDetails";
 import { MessageSearch } from "./MessageSearch";
@@ -57,6 +58,7 @@ function CustomerTab({ conversation: c, onGoTo }: { conversation: ConversationDt
   const marks = useMarks();
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
+  const [adding, setAdding] = useState(false);
   const mark = useMark(c, setError);
   const pinned = marks.pinnedIds.has(c.id);
   const muted = marks.muted.has(c.id);
@@ -64,7 +66,7 @@ function CustomerTab({ conversation: c, onGoTo }: { conversation: ConversationDt
   const stored = c.id > 0;
   const actions = [
     { Icon: pinned ? PinOff : Pin, label: pinned ? "Bỏ ghim" : "Ghim hội thoại", on: pinned, run: () => mark.pin(!pinned) },
-    { Icon: Clock, label: "Tạo lịch hẹn", on: false, run: null },
+    { Icon: Clock, label: "Tạo lịch hẹn", on: adding, run: () => setAdding(true) },
     { Icon: Search, label: "Tìm tin nhắn", on: searching, run: () => setSearching((v) => !v) },
     { Icon: muted ? Bell : BellOff, label: muted ? "Bật thông báo" : "Tắt thông báo", on: muted, run: () => mark.mute(!muted) },
   ];
@@ -76,14 +78,13 @@ function CustomerTab({ conversation: c, onGoTo }: { conversation: ConversationDt
         {actions.map(({ Icon, label, on, run }) => (
           <button
             key={label}
-            disabled={!run || !stored}
-            title={run ? undefined : NOT_BUILT}
-            aria-pressed={run ? on : undefined}
+            disabled={!stored}
+            aria-pressed={on}
             onClick={() => {
               setError(null);
-              run?.();
+              run();
             }}
-            className={cn("flex flex-col items-center gap-2.5 disabled:text-slate-400", on && "text-[#1677ff]", run && stored && "hover:text-[#1677ff]")}
+            className={cn("flex flex-col items-center gap-2.5 disabled:text-slate-400", on && "text-[#1677ff]", stored && "hover:text-[#1677ff]")}
           >
             <Icon className="size-5" strokeWidth={1.75} />
             {label}
@@ -98,6 +99,7 @@ function CustomerTab({ conversation: c, onGoTo }: { conversation: ConversationDt
       {searching && (
         <MessageSearch conversationId={c.id} onGoTo={(key) => onGoTo?.(key)} onClose={() => setSearching(false)} />
       )}
+      {adding && <AppointmentDialog conversation={c} onClose={() => setAdding(false)} />}
       <Notes conversation={c} />
 
       <div className="flex h-11 shrink-0 border-b border-slate-200 bg-slate-100" title={NOT_BUILT}>

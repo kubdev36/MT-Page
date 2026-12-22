@@ -30,7 +30,6 @@ const ITEMS: [LucideIcon, string][] = [
   [Workflow, "Tương tác"],
 ];
 const LATER: [LucideIcon, string][] = [
-  [Tag, "Nhãn hội thoại"],
   [Newspaper, "Bài viết"],
   [MousePointerClick, "Facebook Ads"],
   [ShoppingCart, "Tạo đơn hàng sang Meta"],
@@ -103,6 +102,10 @@ export function ReportsMenu({ className }: { className: string }) {
               </div>
             )}
           </div>
+          <Link href="/reports/labels" onClick={() => setOpen(false)} className={cn(row, "hover:bg-slate-100")}>
+            <Tag className="size-4" strokeWidth={1.75} />
+            Nhãn hội thoại
+          </Link>
           {LATER.map(item)}
         </div>
       )}

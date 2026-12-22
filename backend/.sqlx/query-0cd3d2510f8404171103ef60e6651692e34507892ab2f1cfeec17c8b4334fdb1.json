@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM appointments a\n           JOIN appointment_recipients me ON me.appointment_id = a.id AND me.staff_id = $1\n           JOIN conversations c ON c.id = a.conversation_id\n           WHERE c.channel_id = ANY($2) AND a.status = 'pending'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0cd3d2510f8404171103ef60e6651692e34507892ab2f1cfeec17c8b4334fdb1"
+}

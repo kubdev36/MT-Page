@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE appointments SET status = $2, finished_by = $3, finished_at = now(), version = version + 1,\n                 updated_at = now()\n             WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b3a7a1c6e03aace162cc06843b706cfaef86fec43c1f66076be86c9e23434011"
+}

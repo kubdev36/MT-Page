@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO appointment_recipients (appointment_id, staff_id)\n                 SELECT $2, staff_id FROM appointment_recipients WHERE appointment_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b3c59ead7c5633eaa8b57e9b996a5fc522a35a6dd43f0ed5e704fd8542917ab6"
+}

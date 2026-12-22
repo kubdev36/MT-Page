@@ -16,28 +16,44 @@ export function Menu({
   title,
   className,
   panelClassName,
+  block,
   children,
 }: {
   button: React.ReactNode;
+  /** The button takes the whole width it is given. */
+  block?: boolean;
   title?: string;
   className?: string;
   panelClassName?: string;
   children: (close: () => void) => React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  // Where the open panel goes: inside a modal dialog it must stay in the dialog, as the page under it is inert
+  // and painted below. Null = closed.
+  const [host, setHost] = useState<Element | null>(null);
+  const open = host !== null;
   const box = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
   const alignRight = /(^|\s)right-0(\s|$)/.test(panelClassName ?? "");
   const panelClasses = (panelClassName ?? "").replace(/(^|\s)(left|right)-0(?=\s|$)/g, " ");
+  // Measured again at the next opening: until then it shows nowhere.
+  const close = () => {
+    setHost(null);
+    setPlace(null);
+  };
+  const toggle = () => (open ? close() : setHost(box.current?.closest("dialog") ?? document.body));
 
   useEffect(() => {
     if (!open) return;
+    const shut = () => {
+      setHost(null);
+      setPlace(null);
+    };
     const onClick = (e: MouseEvent) => {
       const t = e.target as Node;
-      if (!box.current?.contains(t) && !panel.current?.contains(t)) setOpen(false);
+      if (!box.current?.contains(t) && !panel.current?.contains(t)) shut();
     };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && shut();
     document.addEventListener("mousedown", onClick);
     document.addEventListener("keydown", onKey);
     return () => {
@@ -48,10 +64,7 @@ export function Menu({
 
   // Measured before paint, again when anything scrolls or the window changes size.
   useLayoutEffect(() => {
-    if (!open) {
-      setPlace(null);
-      return;
-    }
+    if (!open) return;
     const measure = () => {
       const b = box.current?.getBoundingClientRect();
       const p = panel.current?.getBoundingClientRect();
@@ -72,22 +85,18 @@ export function Menu({
     };
   }, [open, alignRight]);
 
-  // Inside a modal dialog the panel must stay in the dialog: the page under it is inert and painted below.
-  const host = box.current?.closest("dialog") ?? (typeof document === "undefined" ? null : document.body);
-
   return (
-    <div ref={box} className="relative inline-block">
+    <div ref={box} className={cn("relative", block ? "block" : "inline-block")}>
       <button
         type="button"
         title={title}
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={toggle}
         className={className}
       >
         {button}
       </button>
-      {open &&
-        host &&
+      {host &&
         createPortal(
           <div
             ref={panel}
@@ -104,7 +113,7 @@ export function Menu({
               panelClasses,
             )}
           >
-            {children(() => setOpen(false))}
+            {children(close)}
           </div>,
           host,
         )}

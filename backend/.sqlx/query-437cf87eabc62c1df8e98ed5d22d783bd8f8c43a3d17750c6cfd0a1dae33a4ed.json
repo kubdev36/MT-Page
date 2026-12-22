@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.status FROM appointments a JOIN conversations c ON c.id = a.conversation_id\n         WHERE a.id = $1 AND c.channel_id = ANY($2)\n           AND (a.created_by = $5\n                OR EXISTS (SELECT 1 FROM appointment_recipients r WHERE r.appointment_id = a.id AND r.staff_id = $5)\n                OR $3 OR c.channel_id = ANY($4) OR c.assignee_id = $5 OR c.team_id = ANY($6))\n         FOR UPDATE OF a",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "Bool",
+        "TextArray",
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "437cf87eabc62c1df8e98ed5d22d783bd8f8c43a3d17750c6cfd0a1dae33a4ed"
+}

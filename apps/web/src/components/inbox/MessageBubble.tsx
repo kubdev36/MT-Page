@@ -27,7 +27,6 @@ export function MessageBubble({
   last,
   showDelivery,
   quoted,
-  flash,
   onQuote,
   onOpenQuoted,
 }: {
@@ -38,8 +37,6 @@ export function MessageBubble({
   last: boolean;
   showDelivery: boolean;
   quoted?: QuotedMessage;
-  /** Just reached from a message that quotes it. */
-  flash: boolean;
   onQuote: () => void;
   onOpenQuoted: (messageKey: string) => void;
 }) {
@@ -68,7 +65,7 @@ export function MessageBubble({
   return (
     <div
       id={m.messageKey}
-      className={cn("group rounded-lg transition-colors duration-500", first ? "mt-3" : "mt-1.5", flash && "bg-[#0068ff]/15")}
+      className={cn("group rounded-lg", first ? "mt-3" : "mt-1.5")}
     >
       <div className={cn("flex items-end gap-2", inbound ? "justify-start" : "justify-end")}>
         {inbound ? avatar : <MessageMeta message={m} onQuote={onQuote} />}

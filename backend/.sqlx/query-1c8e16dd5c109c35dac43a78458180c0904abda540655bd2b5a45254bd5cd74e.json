@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, remind_at, \"repeat\", repeat_until, series_anchor, status, next_made FROM appointments\n           WHERE notified_at IS NULL AND status <> 'cancelled' AND remind_at <= now()\n           ORDER BY remind_at LIMIT $1 FOR UPDATE SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "remind_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "remind_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "repeat",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "repeat"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "repeat_until",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "repeat_until"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "series_anchor",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "series_anchor"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "next_made",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "next_made"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1c8e16dd5c109c35dac43a78458180c0904abda540655bd2b5a45254bd5cd74e"
+}

@@ -56,10 +56,21 @@ function presets(): { label: string; from: string; to: string }[] {
  * "Khoảng thời gian", like Vpage: one box "01/12/2026 - 19/12/2026"; under it quick choices, a calendar for each
  * end, "Xóa" and "Áp dụng". Nothing changes before "Áp dụng".
  */
-export function DateRangePicker({ from, to, onChange }: { from: string; to: string; onChange: (from: string, to: string) => void }) {
+export function DateRangePicker({
+  from,
+  to,
+  onChange,
+  legend = "Khoảng thời gian",
+}: {
+  from: string;
+  to: string;
+  onChange: (from: string, to: string) => void;
+  /** On the border of the box. */
+  legend?: string;
+}) {
   return (
     <div className="relative">
-      <span className="pointer-events-none absolute -top-2 left-2 z-10 bg-[#eef0f3] px-1 text-xs leading-none text-slate-500">Khoảng thời gian</span>
+      <span className="pointer-events-none absolute -top-2 left-2 z-10 bg-[#eef0f3] px-1 text-xs leading-none text-slate-500">{legend}</span>
       <Menu
         className="flex h-10 min-w-52 items-center gap-3 rounded-md border border-slate-300 bg-white px-3 tabular-nums focus:border-[#1677ff] aria-expanded:border-[#1677ff]"
         panelClassName="right-0 !py-0"

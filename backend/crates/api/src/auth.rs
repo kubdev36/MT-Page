@@ -248,6 +248,10 @@ pub fn required_right(method: &str, path: &str) -> Need {
             Need::Right("conversation.notes")
         }
         ("PUT", ["conversations", _, "customer"]) => Need::Right("customer.edit"),
+        // Lịch hẹn: anyone who sees the conversation, as in Vpage; the handlers check who may touch one.
+        ("POST", ["conversations", _, "appointments"])
+        | ("PUT", ["appointments", _])
+        | ("POST", ["appointments", _, "done" | "cancel"]) => Need::SignedIn,
         ("POST", ["label-groups"])
         | ("PUT" | "DELETE", ["label-groups", _])
         | ("POST", ["label-groups", _, "copy" | "labels"])

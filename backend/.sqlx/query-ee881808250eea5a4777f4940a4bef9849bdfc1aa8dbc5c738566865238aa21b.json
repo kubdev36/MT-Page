@@ -1,0 +1,171 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id, a.conversation_id, a.content, a.remind_at, a.\"repeat\", a.repeat_until, a.status,\n                  a.created_by, cs.display_name AS \"created_by_name?\", a.created_at,\n                  fs.display_name AS \"finished_by_name?\", a.finished_at,\n                  ARRAY(SELECT r.staff_id FROM appointment_recipients r WHERE r.appointment_id = a.id\n                        ORDER BY r.staff_id) AS \"recipient_ids!\"\n           FROM appointments a\n           JOIN conversations c ON c.id = a.conversation_id\n           LEFT JOIN staff cs ON cs.id = a.created_by\n           LEFT JOIN staff fs ON fs.id = a.finished_by\n           WHERE c.channel_id = ANY($2)\n             AND (a.created_by = $1\n                  OR EXISTS (SELECT 1 FROM appointment_recipients r WHERE r.appointment_id = a.id AND r.staff_id = $1))\n             AND CASE $3::text\n                   WHEN 'upcoming' THEN a.status = 'pending' AND a.remind_at >= now()\n                                        AND a.remind_at < now() + make_interval(mins => $5::int)\n                   WHEN 'overdue' THEN a.status = 'pending' AND a.remind_at < now()\n                   WHEN 'done' THEN a.status = 'done'\n                   WHEN 'cancelled' THEN a.status = 'cancelled'\n                   ELSE true\n                 END\n           ORDER BY CASE WHEN $3::text = 'upcoming' THEN a.remind_at END ASC,\n                    a.remind_at DESC, a.id DESC\n           LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "conversation_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "conversation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "content",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "content"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "remind_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "remind_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "repeat",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "repeat"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "repeat_until",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "repeat_until"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "created_by",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "created_by_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "staff",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "finished_by_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "staff",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "recipient_ids!",
+        "type_info": "Int8Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "Text",
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "ee881808250eea5a4777f4940a4bef9849bdfc1aa8dbc5c738566865238aa21b"
+}

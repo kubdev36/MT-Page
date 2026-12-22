@@ -12,6 +12,9 @@ import { StaffAvatar } from "./StaffAvatar";
 import { relativeTime } from "@/lib/format";
 import { readAssignees } from "@/lib/assignee-filter";
 import { personName, useAssignmentMe, usePeople } from "@/lib/assignment";
+import type { AppointmentTab } from "@/lib/api";
+import { timeDate } from "@/lib/appointments";
+import { DueNotices, useAppointmentMarks } from "./Appointments";
 
 /** Shorter texts only look at customers: they are in nearly every message. Same as the backend. */
 const MIN_MESSAGE_CHARS = 3;
@@ -39,6 +42,7 @@ export function ConversationList({
   hasMore,
   loadingMore,
   onLoadMore,
+  onAppointments,
 }: {
   items: ConversationDto[];
   /** Every conversation kept up to date by realtime events: newer than a search result. */
@@ -67,6 +71,8 @@ export function ConversationList({
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
+  /** Opens "Lịch hẹn" on a tab, from its notice. */
+  onAppointments: (tab: AppointmentTab) => void;
 }) {
   const [q, setQ] = useState("");
   const drafts = useDrafts();
@@ -89,6 +95,7 @@ export function ConversationList({
     retry: false,
   });
   const now = useNow(30_000);
+  const appointmentMarks = useAppointmentMarks();
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
@@ -145,6 +152,7 @@ export function ConversationList({
           <ChevronDown className="size-3" />
         </button>
       </div>
+      <DueNotices onShow={() => onAppointments("all")} />
 
       {labelFilter !== null && (
         <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200 bg-blue-50 px-3 py-2 text-xs text-slate-600">
@@ -217,6 +225,7 @@ export function ConversationList({
           // A search hit shows that message, whose sender is not known here.
           const outbound = !message && !!c.lastMessageOutbound;
           const replier = c.lastStaffId;
+          const alarm = appointmentMarks.get(c.id);
           return (
             <button
               key={key}
@@ -248,6 +257,19 @@ export function ConversationList({
                     <LabelChip key={l.id} label={l} className="rounded px-2 py-0.5 text-xs uppercase" />
                   ))}
                 </div>
+                {alarm && (
+                  <span
+                    title={`Lịch hẹn ${timeDate(alarm.remindAt)}${alarm.count > 1 ? ` (và ${alarm.count - 1} lịch khác)` : ""}`}
+                    className="mt-1 flex items-center gap-1 text-sm text-zinc-800"
+                  >
+                    {/* The emoji, as Vpage shows it. */}
+                    <span role="img" aria-label="Có lịch hẹn" className="shrink-0 text-[13px] leading-none">
+                      ⏰
+                    </span>
+                    <span className="truncate">{alarm.content}</span>
+                    {alarm.count > 1 && <span className="shrink-0 text-xs text-slate-500">+{alarm.count - 1}</span>}
+                  </span>
+                )}
                 <div className="mt-1.5 flex items-center gap-1">
                   {outbound && !draft && !match && <CornerUpLeft className="size-3.5 shrink-0 text-slate-500" aria-label="Page đã trả lời" />}
                   <span className={cn("truncate text-sm", unread ? "font-semibold text-zinc-900" : "text-zinc-700")}>

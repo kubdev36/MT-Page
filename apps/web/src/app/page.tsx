@@ -4,11 +4,15 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { MessagesSquare } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChatPanel } from "@/components/inbox/ChatPanel";
+import { AppointmentsDialog } from "@/components/inbox/Appointments";
+import type { AppointmentTab } from "@/lib/api";
 import { ConversationList } from "@/components/inbox/ConversationList";
 import { CustomerPanel } from "@/components/inbox/CustomerPanel";
 import { type QuickFilter, SideBar } from "@/components/inbox/SideBar";
 import { TopNav } from "@/components/inbox/TopNav";
 import { alertNewMessage } from "@/lib/alerts";
+import { openDrafts } from "@/lib/drafts";
+import { useMe } from "@/lib/me";
 import { matchesAssignees } from "@/lib/assignee-filter";
 import { useAssignmentMe, usePresence } from "@/lib/assignment";
 import { api, CHANNELS, type ConversationDto, convKey, type MessageDto, needsAttention, sortConversations } from "@/lib/api";
@@ -26,6 +30,9 @@ const onVisibility = (changed: () => void) => {
 
 export default function InboxPage() {
   const qc = useQueryClient();
+  // Before a conversation opens: its composer starts from the draft left there on an earlier visit.
+  const me = useMe();
+  if (me) openDrafts(me.id);
   // As it was when selected: a search result may not be in the loaded list.
   const [selection, setSelection] = useState<ConversationDto | null>(null);
   // Channel + external id, not DB id, so the selection survives the provisional -> stored id switch.
@@ -49,6 +56,8 @@ export default function InboxPage() {
   const [withPhone, setWithPhone] = useState(false);
   // "Chưa trả lời": only those whose last message is the customer's.
   const [unreplied, setUnreplied] = useState(false);
+  // The tab "Lịch hẹn" is open on; null = closed.
+  const [appointments, setAppointments] = useState<AppointmentTab | null>(null);
   const marks = useMarks();
   const assignment = useAssignmentMe();
   usePresence();
@@ -173,6 +182,7 @@ export default function InboxPage() {
           onWithPhone={setWithPhone}
           unreplied={unreplied}
           onUnreplied={setUnreplied}
+          onAppointments={() => setAppointments("all")}
         />
         <ConversationList
           items={items}
@@ -195,6 +205,7 @@ export default function InboxPage() {
           hasMore={list.hasNextPage && filter !== "undelivered"}
           loadingMore={list.isFetchingNextPage}
           onLoadMore={list.fetchNextPage}
+          onAppointments={setAppointments}
           selected={selectedKey}
           onSelect={(c, messageKey) => {
             setSelection(c);
@@ -211,6 +222,17 @@ export default function InboxPage() {
             <MessagesSquare className="size-12 text-[#3b6fcf]/50" />
             <p className="text-sm">Chọn một hội thoại để bắt đầu</p>
           </div>
+        )}
+        {appointments && (
+          <AppointmentsDialog
+            tab={appointments}
+            conversation={selected}
+            onOpen={(c) => {
+              setSelection(c);
+              setGoTo(null);
+            }}
+            onClose={() => setAppointments(null)}
+          />
         )}
       </div>
     </div>

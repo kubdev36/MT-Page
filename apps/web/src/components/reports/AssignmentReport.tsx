@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, CircleHelp, Download, Save, Search } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Dialog } from "@/components/settings/Dialog";
 import { Menu, MenuItem } from "@/components/settings/Menu";
 import { api, type AssignmentStat, CHANNELS, HttpError } from "@/lib/api";
@@ -56,6 +56,40 @@ const NUMBER: Partial<Record<Key, string>> = {
 };
 
 const HIDDEN_KEY = "mtm.report.assignment.hidden";
+
+// The columns hidden ("Tùy chỉnh cột"), kept in this browser. Read as an outside store: none on the server, so the
+// page renders the same there and then reads what was saved; another tab changing it is seen too.
+const hiddenListeners = new Set<() => void>();
+const onHidden = (changed: () => void) => {
+  hiddenListeners.add(changed);
+  window.addEventListener("storage", changed);
+  return () => {
+    hiddenListeners.delete(changed);
+    window.removeEventListener("storage", changed);
+  };
+};
+const NO_HIDDEN: Key[] = [];
+let hiddenRead: { raw: string | null; keys: Key[] } = { raw: null, keys: NO_HIDDEN };
+/** The same array while what is saved is the same: useSyncExternalStore compares them. */
+function hiddenNow(): Key[] {
+  const raw = localStorage.getItem(HIDDEN_KEY);
+  if (raw !== hiddenRead.raw) {
+    let keys = NO_HIDDEN;
+    try {
+      const parsed: unknown = JSON.parse(raw ?? "[]");
+      if (Array.isArray(parsed)) keys = parsed.filter((k): k is Key => typeof k === "string");
+    } catch {
+      // Nothing usable saved.
+    }
+    hiddenRead = { raw, keys };
+  }
+  return hiddenRead.keys;
+}
+const useHidden = () => useSyncExternalStore(onHidden, hiddenNow, () => NO_HIDDEN);
+function saveHidden(next: Key[]) {
+  localStorage.setItem(HIDDEN_KEY, JSON.stringify(next));
+  hiddenListeners.forEach((l) => l());
+}
 const format = new Intl.NumberFormat("vi-VN");
 /** 0 for a column the API does not send (an older backend). */
 const value = (r: AssignmentStat, k: Key) => (k === "movedLimit" ? 0 : Number(r[k] ?? 0) || 0);
@@ -67,19 +101,8 @@ export function AssignmentReport() {
   const [draft, setDraft] = useState({ from: `${vietnamDay().slice(0, 8)}01`, to: vietnamDay(), channels: CHANNELS });
   const [applied, setApplied] = useState(draft);
   const [who, setWho] = useState<"staff" | "teams">("staff");
-  const [hidden, setHidden] = useState<Key[]>([]);
-  useEffect(() => {
-    try {
-      setHidden(JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]"));
-    } catch {
-      // Nothing saved.
-    }
-  }, []);
+  const hidden = useHidden();
   const [choosing, setChoosing] = useState(false);
-  const save = (next: Key[]) => {
-    setHidden(next);
-    localStorage.setItem(HIDDEN_KEY, JSON.stringify(next));
-  };
 
   const all = applied.channels.length === CHANNELS.length;
   const stats = useQuery({
@@ -171,7 +194,7 @@ export function AssignmentReport() {
           hidden={hidden}
           onClose={() => setChoosing(false)}
           onSave={(next) => {
-            save(next);
+            saveHidden(next);
             setChoosing(false);
           }}
         />
