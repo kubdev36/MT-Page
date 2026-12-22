@@ -554,6 +554,103 @@ pub struct LabelEventDto {
     pub created_at: DateTime<Utc>,
 }
 
+/// Báo cáo > Nhãn hội thoại: one label over the days asked, Vietnam time.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelReportRowDto {
+    pub label_id: i64,
+    /// Its name now; a deleted label (history only) keeps the name it had when last added or removed.
+    pub name: String,
+    /// `None`: the label was deleted.
+    pub group_id: Option<i64>,
+    /// "Nhãn hội thoại": conversations that have it. "Lịch sử gắn gỡ nhãn": times it was added plus removed.
+    pub total: i64,
+    /// History only (0 otherwise).
+    pub added: i64,
+    pub removed: i64,
+    /// `total` by day: index 0 is the first day asked.
+    pub by_day: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelReportDto {
+    /// Days in the range, both ends included: the length of every `by_day`.
+    pub days: usize,
+    /// Most used first.
+    pub rows: Vec<LabelReportRowDto>,
+}
+
+/// How a Lịch hẹn repeats.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Repeat {
+    #[default]
+    None,
+    Daily,
+    Weekly,
+    Monthly,
+}
+
+impl Repeat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Daily => "daily",
+            Self::Weekly => "weekly",
+            Self::Monthly => "monthly",
+        }
+    }
+
+    /// What the database holds; anything else is taken as no repeat.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "daily" => Self::Daily,
+            "weekly" => Self::Weekly,
+            "monthly" => Self::Monthly,
+            _ => Self::None,
+        }
+    }
+}
+
+/// Body of `POST /conversations/{id}/appointments` and `PUT /appointments/{id}` (Thêm / Sửa lịch hẹn).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppointmentInput {
+    pub content: String,
+    pub remind_at: DateTime<Utc>,
+    /// "Người nhận thông báo": staff ids, at least one.
+    pub recipient_ids: Vec<i64>,
+    #[serde(default)]
+    pub repeat: Repeat,
+    /// "Thời gian kết thúc" of a repeat: the last day (Vietnam time) an occurrence may fall on. `None` = no end.
+    #[serde(default)]
+    pub repeat_until: Option<chrono::NaiveDate>,
+}
+
+/// A Lịch hẹn. `status`: pending, done or cancelled; a pending one past `remind_at` is "Quá hạn".
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppointmentDto {
+    pub id: i64,
+    pub conversation_id: i64,
+    pub content: String,
+    pub remind_at: DateTime<Utc>,
+    pub recipient_ids: Vec<i64>,
+    pub repeat: Repeat,
+    pub repeat_until: Option<chrono::NaiveDate>,
+    pub status: String,
+    pub created_by: Option<i64>,
+    pub created_by_name: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub finished_by_name: Option<String>,
+    pub finished_at: Option<DateTime<Utc>>,
+    /// In the lists that are not of one conversation: to show the customer and open it. `None` = not one the
+    /// person sees now (Chia hội thoại).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<ConversationDto>,
+}
+
 /// Quick messages for the channels attached to the group (ADR-026).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1163,6 +1260,9 @@ pub enum RealtimeEvent {
     /// The labels themselves, or the channels they are for, changed: load them again.
     #[serde(rename = "labels.changed", rename_all = "camelCase")]
     LabelsChanged { event_id: String },
+    /// A Lịch hẹn was added, changed, finished or became due: load the appointments again. Only for `staff`.
+    #[serde(rename = "appointments.changed", rename_all = "camelCase")]
+    AppointmentsChanged { event_id: String, staff: Vec<i64> },
     /// Events may have been missed: reload over REST.
     #[serde(rename = "resync", rename_all = "camelCase")]
     Resync { reason: String },
@@ -1180,6 +1280,7 @@ impl RealtimeEvent {
             | Self::ConversationAssignment { channel_id, .. }
             | Self::ConversationNotes { channel_id, .. } => Some(channel_id),
             Self::AssignmentChanged { .. }
+            | Self::AppointmentsChanged { .. }
             | Self::LabelsChanged { .. }
             | Self::QuickMessagesChanged { .. }
             | Self::Resync { .. } => None,
@@ -1195,6 +1296,8 @@ pub enum Audience {
     Channel,
     /// Only the staff and teams named here, besides those who see the whole channel.
     Owners { staff: Vec<i64>, teams: Vec<i64> },
+    /// Only these staff, whatever they see.
+    Staff(Vec<i64>),
 }
 
 impl RealtimeEvent {
@@ -1227,6 +1330,7 @@ impl RealtimeEvent {
                 staff: Vec::new(),
                 teams: Vec::new(),
             },
+            Self::AppointmentsChanged { staff, .. } => Audience::Staff(staff.clone()),
             _ => Audience::Channel,
         }
     }

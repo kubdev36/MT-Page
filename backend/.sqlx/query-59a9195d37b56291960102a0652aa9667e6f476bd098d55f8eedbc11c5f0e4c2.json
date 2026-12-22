@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO appointments (conversation_id, content, remind_at, \"repeat\", repeat_until,\n                                             series_anchor, created_by)\n                   SELECT conversation_id, content, $2, \"repeat\", repeat_until, series_anchor, created_by\n                   FROM appointments WHERE id = $1\n                   RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "59a9195d37b56291960102a0652aa9667e6f476bd098d55f8eedbc11c5f0e4c2"
+}

@@ -16,7 +16,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   api,
   type AssignMode,
@@ -97,12 +97,13 @@ function Editor({ saved, channels }: { saved: AssignmentSetup; channels: string[
   const [tab, setTab] = useState<AssignMode>(saved.settings.mode);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  // Someone else saved: start from theirs, unless this one has changes.
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
-  useEffect(() => {
-    if (!dirty) setDraft(saved);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saved]);
+  // Someone else saved: start from theirs, unless this one has changes, to what was there before theirs.
+  const [base, setBase] = useState(saved);
+  if (saved !== base) {
+    setBase(saved);
+    if (JSON.stringify(draft) === JSON.stringify(base)) setDraft(saved);
+  }
 
   const s = draft.settings;
   const set = (change: (s: Settings) => Settings) => setDraft((d) => ({ ...d, settings: change(d.settings) }));

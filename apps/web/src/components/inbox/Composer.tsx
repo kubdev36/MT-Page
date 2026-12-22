@@ -70,7 +70,6 @@ export function Composer({
   const [caret, setCaret] = useState(0);
   const [dismissed, setDismissed] = useState<number | null>(null);
   const [search, setSearch] = useState("");
-  const [active, setActive] = useState(0);
   const slash = useMemo(() => slashToken(text, caret), [text, caret]);
   // The "/shortcut" a pick replaces: also when the agent went on in the search box.
   const token = slash !== null && slash.start !== dismissed ? slash : null;
@@ -86,7 +85,11 @@ export function Composer({
   );
   // A "/" in the middle of a text that matches nothing must not cover the chat.
   const showTyped = typed && found.length > 0;
-  useEffect(() => setActive(0), [token?.query, search, panel, searchBy, category, quickPage]);
+  // The item chosen with the arrows, for one list: another search starts again at the first.
+  const listKey = JSON.stringify([token?.query, search, panel, searchBy, category, quickPage]);
+  const [chosen, setChosen] = useState({ listKey, index: 0 });
+  const active = chosen.listKey === listKey ? chosen.index : 0;
+  const setActive = (index: number) => setChosen({ listKey, index });
   const closeQuick = useCallback(() => {
     setPanel((p) => (p === "quick" ? null : p));
     setDismissed(slash?.start ?? null);

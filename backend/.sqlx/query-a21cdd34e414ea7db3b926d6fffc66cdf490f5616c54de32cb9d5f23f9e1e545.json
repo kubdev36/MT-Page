@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO appointment_recipients (appointment_id, staff_id) SELECT $1, unnest($2::bigint[])\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a21cdd34e414ea7db3b926d6fffc66cdf490f5616c54de32cb9d5f23f9e1e545"
+}

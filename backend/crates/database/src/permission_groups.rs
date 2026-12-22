@@ -25,6 +25,7 @@ pub const RIGHTS: &[(&str, &str, &str)] = &[
     ("Cài đặt", "settings.quick", "Cài đặt tin nhắn nhanh"),
     ("Cài đặt", "settings.assignment", "Cài đặt chia hội thoại"),
     ("Nhân viên", STAFF_MANAGE, "Quản lý nhân viên, nhóm quyền và phân quyền"),
+    ("Báo cáo", crate::label_report::RIGHT, "Xem báo cáo nhãn hội thoại"),
 ];
 
 /// The staff page (staff, groups, rights). The 'director' group always has it, so that someone can always get in.

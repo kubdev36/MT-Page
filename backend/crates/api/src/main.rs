@@ -2,11 +2,13 @@
 //! `mtm-api staff ...` manages the accounts that sign in (ADR-027).
 //! `mtm-api media ...` checks where images and files are kept, and copies them to S3 (ADR-029).
 
+mod appointments;
 mod assignment;
 mod auth;
 mod conversations;
 mod customers;
 mod health;
+mod label_report;
 mod labels;
 mod marks;
 mod media;
@@ -169,7 +171,9 @@ async fn serve(cfg: AppConfig) -> Result<()> {
             .configure(conversations::routes)
             .configure(replies::routes)
             .configure(labels::routes)
+            .configure(label_report::routes)
             .configure(notes::routes)
+            .configure(appointments::routes)
             .configure(customers::routes)
             .configure(marks::routes)
             .configure(quick_messages::routes)

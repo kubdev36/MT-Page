@@ -145,6 +145,7 @@ async fn ws(
 /// Chia hội thoại: an event about a conversation goes to those who see it, and to the one who just lost it.
 fn meant_for(vis: &Visibility, channel: Option<&str>, audience: &Audience) -> bool {
     match (audience, channel) {
+        (Audience::Staff(staff), _) => staff.contains(&vis.staff_id),
         (Audience::Owners { staff, teams }, Some(channel)) => {
             vis.sees(channel, None, None)
                 || staff.contains(&vis.staff_id)

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM appointment_recipients WHERE appointment_id = $1 AND NOT (staff_id = ANY($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7e3791d2510c6bd9962b09a327db658aeb0a16ab74b3a8adffb8a08b0e8deb83"
+}

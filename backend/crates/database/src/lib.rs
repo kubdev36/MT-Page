@@ -74,11 +74,13 @@ macro_rules! update_conversations {
     };
 }
 
+pub mod appointments;
 pub mod assignment;
 pub mod contacts;
 pub mod errors;
 pub mod ingest;
 pub mod ingest_batch;
+pub mod label_report;
 pub mod labels;
 pub mod marks;
 pub mod media;

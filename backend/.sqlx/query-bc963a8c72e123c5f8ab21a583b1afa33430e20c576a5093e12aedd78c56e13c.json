@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT staff_id AS \"id!\" FROM appointment_recipients WHERE appointment_id = $1\n           UNION SELECT created_by AS \"id!\" FROM appointments WHERE id = $1 AND created_by IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "bc963a8c72e123c5f8ab21a583b1afa33430e20c576a5093e12aedd78c56e13c"
+}

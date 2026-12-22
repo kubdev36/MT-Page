@@ -118,7 +118,9 @@ test("'Tìm tin nhắn' finds a message of the open conversation without accents
   await expect(results.getByRole("button")).toHaveCount(1);
   await expect(results).toContainText(wanted);
   await results.getByRole("button").click();
-  await expect(page.locator("div.group", { hasText: wanted }).first()).toHaveClass(/bg-\[#0068ff\]\/15/);
+  // Lit up for a moment (an animation on the message, see ChatPanel).
+  const found = page.locator("div.group", { hasText: wanted }).first();
+  await expect.poll(() => found.evaluate((e) => e.getAnimations().length)).toBeGreaterThan(0);
 
   await box.fill(`không-có-${run}`);
   await expect(page.getByText("Không tìm thấy tin nhắn nào")).toBeVisible();

@@ -41,6 +41,12 @@ export const qk = {
   /** Pages of api.shared. */
   shared: (id: number) => ["shared", id] as const,
   notes: (id: number) => ["notes", id] as const,
+  /** Every list of Lịch hẹn: of a conversation, of a tab, the notices. */
+  appointments: ["appointments"] as const,
+  conversationAppointments: (id: number) => ["appointments", "conversation", id] as const,
+  myAppointments: (tab: string) => ["appointments", "mine", tab] as const,
+  waitingAppointments: ["appointments", "waiting"] as const,
+  openAppointments: ["appointments", "open"] as const,
   /** api.customer of one conversation. */
   customer: (id: number) => ["customer", id] as const,
   unreadCount: ["unread-count"] as const,
@@ -60,6 +66,7 @@ export const qk = {
   assignment: (id: number) => ["assignment", id] as const,
   /** Theo dõi nhân viên / Báo cáo > Chia hội thoại over [from, to]. */
   assignmentStats: (from: string, to: string, channels = "") => ["assignment-stats", from, to, channels] as const,
+  labelReport: (kind: string, from: string, to: string, channels = "", group = "") => ["label-report", kind, from, to, channels, group] as const,
 };
 
 /** Sent on window when the open conversation went to someone else and is no longer seen. Detail: its id. */
@@ -198,6 +205,8 @@ export function useRealtime(onInbound: (message: MessageDto) => void) {
           applyCustomer(qc, ev.conversation);
         } else if (ev.type === "conversation.notes") {
           qc.invalidateQueries({ queryKey: qk.notes(ev.conversationId) });
+        } else if (ev.type === "appointments.changed") {
+          qc.invalidateQueries({ queryKey: qk.appointments });
         } else if (ev.type === "quick_messages.changed") {
           qc.invalidateQueries({ queryKey: qk.quickGroups });
         } else if (ev.type === "labels.changed") {
@@ -238,6 +247,7 @@ export function resync(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ["messages"] });
   qc.invalidateQueries({ queryKey: ["shared"] });
   qc.invalidateQueries({ queryKey: ["notes"] });
+  qc.invalidateQueries({ queryKey: qk.appointments });
   qc.invalidateQueries({ queryKey: ["assignment"] });
 }
 
