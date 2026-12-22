@@ -17,8 +17,15 @@ pub enum Pin {
     ConversationNotFound,
 }
 
-/// Safe to repeat: pinning again keeps the first time.
-pub async fn pin(pool: &PgPool, staff_id: i64, channels: &[String], conversation_id: i64) -> Result<Pin, sqlx::Error> {
+/// Safe to repeat: pinning again keeps the first time. Only the pins `vis` still sees count towards [`MAX_PINS`]:
+/// one given to someone else is out of the person's list, where they could not take it off.
+pub async fn pin(
+    pool: &PgPool,
+    vis: &Visibility,
+    channels: &[String],
+    conversation_id: i64,
+) -> Result<Pin, sqlx::Error> {
+    let staff_id = vis.staff_id;
     let mut tx = pool.begin().await?;
     // One person's pins at a time, so that two at once cannot both pass the limit.
     sqlx::query!("SELECT id FROM staff WHERE id = $1 FOR UPDATE", staff_id)
@@ -37,9 +44,15 @@ pub async fn pin(pool: &PgPool, staff_id: i64, channels: &[String], conversation
     let row = sqlx::query!(
         r#"SELECT count(*) AS "pins!",
                   EXISTS (SELECT 1 FROM conversation_pins WHERE staff_id = $1 AND conversation_id = $2) AS "already!"
-           FROM conversation_pins WHERE staff_id = $1"#,
+           FROM conversation_pins p JOIN conversations c ON c.id = p.conversation_id
+           WHERE p.staff_id = $1 AND c.channel_id = ANY($3)
+             AND ($4 OR c.channel_id = ANY($5) OR c.assignee_id = $1 OR c.team_id = ANY($6))"#,
         staff_id,
         conversation_id,
+        channels,
+        vis.all,
+        &vis.channels,
+        &vis.teams,
     )
     .fetch_one(&mut *tx)
     .await?;

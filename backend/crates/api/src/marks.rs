@@ -64,7 +64,11 @@ async fn pin(state: web::Data<AppState>, me: Me, path: web::Path<i64>, q: web::Q
     if id < 0 {
         return not_stored_yet();
     }
-    match common::timing::pg(marks::pin(&state.pg, me.0.id, &scope, id)).await {
+    let vis = match state.visibility(&me.0).await {
+        Ok(v) => v,
+        Err(e) => return db_error("marks.visibility", e),
+    };
+    match common::timing::pg(marks::pin(&state.pg, &vis, &scope, id)).await {
         Ok(Pin::Pinned) => HttpResponse::NoContent().finish(),
         Ok(Pin::TooMany) => HttpResponse::Conflict().json(serde_json::json!({
             "error": format!("Chỉ ghim được tối đa {MAX_PINS} hội thoại. Hãy bỏ ghim bớt."),
