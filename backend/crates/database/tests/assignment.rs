@@ -176,16 +176,36 @@ async fn ratios_two_one_one_split_forty_customers_twenty_ten_ten() {
     let configs = assignment::configs(&pool).await.unwrap();
     let vis = assignment::visibility_with(&s, &configs, w.id(1), false, &scope);
     assert!(!vis.all && vis.channels.is_empty());
-    let mine = list_conversations_for(&pool, &scope, &vis, AssigneeFilter::Any, None, 100)
+    let mine = list_conversations_for(&pool, &scope, &vis, AssigneeFilter::default(), None, 100)
         .await
         .unwrap();
     assert_eq!(mine.items.len(), 10);
     assert!(mine.items.iter().all(|c| c.assignee_id == Some(w.id(1))));
     let all = Visibility::everything(0);
-    let waiting = list_conversations_for(&pool, &scope, &all, AssigneeFilter::Unassigned, None, 100)
+    let waiting = list_conversations_for(&pool, &scope, &all, AssigneeFilter::unassigned(), None, 100)
         .await
         .unwrap();
     assert!(waiting.items.is_empty());
+    // "Lọc hội thoại được phân công" with two people: those of either, 20 + 10.
+    let two = AssigneeFilter {
+        staff: vec![w.id(0), w.id(1)],
+        ..AssigneeFilter::default()
+    };
+    let theirs = list_conversations_for(&pool, &scope, &all, two, None, 100)
+        .await
+        .unwrap();
+    assert_eq!(theirs.items.len(), 30);
+    assert!(theirs.items.iter().all(|c| c.assignee_id != Some(w.id(2))));
+    // With "chưa được phân công" too: none are waiting, so the same.
+    let or_waiting = AssigneeFilter {
+        unassigned: true,
+        staff: vec![w.id(2)],
+        ..AssigneeFilter::default()
+    };
+    let got = list_conversations_for(&pool, &scope, &all, or_waiting, None, 100)
+        .await
+        .unwrap();
+    assert_eq!(got.items.len(), 10);
     w.done(&pool).await;
 }
 
@@ -353,7 +373,7 @@ async fn teams_by_ratio_and_manual_return() {
     let configs = assignment::configs(&pool).await.unwrap();
     let vis = assignment::visibility_with(&on("team"), &configs, w.id(0), false, &scope);
     assert_eq!(vis.teams, [teams[0]]);
-    let mine = list_conversations_for(&pool, &scope, &vis, AssigneeFilter::Any, None, 10)
+    let mine = list_conversations_for(&pool, &scope, &vis, AssigneeFilter::default(), None, 10)
         .await
         .unwrap();
     assert_eq!(mine.items.len(), 2);
@@ -417,7 +437,7 @@ async fn teams_by_ratio_and_manual_return() {
         &pool,
         &[other],
         &Visibility::everything(0),
-        AssigneeFilter::Unassigned,
+        AssigneeFilter::unassigned(),
         None,
         10,
     )

@@ -70,11 +70,11 @@ export function LabelFilterPanel({
         role="dialog"
         aria-label="Lọc hội thoại theo nhãn"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[88vh] w-[900px] max-w-[95vw] flex-col rounded-md bg-white text-sm text-zinc-800 shadow-2xl"
+        className="flex max-h-[88vh] w-[900px] max-w-[95vw] flex-col overflow-hidden rounded-md bg-white text-sm text-zinc-800 shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
+        <div className="flex items-center justify-between bg-[#3b6fcf] px-5 py-3 text-white">
           <span className="text-[15px]">Lọc hội thoại theo nhãn</span>
-          <button onClick={onClose} title="Đóng" aria-label="Đóng" className="text-slate-600 hover:text-slate-900">
+          <button onClick={onClose} title="Đóng" aria-label="Đóng" className="text-white/80 hover:text-white">
             <X className="size-5" />
           </button>
         </div>

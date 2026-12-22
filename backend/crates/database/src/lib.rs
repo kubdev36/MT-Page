@@ -80,6 +80,7 @@ pub mod errors;
 pub mod ingest;
 pub mod ingest_batch;
 pub mod labels;
+pub mod marks;
 pub mod media;
 pub mod notes;
 pub mod outbound;

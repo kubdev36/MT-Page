@@ -375,7 +375,7 @@ async fn labels_match_one_of_them_all_of_them_or_only_them_and_are_counted() {
     let found = async |chosen: &[i64], label_match: LabelMatch| -> Vec<String> {
         let filter = ListFilter {
             label_match,
-            ..AssigneeFilter::Any.into()
+            ..AssigneeFilter::default().into()
         };
         let mut who: Vec<String> = list_labelled_for(&pool, &scope, &vis, filter, chosen, None, 10)
             .await

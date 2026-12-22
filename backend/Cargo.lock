@@ -928,6 +928,7 @@ dependencies = [
  "common",
  "contracts",
  "domain",
+ "serde",
  "serde_json",
  "sqlx",
  "tokio",

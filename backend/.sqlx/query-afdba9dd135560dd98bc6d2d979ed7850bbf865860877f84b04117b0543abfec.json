@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM conversations c WHERE c.channel_id = ANY($1) AND c.unread_count > 0\n             AND ($2 OR c.channel_id = ANY($3) OR c.assignee_id = $4 OR c.team_id = ANY($5))\n             AND NOT EXISTS (SELECT 1 FROM conversation_mutes m WHERE m.staff_id = $4 AND m.conversation_id = c.id)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Bool",
+        "TextArray",
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "afdba9dd135560dd98bc6d2d979ed7850bbf865860877f84b04117b0543abfec"
+}

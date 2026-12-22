@@ -152,7 +152,7 @@ pub async fn unread_conversations(
         return Ok(stored);
     }
     let keys: Vec<ConvKey> = pending.into_iter().collect();
-    let both = common::timing::pg(database::read::count_unread_among(pool, channels, &keys)).await?;
+    let both = common::timing::pg(database::read::count_unread_among(pool, channels, &keys, vis.staff_id)).await?;
     Ok(stored + keys.len() as i64 - both)
 }
 

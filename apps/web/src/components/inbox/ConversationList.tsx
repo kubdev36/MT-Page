@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, CircleAlert, CornerUpLeft, Hourglass, Inbox, Mail, Phone, Search, Settings, Users, X } from "lucide-react";
+import { BellOff, ChevronDown, CircleAlert, CornerUpLeft, Hourglass, Inbox, Mail, Phone, Pin, Search, Settings, Users, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { api, type ConversationDto, convKey, customerLabel, type Person, type SearchHit } from "@/lib/api";
@@ -10,6 +10,7 @@ import { LabelChip } from "../LabelChip";
 import { Avatar } from "./Avatar";
 import { StaffAvatar } from "./StaffAvatar";
 import { relativeTime } from "@/lib/format";
+import { readAssignees } from "@/lib/assignee-filter";
 import { personName, useAssignmentMe, usePeople } from "@/lib/assignment";
 
 /** Shorter texts only look at customers: they are in nearly every message. Same as the backend. */
@@ -27,6 +28,10 @@ export function ConversationList({
   onAssignee,
   withPhone,
   onWithPhone,
+  unreplied,
+  onUnreplied,
+  pinned,
+  muted,
   isLoading,
   error,
   selected,
@@ -50,6 +55,11 @@ export function ConversationList({
   onAssignee: (f: string) => void;
   withPhone: boolean;
   onWithPhone: (on: boolean) => void;
+  unreplied: boolean;
+  onUnreplied: (on: boolean) => void;
+  /** The person's own: pinned ones come first (in `items` already), muted ones ring no sound. */
+  pinned: ReadonlySet<number>;
+  muted: ReadonlySet<number>;
   isLoading: boolean;
   error: Error | null;
   selected: string | null;
@@ -64,14 +74,12 @@ export function ConversationList({
   const assignment = useAssignmentMe();
   const people = usePeople();
   const teamName = (id: number) => assignment?.teams.find((t) => t.id === id)?.name ?? `Nhóm #${id}`;
-  const assigneeLabel =
-    assignee === "me"
-      ? "Hội thoại của tôi"
-      : assignee === "none"
-        ? "Chưa được chia"
-        : assignee.startsWith("team:")
-          ? teamName(Number(assignee.slice(5)))
-          : personName(people.byId, Number(assignee));
+  const chosen = readAssignees(assignee, assignment?.staffId);
+  const assigneeLabel = [
+    ...(chosen.unassigned ? ["Chưa được chia"] : []),
+    ...chosen.staff.map((id) => (id === assignment?.staffId ? "Tôi" : personName(people.byId, id))),
+    ...chosen.teams.map(teamName),
+  ].join(", ");
   const text = q.trim();
   const searched = useDebounced(text, 250);
   const search = useQuery({
@@ -158,7 +166,9 @@ export function ConversationList({
       {assignee !== "" && (
         <div className="flex shrink-0 items-center gap-1 border-b border-slate-200 bg-blue-50 px-3 py-2 text-xs text-slate-600">
           <span className="mr-1">Nhân viên được phân công:</span>
-          <span className="font-semibold">{assigneeLabel}</span>
+          <span className="truncate font-semibold" title={assigneeLabel}>
+            {assigneeLabel}
+          </span>
           <button onClick={() => onAssignee("")} className="ml-auto flex items-center gap-0.5 font-medium text-[#3b6fcf] hover:underline">
             <X className="size-3.5" />
             Bỏ lọc
@@ -171,6 +181,17 @@ export function ConversationList({
           <span className="mr-1">Đang lọc:</span>
           <span className="font-semibold">Hội thoại có số điện thoại</span>
           <button onClick={() => onWithPhone(false)} className="ml-auto flex items-center gap-0.5 font-medium text-[#3b6fcf] hover:underline">
+            <X className="size-3.5" />
+            Bỏ lọc
+          </button>
+        </div>
+      )}
+
+      {unreplied && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-slate-200 bg-blue-50 px-3 py-2 text-xs text-slate-600">
+          <span className="mr-1">Đang lọc:</span>
+          <span className="font-semibold">Chưa trả lời</span>
+          <button onClick={() => onUnreplied(false)} className="ml-auto flex items-center gap-0.5 font-medium text-[#3b6fcf] hover:underline">
             <X className="size-3.5" />
             Bỏ lọc
           </button>
@@ -252,7 +273,11 @@ export function ConversationList({
                 </div>
               </div>
               <div className="flex w-[74px] shrink-0 flex-col items-end gap-1.5">
-                <span className="text-xs whitespace-nowrap text-slate-600">{relativeTime(message?.sentAt ?? c.lastMessageAt, now)}</span>
+                <span className="flex items-center gap-1 text-xs whitespace-nowrap text-slate-600">
+                  {muted.has(c.id) && <BellOff className="size-3.5 text-slate-500" aria-label="Đã tắt thông báo" />}
+                  {pinned.has(c.id) && <Pin className="size-3.5 fill-current text-[#3b6fcf]" aria-label="Đã ghim" />}
+                  {relativeTime(message?.sentAt ?? c.lastMessageAt, now)}
+                </span>
                 <span className="mt-0.5 flex items-center gap-1.5">
                   {c.customerPhone && (
                     <span

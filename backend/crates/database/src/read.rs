@@ -43,34 +43,24 @@ impl ConversationCursor {
     }
 }
 
-/// "Tìm theo nhân viên được phân công".
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum AssigneeFilter {
-    #[default]
-    Any,
-    /// Neither a staff member nor a team has it.
-    Unassigned,
-    Staff(i64),
-    Team(i64),
+/// "Lọc hội thoại được phân công": a conversation is kept if one of the choices holds. Nothing chosen keeps all.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AssigneeFilter {
+    /// "Hội thoại chưa được phân công": neither a staff member nor a team has it.
+    pub unassigned: bool,
+    /// Had by one of these staff members.
+    pub staff: Vec<i64>,
+    /// Had by one of these teams.
+    pub teams: Vec<i64>,
 }
 
 impl AssigneeFilter {
-    fn staff(self) -> Option<i64> {
-        match self {
-            Self::Staff(id) => Some(id),
-            _ => None,
+    /// Only those waiting to be given.
+    pub fn unassigned() -> Self {
+        Self {
+            unassigned: true,
+            ..Self::default()
         }
-    }
-
-    fn team(self) -> Option<i64> {
-        match self {
-            Self::Team(id) => Some(id),
-            _ => None,
-        }
-    }
-
-    fn unassigned(self) -> bool {
-        self == Self::Unassigned
     }
 }
 
@@ -97,10 +87,12 @@ impl LabelMatch {
 }
 
 /// The filters of a list of conversations: by owner, "Có SĐT" (the customer has a phone), how labels match.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ListFilter {
     pub who: AssigneeFilter,
     pub with_phone: bool,
+    /// "Chưa trả lời": the last message is the customer's.
+    pub unreplied: bool,
     /// Only for [`list_labelled_for`].
     pub label_match: LabelMatch,
 }
@@ -129,7 +121,7 @@ pub async fn list_conversations(
         pool,
         channels,
         &Visibility::everything(0),
-        AssigneeFilter::Any,
+        AssigneeFilter::default(),
         before,
         limit,
     )
@@ -145,14 +137,21 @@ pub async fn list_conversations_for(
     before: Option<&ConversationCursor>,
     limit: i64,
 ) -> Result<ConversationPage, sqlx::Error> {
-    let ListFilter { who, with_phone, .. } = filter.into();
+    let ListFilter {
+        who,
+        with_phone,
+        unreplied,
+        ..
+    } = filter.into();
     // The ORDER BY expression must stay identical to idx_conversations_recent.
     let rows = select_conversations!(
         " WHERE c.channel_id = ANY($1)
             AND ($5 OR c.channel_id = ANY($6) OR c.assignee_id = $7 OR c.team_id = ANY($8))
-            AND ($9::int8 IS NULL OR c.assignee_id = $9) AND ($10::int8 IS NULL OR c.team_id = $10)
-            AND (NOT $11 OR (c.assignee_id IS NULL AND c.team_id IS NULL))
+            AND ((NOT $11 AND cardinality($9::int8[]) = 0 AND cardinality($10::int8[]) = 0)
+                 OR ($11 AND c.assignee_id IS NULL AND c.team_id IS NULL)
+                 OR c.assignee_id = ANY($9) OR c.team_id = ANY($10))
             AND (NOT $12 OR cu.phone IS NOT NULL)
+            AND (NOT $13 OR m.direction = 'inbound')
             AND ($2::text IS NULL
                  OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))
           ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC
@@ -165,10 +164,11 @@ pub async fn list_conversations_for(
         &vis.channels,
         vis.staff_id,
         &vis.teams,
-        who.staff(),
-        who.team(),
-        who.unassigned(),
+        &who.staff,
+        &who.teams,
+        who.unassigned,
         with_phone,
+        unreplied,
     )
     .fetch_all(pool)
     .await?;
@@ -205,7 +205,7 @@ pub async fn list_labelled(
         pool,
         channels,
         &Visibility::everything(0),
-        AssigneeFilter::Any,
+        AssigneeFilter::default(),
         label_ids,
         before,
         limit,
@@ -226,14 +226,17 @@ pub async fn list_labelled_for(
     let ListFilter {
         who,
         with_phone,
+        unreplied,
         label_match,
     } = filter.into();
     let rows = select_conversations!(
         " WHERE c.channel_id = ANY($1) AND c.label_ids && $5 AND c.label_ids <> '{}'
             AND ($6 OR c.channel_id = ANY($7) OR c.assignee_id = $8 OR c.team_id = ANY($9))
-            AND ($10::int8 IS NULL OR c.assignee_id = $10) AND ($11::int8 IS NULL OR c.team_id = $11)
-            AND (NOT $12 OR (c.assignee_id IS NULL AND c.team_id IS NULL))
+            AND ((NOT $12 AND cardinality($10::int8[]) = 0 AND cardinality($11::int8[]) = 0)
+                 OR ($12 AND c.assignee_id IS NULL AND c.team_id IS NULL)
+                 OR c.assignee_id = ANY($10) OR c.team_id = ANY($11))
             AND (NOT $13 OR cu.phone IS NOT NULL)
+            AND (NOT $15 OR m.direction = 'inbound')
             AND ($14 <> 'all' OR c.label_ids @> $5)
             AND ($14 <> 'only' OR NOT EXISTS (
                 SELECT 1 FROM unnest(c.label_ids) AS x (id) JOIN labels l ON l.id = x.id WHERE x.id <> ALL($5)))
@@ -250,11 +253,12 @@ pub async fn list_labelled_for(
         &vis.channels,
         vis.staff_id,
         &vis.teams,
-        who.staff(),
-        who.team(),
-        who.unassigned(),
+        &who.staff,
+        &who.teams,
+        who.unassigned,
         with_phone,
         label_match.sql(),
+        unreplied,
     )
     .fetch_all(pool)
     .await?;
@@ -272,7 +276,7 @@ pub async fn list_unlabelled(
         pool,
         channels,
         &Visibility::everything(0),
-        AssigneeFilter::Any,
+        AssigneeFilter::default(),
         before,
         limit,
     )
@@ -288,13 +292,20 @@ pub async fn list_unlabelled_for(
     before: Option<&ConversationCursor>,
     limit: i64,
 ) -> Result<ConversationPage, sqlx::Error> {
-    let ListFilter { who, with_phone, .. } = filter.into();
+    let ListFilter {
+        who,
+        with_phone,
+        unreplied,
+        ..
+    } = filter.into();
     let rows = select_conversations!(
         " WHERE c.channel_id = ANY($1) AND NOT c.label_ids && ARRAY(SELECT id FROM labels)
             AND ($5 OR c.channel_id = ANY($6) OR c.assignee_id = $7 OR c.team_id = ANY($8))
-            AND ($9::int8 IS NULL OR c.assignee_id = $9) AND ($10::int8 IS NULL OR c.team_id = $10)
-            AND (NOT $11 OR (c.assignee_id IS NULL AND c.team_id IS NULL))
+            AND ((NOT $11 AND cardinality($9::int8[]) = 0 AND cardinality($10::int8[]) = 0)
+                 OR ($11 AND c.assignee_id IS NULL AND c.team_id IS NULL)
+                 OR c.assignee_id = ANY($9) OR c.team_id = ANY($10))
             AND (NOT $12 OR cu.phone IS NOT NULL)
+            AND (NOT $13 OR m.direction = 'inbound')
             AND ($2::text IS NULL
                  OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))
           ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC
@@ -307,10 +318,11 @@ pub async fn list_unlabelled_for(
         &vis.channels,
         vis.staff_id,
         &vis.teams,
-        who.staff(),
-        who.team(),
-        who.unassigned(),
+        &who.staff,
+        &who.teams,
+        who.unassigned,
         with_phone,
+        unreplied,
     )
     .fetch_all(pool)
     .await?;
@@ -462,8 +474,9 @@ pub async fn count_unread_conversations(pool: &PgPool, channels: &[String]) -> R
 /// [`count_unread_conversations`] of those `vis` sees.
 pub async fn count_unread_for(pool: &PgPool, channels: &[String], vis: &Visibility) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar!(
-        r#"SELECT count(*) AS "count!" FROM conversations WHERE channel_id = ANY($1) AND unread_count > 0
-             AND ($2 OR channel_id = ANY($3) OR assignee_id = $4 OR team_id = ANY($5))"#,
+        r#"SELECT count(*) AS "count!" FROM conversations c WHERE c.channel_id = ANY($1) AND c.unread_count > 0
+             AND ($2 OR c.channel_id = ANY($3) OR c.assignee_id = $4 OR c.team_id = ANY($5))
+             AND NOT EXISTS (SELECT 1 FROM conversation_mutes m WHERE m.staff_id = $4 AND m.conversation_id = c.id)"#,
         channels,
         vis.all,
         &vis.channels,
@@ -501,6 +514,7 @@ pub async fn count_unread_among(
     pool: &PgPool,
     channels: &[String],
     keys: &[(String, String)],
+    muted_by: i64,
 ) -> Result<i64, sqlx::Error> {
     if keys.is_empty() {
         return Ok(0);
@@ -510,10 +524,13 @@ pub async fn count_unread_among(
         r#"SELECT count(*) AS "count!" FROM conversations c
          JOIN UNNEST($2::text[], $3::text[]) AS k(ch, ext)
            ON c.channel_id = k.ch AND c.external_conversation_id = k.ext
-         WHERE c.channel_id = ANY($1) AND c.unread_count > 0"#,
+         WHERE c.channel_id = ANY($1)
+           AND (c.unread_count > 0
+                OR EXISTS (SELECT 1 FROM conversation_mutes m WHERE m.staff_id = $4 AND m.conversation_id = c.id))"#,
         channels,
         &ch,
         &ext,
+        muted_by,
     )
     .fetch_one(pool)
     .await

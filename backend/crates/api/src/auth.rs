@@ -233,6 +233,8 @@ pub fn required_right(method: &str, path: &str) -> Need {
         ("POST", ["conversations", _, "read"]) => Need::SignedIn,
         // An upload is only stored; it is the reply or the note that uses it that needs the right.
         ("POST", ["conversations", _, "media"]) => Need::SignedIn,
+        // Ghim hội thoại, Tắt thông báo: each person's own.
+        ("PUT" | "DELETE", ["conversations", _, "pin" | "mute"]) => Need::SignedIn,
         // The handlers decide: settings.assignment, conversation.assign, or one's own receiving and presence.
         ("POST", ["conversations", _, "assignment"])
         | ("PUT", ["assignment"])
@@ -724,6 +726,8 @@ mod tests {
             ("PUT", "/assignment/me/receiving"),
             ("POST", "/assignment/presence"),
             ("POST", "/assignment/split"),
+            ("PUT", "/conversations/5/pin"),
+            ("DELETE", "/conversations/5/mute"),
         ];
         for (method, path) in signed_in {
             assert_eq!(need(method, path), Need::SignedIn, "{method} {path}");
