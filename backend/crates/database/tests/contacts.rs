@@ -297,7 +297,7 @@ async fn the_list_with_a_phone_keeps_only_customers_with_one() {
 
     let filter = ListFilter {
         with_phone: true,
-        ..AssigneeFilter::Any.into()
+        ..AssigneeFilter::default().into()
     };
     let page = list_conversations_for(&pool, &channels(), &Visibility::everything(0), filter, None, 50)
         .await
@@ -312,7 +312,7 @@ async fn the_list_with_a_phone_keeps_only_customers_with_one() {
         &pool,
         &channels(),
         &Visibility::everything(0),
-        AssigneeFilter::Any,
+        AssigneeFilter::default(),
         None,
         50,
     )

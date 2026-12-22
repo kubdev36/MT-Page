@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM conversations c\n         JOIN UNNEST($2::text[], $3::text[]) AS k(ch, ext)\n           ON c.channel_id = k.ch AND c.external_conversation_id = k.ext\n         WHERE c.channel_id = ANY($1)\n           AND (c.unread_count > 0\n                OR EXISTS (SELECT 1 FROM conversation_mutes m WHERE m.staff_id = $4 AND m.conversation_id = c.id))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4abb27b643ec4261747e831b6b18e6b45bca14c06b490a853a8d0d091a575984"
+}

@@ -41,6 +41,8 @@ export function SideBar({
   onAssignee,
   withPhone,
   onWithPhone,
+  unreplied,
+  onUnreplied,
 }: {
   filter: QuickFilter;
   onFilter: (f: QuickFilter) => void;
@@ -57,6 +59,9 @@ export function SideBar({
   /** "Có SĐT": only those whose customer has a phone. Goes with the other filters. */
   withPhone: boolean;
   onWithPhone: (on: boolean) => void;
+  /** "Chưa trả lời": only those whose last message is the customer's. Goes with the other filters. */
+  unreplied: boolean;
+  onUnreplied: (on: boolean) => void;
 }) {
   const [choosing, setChoosing] = useState(false);
   const [choosingAssignee, setChoosingAssignee] = useState(false);
@@ -84,7 +89,7 @@ export function SideBar({
     { icon: EyeOff, title: "Đã ẩn (ngoài POC)" },
     { icon: Megaphone, title: "Quảng cáo (ngoài POC)" },
     { icon: Phone, title: "Hội thoại có số điện thoại", onClick: () => onWithPhone(!withPhone), active: withPhone },
-    { icon: Reply, title: "Chưa trả lời (ngoài POC)" },
+    { icon: Reply, title: "Chưa trả lời", onClick: () => onUnreplied(!unreplied), active: unreplied },
     { icon: Calendar, title: "Lịch hẹn (ngoài POC)" },
     {
       icon: Tag,

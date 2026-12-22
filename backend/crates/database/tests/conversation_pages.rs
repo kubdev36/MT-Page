@@ -158,9 +158,11 @@ async fn unread_counter_follows_reads() {
         .iter()
         .map(|c| (ch.clone(), c.to_string()))
         .collect();
-    assert_eq!(count_unread_among(&pool, &scope, &keys).await.unwrap(), 1);
+    assert_eq!(count_unread_among(&pool, &scope, &keys, 0).await.unwrap(), 1);
     assert_eq!(
-        count_unread_among(&pool, &["other".to_string()], &keys).await.unwrap(),
+        count_unread_among(&pool, &["other".to_string()], &keys, 0)
+            .await
+            .unwrap(),
         0,
         "out of scope"
     );

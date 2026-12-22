@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"pins!\",\n                  EXISTS (SELECT 1 FROM conversation_pins WHERE staff_id = $1 AND conversation_id = $2) AS \"already!\"\n           FROM conversation_pins WHERE staff_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pins!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "already!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "653806a4de2818cac1d6429ec6f29e1b1842700af4ed3108078b1d2f4ff2e4b6"
+}

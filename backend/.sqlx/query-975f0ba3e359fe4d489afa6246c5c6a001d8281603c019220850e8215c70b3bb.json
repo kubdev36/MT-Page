@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\",\n                    c.label_ids AS \"label_ids!\", c.labels_version AS \"labels_version!\",\n                    c.assignee_id AS \"assignee_id?\", c.team_id AS \"team_id?\", c.assignment_version AS \"assignment_version!\",\n                    COALESCE(m.direction = 'outbound', false) AS \"last_message_outbound!\", c.last_staff_id AS \"last_staff_id?\",\n                    cu.name AS \"customer_name?\", cu.phone AS \"customer_phone?\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.channel_id = ANY($1)\n            AND ($5 OR c.channel_id = ANY($6) OR c.assignee_id = $7 OR c.team_id = ANY($8))\n            AND ($9::int8 IS NULL OR c.assignee_id = $9) AND ($10::int8 IS NULL OR c.team_id = $10)\n            AND (NOT $11 OR (c.assignee_id IS NULL AND c.team_id IS NULL))\n            AND (NOT $12 OR cu.phone IS NOT NULL)\n            AND ($2::text IS NULL\n                 OR (COALESCE(c.last_message_at, '-infinity'::timestamptz), c.id) < ($2::timestamptz, $3))\n          ORDER BY COALESCE(c.last_message_at, '-infinity'::timestamptz) DESC, c.id DESC\n          LIMIT $4",
+  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\",\n                    c.label_ids AS \"label_ids!\", c.labels_version AS \"labels_version!\",\n                    c.assignee_id AS \"assignee_id?\", c.team_id AS \"team_id?\", c.assignment_version AS \"assignment_version!\",\n                    COALESCE(m.direction = 'outbound', false) AS \"last_message_outbound!\", c.last_staff_id AS \"last_staff_id?\",\n                    cu.name AS \"customer_name?\", cu.phone AS \"customer_phone?\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id JOIN conversation_pins p ON p.conversation_id = c.id AND p.staff_id = $1\n          WHERE c.channel_id = ANY($2)\n            AND ($3 OR c.channel_id = ANY($4) OR c.assignee_id = $5 OR c.team_id = ANY($6))\n          ORDER BY p.pinned_at DESC, c.id DESC",
   "describe": {
     "columns": [
       {
@@ -194,18 +194,12 @@
     ],
     "parameters": {
       "Left": [
+        "Int8",
         "TextArray",
-        "Text",
-        "Int8",
-        "Int8",
         "Bool",
         "TextArray",
         "Int8",
-        "Int8Array",
-        "Int8",
-        "Int8",
-        "Bool",
-        "Bool"
+        "Int8Array"
       ]
     },
     "nullable": [
@@ -229,5 +223,5 @@
       true
     ]
   },
-  "hash": "1fdba984beb48aa2ab34748a3df09d9bb1e0c71af2efd09a475a06df2c32abc3"
+  "hash": "975f0ba3e359fe4d489afa6246c5c6a001d8281603c019220850e8215c70b3bb"
 }

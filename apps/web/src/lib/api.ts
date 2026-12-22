@@ -98,6 +98,18 @@ export type ConversationDto = {
   customerPhone?: string | null;
 };
 
+/**
+ * The filters of the paged list. `labels`: ids separated by commas or "none"; `assignee`: staff ids, "me",
+ * "team:<id>" and "none" separated by commas; `match`: how several labels match; `withPhone`: "Có SĐT"; `unreplied`: "Chưa trả lời".
+ */
+export type ListFilter = {
+  labels?: string;
+  assignee?: string;
+  withPhone?: boolean;
+  unreplied?: boolean;
+  match?: "any" | "all" | "only";
+};
+
 /** The customer of a conversation. `phoneByStaff`: typed by a staff member, kept until cleared. */
 export type CustomerDto = {
   id: number;
@@ -572,12 +584,23 @@ export const api = {
       withBody("PUT", { password }),
     ),
   /**
-   * `labels`: ids separated by commas (any of them) or "none". `assignee`: a staff id, "me", "team:<id>" or "none".
+   * `labels`: ids separated by commas (any of them) or "none". `assignee`: staff ids, "me", "team:<id>" and "none" separated by commas (one of them).
    * `withPhone`: "Có SĐT", only those whose customer has a phone. Those answers have stored conversations only.
    */
-  conversations: (before?: string | null, labels?: string, assignee?: string, withPhone?: boolean, match?: "any" | "all" | "only") =>
+  conversations: (before?: string | null, f: ListFilter = {}) =>
     http<Page<ConversationDto>>(
-      `/conversations?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}${labels ? `&labels=${labels}` : ""}${assignee ? `&assignee=${encodeURIComponent(assignee)}` : ""}${withPhone ? "&phone=1" : ""}${labels && labels !== "none" && match && match !== "any" ? `&match=${match}` : ""}`,
+      `/conversations?${scope()}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}${f.labels ? `&labels=${f.labels}` : ""}${f.assignee ? `&assignee=${encodeURIComponent(f.assignee)}` : ""}${f.withPhone ? "&phone=1" : ""}${f.unreplied ? "&unreplied=1" : ""}${f.labels && f.labels !== "none" && f.match && f.match !== "any" ? `&match=${f.match}` : ""}`,
+    ),
+  /** Ghim hội thoại, Tắt thông báo: the person's own. Pinned conversations come whole: they may be far down the list. */
+  marks: () => http<{ pinned: ConversationDto[]; muted: { id: number; channelId: string; externalConversationId: string }[] }>(`/conversations/marks?${scope()}`),
+  pin: (id: number) => http<void>(`/conversations/${id}/pin?${scope()}`, { method: "PUT" }),
+  unpin: (id: number) => http<void>(`/conversations/${id}/pin`, { method: "DELETE" }),
+  mute: (id: number) => http<void>(`/conversations/${id}/mute?${scope()}`, { method: "PUT" }),
+  unmute: (id: number) => http<void>(`/conversations/${id}/mute`, { method: "DELETE" }),
+  /** "Tìm tin nhắn" in one conversation: newest first, at most 50. */
+  searchIn: (id: number, text: string) =>
+    http<{ items: { messageKey: string; content: string; sentAt: string }[] }>(
+      `/conversations/${id}/search?${scope()}&q=${encodeURIComponent(text)}`,
     ),
   messages: (conversationId: number, before?: string | null) =>
     http<Page<MessageDto>>(

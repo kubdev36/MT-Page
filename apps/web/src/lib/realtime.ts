@@ -48,6 +48,8 @@ export const qk = {
   labelGroups: ["label-groups"] as const,
   /** api.labelCounts, for "Lọc hội thoại theo nhãn". */
   labelCounts: ["label-counts"] as const,
+  /** api.marks: the person's pins and mutes. */
+  marks: ["marks"] as const,
   quickGroups: ["quick-groups"] as const,
   /** Pages of conversations with one of these labels, or of one owner, see api.conversations. */
   byLabel: ["by-label"] as const,

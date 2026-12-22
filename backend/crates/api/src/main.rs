@@ -8,6 +8,7 @@ mod conversations;
 mod customers;
 mod health;
 mod labels;
+mod marks;
 mod media;
 mod media_cli;
 mod notes;
@@ -170,6 +171,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
             .configure(labels::routes)
             .configure(notes::routes)
             .configure(customers::routes)
+            .configure(marks::routes)
             .configure(quick_messages::routes)
             .configure(staff_admin::routes)
             .configure(assignment::routes)

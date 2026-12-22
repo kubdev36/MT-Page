@@ -20,6 +20,7 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
         .service(search)
         .service(messages)
         .service(shared)
+        .service(search_in)
         .service(read);
 }
 
@@ -140,25 +141,47 @@ struct ListQuery {
     limit: Option<i64>,
     /// Label ids separated by commas (any of them), or `none`. Stored conversations only.
     labels: Option<String>,
-    /// "Tìm theo nhân viên được phân công": a staff id, `me`, `team:<id>` or `none` (waiting). Stored conversations only.
+    /// "Lọc hội thoại được phân công": staff ids, `me`, `team:<id>` and `none` (waiting), separated by commas; one of them
+    /// is enough. Stored conversations only.
     assignee: Option<String>,
     /// `1`: "Có SĐT", only those whose customer has a phone. Stored conversations only.
     phone: Option<String>,
     /// With `labels` (ids): `any` (default, one of them), `all` (all of them) or `only` (none but them).
     #[serde(rename = "match")]
     label_match: Option<String>,
+    /// `1`: "Chưa trả lời", only those whose last message is the customer's. Stored conversations only.
+    unreplied: Option<String>,
 }
 
+/// More choices than this is not a person's filter.
+const MAX_ASSIGNEES: usize = 200;
+
 fn assignee_filter(raw: Option<&str>, me: i64) -> Result<AssigneeFilter, ()> {
-    match raw.map(str::trim) {
-        None | Some("") => Ok(AssigneeFilter::Any),
-        Some("none") => Ok(AssigneeFilter::Unassigned),
-        Some("me") => Ok(AssigneeFilter::Staff(me)),
-        Some(raw) => match raw.strip_prefix("team:") {
-            Some(id) => id.parse().map(AssigneeFilter::Team).map_err(|_| ()),
-            None => raw.parse().map(AssigneeFilter::Staff).map_err(|_| ()),
-        },
+    let mut who = AssigneeFilter::default();
+    let parts: Vec<&str> = raw
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.len() > MAX_ASSIGNEES {
+        return Err(());
     }
+    for part in parts {
+        match part {
+            "none" => who.unassigned = true,
+            "me" => who.staff.push(me),
+            _ => match part.strip_prefix("team:") {
+                Some(id) => who.teams.push(id.parse().map_err(|_| ())?),
+                None => who.staff.push(part.parse().map_err(|_| ())?),
+            },
+        }
+    }
+    who.staff.sort_unstable();
+    who.staff.dedup();
+    who.teams.sort_unstable();
+    who.teams.dedup();
+    Ok(who)
 }
 
 #[get("/conversations")]
@@ -181,7 +204,13 @@ async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQue
         Some("only") => LabelMatch::Only,
         Some(_) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid match" })),
     };
+    let unreplied = match q.unreplied.as_deref() {
+        None | Some("") | Some("0") => false,
+        Some("1") => true,
+        Some(_) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid unreplied" })),
+    };
     let filter = ListFilter {
+        unreplied,
         who,
         with_phone,
         label_match,
@@ -232,6 +261,7 @@ async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQue
             Err(e) => db_error("conversations.by_label", e),
         };
     }
+    let unfiltered = filter == ListFilter::default();
     let page = match common::timing::pg(list_conversations_for(
         &state.pg,
         &scope,
@@ -250,7 +280,7 @@ async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQue
     // Not yet stored means nobody has it yet: only those who see the whole channel get it, and no filter by owner keeps
     // it. Nor "Có SĐT": its phone is taken when it is stored.
     let items = match before {
-        None if filter == ListFilter::default() => {
+        None if unfiltered => {
             match read_merge::merge_conversations(&state.pg, &state.pending, &vis.whole(&scope), page.items).await {
                 Ok(items) => items,
                 Err(e) => return db_error("conversations.read_merge", e),
@@ -311,6 +341,37 @@ async fn messages(state: web::Data<AppState>, path: web::Path<i64>, q: web::Quer
 }
 
 /// Stored messages with images, videos, files or links, newest first. A pending one is announced again once stored.
+#[derive(Deserialize)]
+struct SearchInQuery {
+    channels: Option<String>,
+    q: Option<String>,
+}
+
+/// "Tìm tin nhắn": the messages of one conversation that hold the text, newest first (at most 50).
+#[get("/conversations/{id}/search")]
+async fn search_in(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<SearchInQuery>) -> HttpResponse {
+    let scope = match state.scope(q.channels.as_deref()) {
+        Ok(s) => s,
+        Err(e) => return forbidden(e),
+    };
+    let text = q.q.as_deref().unwrap_or("");
+    if text.chars().count() > MAX_SEARCH_CHARS {
+        return HttpResponse::BadRequest().json(serde_json::json!({ "error": "search text too long" }));
+    }
+    match common::timing::pg(database::search::search_conversation(
+        &state.pg,
+        &scope,
+        path.into_inner(),
+        text,
+    ))
+    .await
+    {
+        Ok(Some(items)) => HttpResponse::Ok().json(serde_json::json!({ "items": items })),
+        Ok(None) => not_found(),
+        Err(e) => db_error("conversations.search_in", e),
+    }
+}
+
 #[get("/conversations/{id}/shared")]
 async fn shared(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<HistoryQuery>) -> HttpResponse {
     let scope = match state.scope(q.channels.as_deref()) {
@@ -364,5 +425,28 @@ pub(crate) fn db_error(stage: &'static str, e: sqlx::Error) -> HttpResponse {
         HttpResponse::ServiceUnavailable().json(body)
     } else {
         HttpResponse::InternalServerError().json(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assignees_are_read_from_a_comma_list() {
+        assert_eq!(assignee_filter(None, 7), Ok(AssigneeFilter::default()));
+        assert_eq!(assignee_filter(Some(" "), 7), Ok(AssigneeFilter::default()));
+        assert_eq!(
+            assignee_filter(Some("none, 5,me,team:2,5,"), 7),
+            Ok(AssigneeFilter {
+                unassigned: true,
+                staff: vec![5, 7],
+                teams: vec![2],
+            })
+        );
+        assert_eq!(assignee_filter(Some("5,abc"), 7), Err(()));
+        assert_eq!(assignee_filter(Some("team:x"), 7), Err(()));
+        let many = vec!["1"; MAX_ASSIGNEES + 1].join(",");
+        assert_eq!(assignee_filter(Some(&many), 7), Err(()));
     }
 }

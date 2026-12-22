@@ -124,6 +124,59 @@ fn escape_like(text: &str) -> String {
     out
 }
 
+/// "Tìm tin nhắn" in one conversation: the messages whose text holds `text`, without accents or case, newest first.
+pub const MAX_CONVERSATION_MATCHES: i64 = 50;
+
+/// `None` if the conversation is out of `channels`.
+pub async fn search_conversation(
+    pool: &PgPool,
+    channels: &[String],
+    conversation_id: i64,
+    text: &str,
+) -> Result<Option<Vec<MatchedMessage>>, sqlx::Error> {
+    let known = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM conversations WHERE id = $1 AND channel_id = ANY($2)) AS "known!""#,
+        conversation_id,
+        channels,
+    )
+    .fetch_one(pool)
+    .await?;
+    if !known {
+        return Ok(None);
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::raw_sql("SET LOCAL statement_timeout = '3s'")
+        .execute(&mut *tx)
+        .await?;
+    // The history of one conversation, walked newest first: its index, not the trigram one of every message.
+    let rows = sqlx::query!(
+        "SELECT channel_id, external_message_id, content, sent_at FROM messages
+         WHERE conversation_id = $1 AND content <> ''
+           AND search_text(content) LIKE '%' || search_text($2) || '%'
+         ORDER BY sent_at DESC, id DESC
+         LIMIT $3",
+        conversation_id,
+        escape_like(text),
+        MAX_CONVERSATION_MATCHES,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(
+        rows.into_iter()
+            .map(|r| MatchedMessage {
+                message_key: message_key(&r.channel_id, &r.external_message_id),
+                content: r.content,
+                sent_at: r.sent_at,
+            })
+            .collect(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

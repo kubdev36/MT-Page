@@ -78,6 +78,25 @@ test("the leader gives a conversation to the agent, who then sees only that one"
   await expect(page.getByText("Đã chia hội thoại.")).toBeVisible();
   await expect(page.getByText(`Cho ${AGENT.displayName}`)).toBeVisible();
 
+  // "Lọc hội thoại được phân công": the agent's and the waiting ones together, then the agent's alone.
+  const openFilter = async () => {
+    await page.getByTitle("Tìm theo nhân viên được phân công").click();
+    return page.getByRole("dialog", { name: "Lọc hội thoại được phân công" });
+  };
+  let dialog = await openFilter();
+  await dialog.getByRole("checkbox", { name: "Hội thoại chưa được phân công" }).check();
+  await dialog.getByRole("checkbox", { name: AGENT.displayName }).check();
+  await expect(dialog).toContainText(`Hội thoại đã được phân cho: ${AGENT.displayName}`);
+  await dialog.getByRole("button", { name: "Lọc (2)" }).click();
+  await expect(conversationItem(page, given.id)).toBeVisible();
+  await expect(conversationItem(page, other.id)).toBeVisible();
+  dialog = await openFilter();
+  await dialog.getByRole("checkbox", { name: "Hội thoại chưa được phân công" }).uncheck();
+  await dialog.getByRole("button", { name: "Lọc (1)" }).click();
+  await expect(conversationItem(page, given.id)).toBeVisible();
+  await expect(page.getByRole("button", { name: new RegExp(other.id) })).toHaveCount(0);
+  await page.getByRole("button", { name: "Bỏ lọc" }).click();
+
   // The agent, in a browser of their own.
   const agentContext = await browser.newContext();
   const agentPage = await agentContext.newPage();
