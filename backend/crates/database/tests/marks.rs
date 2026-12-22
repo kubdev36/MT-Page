@@ -76,10 +76,10 @@ async fn pins_are_each_persons_own_newest_first_and_limited() {
         says(&pool, &ch, "b", "hi", 4).await,
     );
 
-    assert_eq!(marks::pin(&pool, lan, &scope, a).await.unwrap(), Pin::Pinned);
-    assert_eq!(marks::pin(&pool, lan, &scope, b).await.unwrap(), Pin::Pinned);
+    assert_eq!(marks::pin(&pool, &vis(lan), &scope, a).await.unwrap(), Pin::Pinned);
+    assert_eq!(marks::pin(&pool, &vis(lan), &scope, b).await.unwrap(), Pin::Pinned);
     // Again: the first time stays.
-    assert_eq!(marks::pin(&pool, lan, &scope, a).await.unwrap(), Pin::Pinned);
+    assert_eq!(marks::pin(&pool, &vis(lan), &scope, a).await.unwrap(), Pin::Pinned);
     let mine: Vec<i64> = marks::marks(&pool, lan, &scope, &vis(lan))
         .await
         .unwrap()
@@ -98,7 +98,7 @@ async fn pins_are_each_persons_own_newest_first_and_limited() {
     );
     // Out of scope: unknown.
     assert_eq!(
-        marks::pin(&pool, lan, &["other".to_string()], a).await.unwrap(),
+        marks::pin(&pool, &vis(lan), &["other".to_string()], a).await.unwrap(),
         Pin::ConversationNotFound
     );
 
@@ -116,9 +116,53 @@ async fn pins_are_each_persons_own_newest_first_and_limited() {
     // Up to MAX_PINS.
     for n in 1..MAX_PINS {
         let id = says(&pool, &ch, &format!("p{n}"), "hi", 3).await;
-        assert_eq!(marks::pin(&pool, lan, &scope, id).await.unwrap(), Pin::Pinned);
+        assert_eq!(marks::pin(&pool, &vis(lan), &scope, id).await.unwrap(), Pin::Pinned);
     }
-    assert_eq!(marks::pin(&pool, lan, &scope, b).await.unwrap(), Pin::TooMany);
+    assert_eq!(marks::pin(&pool, &vis(lan), &scope, b).await.unwrap(), Pin::TooMany);
+}
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn a_pin_out_of_sight_does_not_count_towards_the_limit() {
+    let pool = pool().await;
+    let ch = unique("pins-sight");
+    let scope = [ch.clone()];
+    let (lan, minh) = (someone(&pool).await, someone(&pool).await);
+    // Lan sees only the conversations given to her.
+    let hers = Visibility {
+        all: false,
+        channels: Vec::new(),
+        staff_id: lan,
+        teams: Vec::new(),
+    };
+    let mut ids = Vec::new();
+    for n in 0..=MAX_PINS {
+        let id = says(&pool, &ch, &format!("s{n}"), "hi", 3).await;
+        sqlx::query("UPDATE conversations SET assignee_id = $1 WHERE id = $2")
+            .bind(lan)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    let (last, full) = ids.split_last().unwrap();
+    for &id in full {
+        assert_eq!(marks::pin(&pool, &hers, &scope, id).await.unwrap(), Pin::Pinned);
+    }
+    assert_eq!(marks::pin(&pool, &hers, &scope, *last).await.unwrap(), Pin::TooMany);
+
+    // One goes to Minh: out of her list, so it no longer takes a place.
+    sqlx::query("UPDATE conversations SET assignee_id = $1 WHERE id = $2")
+        .bind(minh)
+        .bind(full[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(marks::pin(&pool, &hers, &scope, *last).await.unwrap(), Pin::Pinned);
+    let listed = marks::marks(&pool, lan, &scope, &hers).await.unwrap().pinned;
+    assert_eq!(listed.len() as i64, MAX_PINS);
+    assert!(listed.iter().all(|c| c.id != full[0]));
 }
 
 #[tokio::test]
