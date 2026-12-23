@@ -4,7 +4,6 @@
 # What the browser and the server are built with is fixed at build time (Next writes it into the build):
 #   MTM_API_URL          where Next sends /api/* (the API as the web container reaches it)
 #   NEXT_PUBLIC_WS_URL   where the browser opens the socket; a path like /ws = the page's own host (nginx)
-#   NEXT_PUBLIC_CHANNELS the channels (Zalo OAs) the inbox shows
 #   STICKERS             false = do not download the sticker pictures (the build then needs no internet)
 
 FROM node:24-slim AS build
@@ -24,8 +23,7 @@ RUN if [ "$STICKERS" = "true" ]; then node scripts/get-stickers.mjs; fi
 COPY apps/web/ apps/web/
 ARG MTM_API_URL=http://api:3001
 ARG NEXT_PUBLIC_WS_URL=/ws
-ARG NEXT_PUBLIC_CHANNELS=oa-test-001,oa-test-002,oa-test-003
-ENV MTM_API_URL=$MTM_API_URL NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL NEXT_PUBLIC_CHANNELS=$NEXT_PUBLIC_CHANNELS \
+ENV MTM_API_URL=$MTM_API_URL NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL \
     NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter mtm-web build
 

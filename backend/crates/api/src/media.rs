@@ -22,6 +22,7 @@ use media::{MAX_IMAGE_BYTES, MAX_OUTBOUND_FILE_BYTES};
 use serde::Deserialize;
 
 use crate::{
+    auth::Me,
     conversations::{db_error, forbidden, not_found},
     replies::not_stored_yet,
     state::AppState,
@@ -59,11 +60,12 @@ struct UploadQuery {
 
 async fn upload(
     state: web::Data<AppState>,
+    me: Me,
     path: web::Path<i64>,
     q: web::Query<UploadQuery>,
     body: web::Bytes,
 ) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -150,8 +152,13 @@ struct CopyQuery {
 
 /// The client asks once per picture and keeps the id, like an upload: a retry makes no second copy.
 #[post("/conversations/{id}/media/copy")]
-async fn copy_quick(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<CopyQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+async fn copy_quick(
+    state: web::Data<AppState>,
+    me: Me,
+    path: web::Path<i64>,
+    q: web::Query<CopyQuery>,
+) -> HttpResponse {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -187,10 +194,11 @@ async fn copy_quick(state: web::Data<AppState>, path: web::Path<i64>, q: web::Qu
 async fn download(
     req: HttpRequest,
     state: web::Data<AppState>,
+    me: Me,
     path: web::Path<String>,
     q: web::Query<ScopeQuery>,
 ) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };

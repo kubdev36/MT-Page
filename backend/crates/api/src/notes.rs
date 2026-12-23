@@ -26,8 +26,8 @@ struct ScopeQuery {
 }
 
 #[get("/conversations/{id}/notes")]
-async fn list(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+async fn list(state: web::Data<AppState>, me: Me, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -45,7 +45,7 @@ async fn create(
     body: web::Json<NoteInput>,
     me: Me,
 ) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -88,7 +88,7 @@ async fn remove(
     q: web::Query<ScopeQuery>,
     me: Me,
 ) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };

@@ -88,6 +88,7 @@ pub mod media;
 pub mod notes;
 pub mod outbound;
 pub mod outbox;
+pub mod pages;
 pub mod permission_groups;
 pub mod quick_messages;
 pub mod read;
@@ -99,11 +100,14 @@ pub mod staff;
 pub mod staff_report;
 pub mod testing;
 
-use std::time::Duration;
+use std::{str::FromStr, time::Duration};
 
 use anyhow::{Context, Result};
 use common::AppConfig;
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 
 /// History in `public._sqlx_migrations`; Apalis keeps its own in `apalis._sqlx_migrations`.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
@@ -114,11 +118,10 @@ pub fn connect_lazy(cfg: &AppConfig) -> Result<PgPool> {
 }
 
 pub fn connect_lazy_sized(cfg: &AppConfig, size: u32) -> Result<PgPool> {
-    PgPoolOptions::new()
+    Ok(PgPoolOptions::new()
         .max_connections(size)
         .acquire_timeout(cfg.pg_acquire_timeout)
-        .connect_lazy(&cfg.database_url)
-        .with_context(|| format!("invalid DATABASE_URL {}", cfg.database_url_redacted()))
+        .connect_lazy_with(connect_options(cfg)?))
 }
 
 /// Fails fast if PG is unreachable (used by `migrate`).
@@ -126,9 +129,33 @@ pub async fn connect(cfg: &AppConfig) -> Result<PgPool> {
     PgPoolOptions::new()
         .max_connections(cfg.pg_max_connections)
         .acquire_timeout(Duration::from_secs(5))
-        .connect(&cfg.database_url)
+        .connect_with(connect_options(cfg)?)
         .await
         .with_context(|| format!("cannot connect to {}", cfg.database_url_redacted()))
+}
+
+/// JIT off: our queries are short or index driven, and on the big reports compiling cost seconds and saved
+/// nothing (measured on a year of messages).
+fn connect_options(cfg: &AppConfig) -> Result<PgConnectOptions> {
+    Ok(PgConnectOptions::from_str(&cfg.database_url)
+        .with_context(|| format!("invalid DATABASE_URL {}", cfg.database_url_redacted()))?
+        .options([("jit", "off")]))
+}
+
+/// The longest a report query may run. Past it PG cancels the query ([`errors::is_timeout`]) and the pool
+/// connection is free again, so one wide report cannot starve the inbox.
+pub const REPORT_TIMEOUT_SECS: u64 = 30;
+
+/// A read-only transaction for a report, with [`REPORT_TIMEOUT_SECS`] and 64 MB to count in memory: a year of
+/// Báo cáo nhân viên counts distinct pairs of a few million rows, which spilled to disk with the default 4 MB.
+pub async fn report_tx(pool: &PgPool) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION READ ONLY").execute(&mut *tx).await?;
+    sqlx::query("SELECT set_config('statement_timeout', $1, true), set_config('work_mem', '64MB', true)")
+        .bind(format!("{}s", REPORT_TIMEOUT_SECS))
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
 }
 
 /// Two concurrent runs deadlock on a `CREATE INDEX CONCURRENTLY` migration: it waits for every open

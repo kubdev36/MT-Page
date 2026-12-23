@@ -5,9 +5,10 @@ import { ChevronDown, CircleHelp, Download, Save, Search } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { Dialog } from "@/components/settings/Dialog";
 import { Menu, MenuItem } from "@/components/settings/Menu";
-import { api, type AssignmentStat, CHANNELS, HttpError } from "@/lib/api";
+import { api, type AssignmentStat, HttpError } from "@/lib/api";
 import { useAssignmentMe, vietnamDay } from "@/lib/assignment";
 import { avatarColor, initials } from "@/lib/format";
+import { pageName, workPages } from "@/lib/pages";
 import { qk } from "@/lib/realtime";
 import { fold } from "@/lib/search";
 import { cn } from "@/lib/utils";
@@ -98,16 +99,16 @@ const show = (n: number) => (n === 0 ? "" : format.format(n));
 export function AssignmentReport() {
   const me = useAssignmentMe();
   // Vpage opens on the current month.
-  const [draft, setDraft] = useState({ from: `${vietnamDay().slice(0, 8)}01`, to: vietnamDay(), channels: CHANNELS });
+  const [draft, setDraft] = useState({ from: `${vietnamDay().slice(0, 8)}01`, to: vietnamDay(), channels: workPages() });
   const [applied, setApplied] = useState(draft);
   const [who, setWho] = useState<"staff" | "teams">("staff");
   const hidden = useHidden();
   const [choosing, setChoosing] = useState(false);
 
-  const all = applied.channels.length === CHANNELS.length;
+  // Always the pages asked for: without them the server counts every connected page, not only the chosen ones.
   const stats = useQuery({
-    queryKey: qk.assignmentStats(applied.from, applied.to, all ? "" : applied.channels.join(",")),
-    queryFn: () => api.assignmentStats(applied.from, applied.to, all ? undefined : applied.channels),
+    queryKey: qk.assignmentStats(applied.from, applied.to, applied.channels.join(",")),
+    queryFn: () => api.assignmentStats(applied.from, applied.to, applied.channels),
     enabled: applied.channels.length > 0,
     retry: (n, e) => !(e instanceof HttpError && e.status >= 400 && e.status < 500) && n < 2,
   });
@@ -358,13 +359,13 @@ export function PagePicker({ picked, onPick }: { picked: string[]; onPick: (chan
         {() => (
           <>
             <label className="flex cursor-pointer items-center gap-2 border-b border-slate-100 px-3 py-2 font-medium hover:bg-slate-50">
-              <input type="checkbox" checked={picked.length === CHANNELS.length} onChange={() => onPick(picked.length === CHANNELS.length ? [] : CHANNELS)} />
+              <input type="checkbox" checked={picked.length === workPages().length} onChange={() => onPick(picked.length === workPages().length ? [] : workPages())} />
               Tất cả
             </label>
-            {CHANNELS.map((c) => (
+            {workPages().map((c) => (
               <label key={c} className="flex cursor-pointer items-center gap-2 px-3 py-2 hover:bg-slate-50">
                 <input type="checkbox" checked={picked.includes(c)} onChange={() => flip(c)} />
-                {c}
+                {pageName(c)}
               </label>
             ))}
           </>

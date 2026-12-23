@@ -17,6 +17,11 @@ pub fn is_transient(err: &sqlx::Error) -> bool {
     }
 }
 
+/// The query ran past `statement_timeout` (or was cancelled): see [`crate::report_tx`].
+pub fn is_timeout(err: &sqlx::Error) -> bool {
+    matches!(err, sqlx::Error::Database(db) if db.code().as_deref() == Some("57014"))
+}
+
 pub fn sqlstate(err: &sqlx::Error) -> Option<String> {
     match err {
         sqlx::Error::Database(db) => db.code().map(|c| c.to_string()),

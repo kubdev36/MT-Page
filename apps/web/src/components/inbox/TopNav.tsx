@@ -1,11 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Bell, BellOff, ChevronDown, LogOut, User } from "lucide-react";
+import { Bell, BellOff, ChevronDown, LayoutGrid, LogOut, User } from "lucide-react";
 import Link from "next/link";
 import { Menu, MenuItem } from "@/components/settings/Menu";
 import { setSound, useSound } from "@/lib/alerts";
 import { useAssignmentMe } from "@/lib/assignment";
 import { api, toLogin } from "@/lib/api";
 import { useMe } from "@/lib/me";
+import { choosePagesUrl, pageName } from "@/lib/pages";
 import { cn } from "@/lib/utils";
 import { qk, type WsStatus } from "@/lib/realtime";
 import { ReportsMenu } from "./ReportsMenu";
@@ -124,7 +125,7 @@ export function TopNav({
             <option value="all">Tất cả kênh</option>
             {channels?.map((c) => (
               <option key={c} value={c}>
-                {c}
+                {pageName(c)}
               </option>
             ))}
           </select>
@@ -202,6 +203,10 @@ function AccountMenu() {
             <div className="font-medium">{me?.displayName ?? "…"}</div>
             <div className="text-xs text-slate-500">{me?.username}</div>
           </div>
+          <MenuItem onClick={() => window.location.assign(choosePagesUrl(window.location.pathname + window.location.search))}>
+            <LayoutGrid className="size-4" />
+            Chọn lại page
+          </MenuItem>
           <MenuItem onClick={signOut}>
             <LogOut className="size-4" />
             Đăng xuất

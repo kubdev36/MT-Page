@@ -38,7 +38,7 @@ async fn send_reply(
     body: web::Bytes,
 ) -> HttpResponse {
     let trace_id = trace_id_from(&req);
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -102,8 +102,13 @@ async fn send_reply(
 }
 
 #[post("/messages/{id}/retry")]
-async fn retry_reply(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+async fn retry_reply(
+    state: web::Data<AppState>,
+    me: Me,
+    path: web::Path<i64>,
+    q: web::Query<ScopeQuery>,
+) -> HttpResponse {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -113,8 +118,13 @@ async fn retry_reply(state: web::Data<AppState>, path: web::Path<i64>, q: web::Q
 
 /// For an `unknown` reply the agent has seen in the platform's own app.
 #[post("/messages/{id}/confirm-sent")]
-async fn confirm_reply(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+async fn confirm_reply(
+    state: web::Data<AppState>,
+    me: Me,
+    path: web::Path<i64>,
+    q: web::Query<ScopeQuery>,
+) -> HttpResponse {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -124,8 +134,13 @@ async fn confirm_reply(state: web::Data<AppState>, path: web::Path<i64>, q: web:
 
 /// For a `failed` or `unknown` reply the agent has dealt with, e.g. by calling the customer.
 #[post("/messages/{id}/dismiss")]
-async fn dismiss_reply(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+async fn dismiss_reply(
+    state: web::Data<AppState>,
+    me: Me,
+    path: web::Path<i64>,
+    q: web::Query<ScopeQuery>,
+) -> HttpResponse {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };

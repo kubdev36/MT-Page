@@ -15,6 +15,7 @@ mod marks;
 mod media;
 mod media_cli;
 mod notes;
+mod pages;
 mod quick_messages;
 mod read_merge;
 mod replies;
@@ -176,6 +177,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
             .configure(label_report::routes)
             .configure(staff_report::routes)
             .configure(login_history::routes)
+            .configure(pages::routes)
             .configure(notes::routes)
             .configure(appointments::routes)
             .configure(customers::routes)

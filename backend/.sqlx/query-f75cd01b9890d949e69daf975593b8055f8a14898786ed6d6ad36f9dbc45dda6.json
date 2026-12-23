@@ -1,0 +1,81 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH d AS MATERIALIZED (\n               SELECT r.day, r.staff_id, r.conversation_id, c.customer_id, r.replies, r.wait_secs\n               FROM staff_report_daily r JOIN conversations c ON c.id = r.conversation_id\n               WHERE r.day >= ($1::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date\n                 AND r.day <= (($2::timestamptz - interval '1 microsecond') AT TIME ZONE 'Asia/Ho_Chi_Minh')::date\n                 AND c.channel_id = ANY($3)\n           ), sc AS MATERIALIZED (\n               SELECT DISTINCT d.staff_id, d.customer_id FROM d\n           ), people AS (\n               -- A row of d is one (day, person, conversation): a person's interactions are its rows.\n               SELECT d.staff_id, 0 AS g, count(*) AS interactions, sum(d.replies) AS replies,\n                      sum(d.wait_secs) AS wait_secs\n               FROM d GROUP BY d.staff_id\n               UNION ALL\n               SELECT NULL, 1, (SELECT count(*) FROM (SELECT DISTINCT conversation_id, day FROM d) x),\n                      sum(d.replies), sum(d.wait_secs)\n               FROM d\n           ), custs AS (\n               SELECT sc.staff_id, 0 AS g, count(*) AS customers,\n                      count(*) FILTER (WHERE cu.created_at >= $1) AS new_customers,\n                      count(*) FILTER (WHERE cu.created_at < $1) AS old_customers\n               FROM sc JOIN customers cu ON cu.id = sc.customer_id\n               GROUP BY sc.staff_id\n               UNION ALL\n               SELECT NULL, 1, count(*), count(*) FILTER (WHERE cu.created_at >= $1),\n                      count(*) FILTER (WHERE cu.created_at < $1)\n               FROM (SELECT DISTINCT customer_id FROM sc) u JOIN customers cu ON cu.id = u.customer_id\n           ), phones AS (\n               SELECT sc.staff_id, 0 AS g, count(DISTINCT (p.customer_id, p.phone)) AS phones\n               FROM sc JOIN customer_phones p ON p.customer_id = sc.customer_id\n                                             AND p.first_seen_at >= $1 AND p.first_seen_at < $2\n               GROUP BY sc.staff_id\n               UNION ALL\n               SELECT NULL, 1, count(DISTINCT (p.customer_id, p.phone))\n               FROM sc JOIN customer_phones p ON p.customer_id = sc.customer_id\n                                             AND p.first_seen_at >= $1 AND p.first_seen_at < $2\n           )\n           SELECT p.staff_id AS \"staff_id?\",\n                  CASE WHEN p.g = 1 THEN 'Tổng' ELSE COALESCE(st.display_name, 'Nhân viên đã xóa') END AS \"name!\",\n                  p.interactions AS \"interactions!\", COALESCE(cu.customers, 0) AS \"customers!\",\n                  COALESCE(cu.new_customers, 0) AS \"new_customers!\", COALESCE(cu.old_customers, 0) AS \"old_customers!\",\n                  COALESCE(ph.phones, 0) AS \"phones!\",\n                  CASE WHEN p.replies > 0 THEN round(p.wait_secs / p.replies)::bigint END AS \"avg_response_secs?\",\n                  COALESCE(p.replies, 0)::bigint AS \"replies!\"\n           FROM people p\n           LEFT JOIN custs cu ON cu.g = p.g AND cu.staff_id IS NOT DISTINCT FROM p.staff_id\n           LEFT JOIN phones ph ON ph.g = p.g AND ph.staff_id IS NOT DISTINCT FROM p.staff_id\n           LEFT JOIN staff st ON st.id = p.staff_id\n           ORDER BY p.g DESC, p.interactions DESC, 2, p.staff_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "staff_id?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "interactions!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "customers!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "new_customers!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "old_customers!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "phones!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "avg_response_secs?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "replies!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "f75cd01b9890d949e69daf975593b8055f8a14898786ed6d6ad36f9dbc45dda6"
+}

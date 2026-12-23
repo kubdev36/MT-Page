@@ -8,6 +8,7 @@ use database::contacts;
 use serde::Deserialize;
 
 use crate::{
+    auth::Me,
     conversations::{db_error, forbidden, not_found},
     replies::{bad_request, not_stored_yet},
     state::AppState,
@@ -23,8 +24,8 @@ struct ScopeQuery {
 }
 
 #[get("/conversations/{id}/customer")]
-async fn show(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+async fn show(state: web::Data<AppState>, me: Me, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -38,11 +39,12 @@ async fn show(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<Sc
 #[put("/conversations/{id}/customer")]
 async fn update(
     state: web::Data<AppState>,
+    me: Me,
     path: web::Path<i64>,
     q: web::Query<ScopeQuery>,
     body: web::Json<CustomerInput>,
 ) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };

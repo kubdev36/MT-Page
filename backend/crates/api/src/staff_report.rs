@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::{
     auth::Me,
-    conversations::{db_error, forbidden},
+    conversations::{forbidden, report_error},
     state::AppState,
 };
 
@@ -43,14 +43,14 @@ async fn report(state: web::Data<AppState>, me: Me, q: web::Query<ReportQuery>) 
     if let Err(message) = check_range(from, to) {
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid", "message": message }));
     }
-    let channels = match state.scope(q.channels.as_deref()) {
+    let channels = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(c) => c,
         Err(e) => return forbidden(e),
     };
     let (start, end) = (vietnam_day(from), vietnam_day(to + chrono::Duration::days(1)));
     match common::timing::pg(staff_report::report(&state.pg, &channels, start, end)).await {
         Ok(r) => HttpResponse::Ok().json(r),
-        Err(e) => db_error("staff_report.report", e),
+        Err(e) => report_error("staff_report.report", e),
     }
 }
 

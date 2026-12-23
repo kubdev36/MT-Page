@@ -8,6 +8,7 @@ import type { AssignmentStat } from "@/lib/api";
 import { api } from "@/lib/api";
 import { STAT_RANGES, percent, useAssignmentMe, usePeople } from "@/lib/assignment";
 import { avatarColor, initials } from "@/lib/format";
+import { workPages } from "@/lib/pages";
 import { qk } from "@/lib/realtime";
 import { cn } from "@/lib/utils";
 
@@ -29,7 +30,7 @@ export function StaffWatch({ onAssignee }: { onAssignee?: (filter: string) => vo
   const [from, to] = [r.from(), r.to()];
   const stats = useQuery({
     queryKey: qk.assignmentStats(from, to),
-    queryFn: () => api.assignmentStats(from, to),
+    queryFn: () => api.assignmentStats(from, to, workPages()),
     enabled: !!me?.seesStats,
     refetchInterval: REFRESH_MS,
   });

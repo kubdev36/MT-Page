@@ -16,11 +16,22 @@ pub struct Staff {
     pub role: Role,
     /// Keys of database::permission_groups::RIGHTS this account has.
     pub rights: Vec<String>,
+    /// Phân quyền page: the pages this account may work on. None = every connected page (a director, or an account
+    /// given all of them).
+    pub pages: Option<Vec<String>>,
 }
 
 impl Staff {
     pub fn can(&self, right: &str) -> bool {
         self.rights.iter().any(|r| r == right)
+    }
+
+    /// The connected pages (`connected`, in their order) this account may work on.
+    pub fn allowed_pages(&self, connected: &[String]) -> Vec<String> {
+        match &self.pages {
+            None => connected.to_vec(),
+            Some(mine) => connected.iter().filter(|c| mine.contains(c)).cloned().collect(),
+        }
     }
 }
 
@@ -190,7 +201,9 @@ pub struct Session {
 pub async fn session(pool: &PgPool, token_hash: &[u8]) -> Result<Option<Session>, sqlx::Error> {
     let row = sqlx::query!(
         r#"SELECT st.id, st.username, st.display_name, g.kind AS role, s.last_seen_at,
-                ARRAY(SELECT r."right" FROM permission_group_rights r WHERE r.group_id = g.id) AS "rights!"
+                ARRAY(SELECT r."right" FROM permission_group_rights r WHERE r.group_id = g.id) AS "rights!",
+                CASE WHEN g.kind = 'director' OR st.all_pages THEN NULL
+                     ELSE ARRAY(SELECT a.channel_id FROM staff_page_access a WHERE a.staff_id = st.id) END AS pages
          FROM staff_sessions s JOIN staff st ON st.id = s.staff_id JOIN permission_groups g ON g.id = st.group_id
          WHERE s.token_hash = $1 AND s.expires_at > now()
            AND s.last_seen_at > now() - make_interval(hours => $2) AND st.locked_at IS NULL
@@ -207,6 +220,7 @@ pub async fn session(pool: &PgPool, token_hash: &[u8]) -> Result<Option<Session>
             display_name: r.display_name,
             role: Role::parse(&r.role).unwrap_or(Role::Agent),
             rights: crate::permission_groups::rights_of(&r.role, r.rights),
+            pages: r.pages,
         },
         last_seen_at: r.last_seen_at,
     }))
@@ -349,6 +363,9 @@ pub struct StaffRow {
     pub login_hours: bool,
     pub login_from: i16,
     pub login_to: i16,
+    /// Phân quyền page: every connected page (a director always), or only `pages`.
+    pub all_pages: bool,
+    pub pages: Vec<String>,
 }
 
 pub async fn list(pool: &PgPool) -> Result<Vec<StaffRow>, sqlx::Error> {
@@ -356,7 +373,9 @@ pub async fn list(pool: &PgPool) -> Result<Vec<StaffRow>, sqlx::Error> {
         StaffRow,
         r#"SELECT st.id, st.username, st.display_name, g.kind AS role, st.group_id, g.name AS group_name, st.locked_at IS NOT NULL AS "locked!", st.last_seen_at,
                   (SELECT max(e.created_at) FROM login_events e WHERE e.staff_id = st.id AND e.result = 'ok') AS last_login_at,
-                  st.created_at, st.login_hours, st.login_from, st.login_to
+                  st.created_at, st.login_hours, st.login_from, st.login_to,
+                  st.all_pages OR g.kind = 'director' AS "all_pages!",
+                  ARRAY(SELECT a.channel_id FROM staff_page_access a WHERE a.staff_id = st.id ORDER BY a.channel_id) AS "pages!"
            FROM staff st JOIN permission_groups g ON g.id = st.group_id ORDER BY st.created_at, st.id"#
     )
     .fetch_all(pool)
@@ -425,6 +444,48 @@ pub async fn set_login_hours(
     .execute(pool)
     .await?;
     Ok(n.rows_affected() == 1)
+}
+
+/// Phân quyền page: every connected page (`all`), or only `channels` (the caller checks they are connected pages).
+/// The pages it chose to work on (Chọn các pages cần quản lý) stay; those it may no longer work on are left out of
+/// its list, so with none left it is asked to choose again. `false` = no such account.
+pub async fn set_pages(pool: &PgPool, username: &str, all: bool, channels: &[String]) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let Some(id) = sqlx::query_scalar!(
+        "UPDATE staff SET all_pages = $2 WHERE username = $1 RETURNING id",
+        username,
+        all
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(false);
+    };
+    let kept: &[String] = if all { &[] } else { channels };
+    sqlx::query!(
+        "INSERT INTO pages (channel_id, platform, name)
+         SELECT c, 'zalo_oa', c FROM UNNEST($1::text[]) AS c
+         ON CONFLICT (channel_id) DO NOTHING",
+        kept,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM staff_page_access WHERE staff_id = $1 AND NOT (channel_id = ANY($2))",
+        id,
+        kept
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO staff_page_access (staff_id, channel_id) SELECT $1, c FROM UNNEST($2::text[]) AS c ON CONFLICT DO NOTHING",
+        id,
+        kept,
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// Its sessions go with it; its login attempts stay, without the link. `false` = no such account.

@@ -27,10 +27,28 @@ export function staff(username: string, displayName: string, role: "director" | 
 export const DIRECTOR = { username: "e2e-director", displayName: "E2E Giám đốc" };
 export const AGENT = { username: "e2e-agent", displayName: "E2E Nhân viên" };
 
-/** The two accounts of the tests. Run once per file. */
-export function accounts() {
+/** The two accounts of the tests, each working on every connected page. Run once per file. */
+export async function accounts() {
   staff(DIRECTOR.username, DIRECTOR.displayName, "director");
   staff(AGENT.username, AGENT.displayName, "agent");
+  // Phân quyền page: back to every page, whatever a test left.
+  const director = await apiAs(DIRECTOR.username);
+  const access = await director.put(`/staff/${AGENT.username}`, { data: { pageAccess: { all: true } } });
+  expect(access.status(), await access.text()).toBe(204);
+  await director.dispose();
+  await worksOnEveryPage(DIRECTOR.username);
+  await worksOnEveryPage(AGENT.username);
+}
+
+/** Chọn các pages cần quản lý, done for the person: all the connected pages. */
+export async function worksOnEveryPage(username: string) {
+  const api = await apiAs(username);
+  const list = await api.get("/pages");
+  expect(list.ok(), `pages: ${list.status()}`).toBeTruthy();
+  const { pages } = (await list.json()) as { pages: { id: string }[] };
+  const chosen = await api.put("/pages/selection", { data: { channels: pages.map((p) => p.id) } });
+  expect(chosen.status(), await chosen.text()).toBe(204);
+  await api.dispose();
 }
 
 /** The API as someone signed in (cookie kept by the context). */

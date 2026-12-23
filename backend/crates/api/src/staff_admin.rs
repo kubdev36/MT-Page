@@ -1,12 +1,13 @@
 //! The staff page (Cài đặt > Nhân viên). Needs the right staff.manage (the director group always has it): 403 otherwise.
 //! `GET /staff` lists the accounts; `POST /staff` adds one (201, 409 username taken); `PUT /staff/{username}`
-//! renames, moves to another permission group, locks or unlocks, sets the login hours (204, 404, 409 on one's own role or lock);
+//! renames, moves to another permission group, locks or unlocks, sets the login hours and the pages (Phân quyền page:
+//! `pageAccess` `{"all": true}` or `{"all": false, "channels": [...]}`) (204, 404, 409 on one's own role or lock);
 //! `PUT /staff/{username}/password` sets a new password and signs that person out everywhere (204, 404);
 //! `DELETE /staff/{username}` removes the account and its sessions (204, 404, 409 on one's own).
 //! A lock or a new password reaches a session up to SESSION_CACHE_FOR late, as with the CLI.
 
 use actix_web::{HttpResponse, delete, get, post, put, web};
-use contracts::{LoginHoursDto, PermissionGroupDto, RightDto, StaffDto};
+use contracts::{LoginHoursDto, PageAccessDto, PermissionGroupDto, RightDto, StaffDto};
 use database::{
     permission_groups,
     staff::{self, AddStaff, GroupRef, Role, SetGroup},
@@ -46,6 +47,26 @@ fn refused(me: &Me) -> Option<HttpResponse> {
 
 fn invalid(message: &str) -> HttpResponse {
     HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid", "message": message }))
+}
+
+/// Phân quyền page as asked: every page, or the connected pages listed (once each, at least one).
+fn parse_page_access(p: &PageAccessDto, connected: &[String]) -> Result<(bool, Vec<String>), String> {
+    if p.all {
+        return Ok((true, Vec::new()));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for c in p.channels.iter().map(|c| c.trim()) {
+        if !connected.iter().any(|k| k == c) {
+            return Err(format!("Page '{c}' chưa được kết nối."));
+        }
+        if !out.iter().any(|o| o == c) {
+            out.push(c.to_string());
+        }
+    }
+    if out.is_empty() {
+        return Err("Hãy giao ít nhất một page, hoặc chọn Tất cả page.".into());
+    }
+    Ok((false, out))
 }
 
 fn no_account() -> HttpResponse {
@@ -107,6 +128,10 @@ async fn list(state: web::Data<AppState>, me: Me) -> HttpResponse {
                         enabled: s.login_hours,
                         from: s.login_from,
                         to: s.login_to,
+                    },
+                    page_access: PageAccessDto {
+                        all: s.all_pages,
+                        channels: s.pages,
                     },
                 })
                 .collect();
@@ -170,6 +195,7 @@ struct UpdateInput {
     group_id: Option<i64>,
     locked: Option<bool>,
     login_hours: Option<LoginHoursDto>,
+    page_access: Option<PageAccessDto>,
 }
 
 #[put("/staff/{username}")]
@@ -195,6 +221,15 @@ async fn update(
     {
         return invalid("Giờ bắt đầu và giờ kết thúc phải khác nhau.");
     }
+    let page_access = match input
+        .page_access
+        .as_ref()
+        .map(|p| parse_page_access(p, &state.cfg.mock_channels))
+        .transpose()
+    {
+        Ok(v) => v,
+        Err(message) => return invalid(&message),
+    };
     // So that there is always a director left to undo it.
     if username == me.0.username && (input.group_id.is_some() || input.locked == Some(true)) {
         return HttpResponse::Conflict().json(serde_json::json!({
@@ -219,6 +254,11 @@ async fn update(
         }
         if let Some(h) = &input.login_hours
             && !staff::set_login_hours(pg, &username, h.enabled, h.from, h.to).await?
+        {
+            return Ok(Some(false));
+        }
+        if let Some((all, channels)) = &page_access
+            && !staff::set_pages(pg, &username, *all, channels).await?
         {
             return Ok(Some(false));
         }
@@ -470,5 +510,29 @@ async fn set_right(
             group_answer(change)
         }
         Err(e) => db_error("groups.right", e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_access_is_every_page_or_some_connected_ones() {
+        let connected = vec!["oa-1".to_string(), "oa-2".to_string()];
+        let ask = |all: bool, channels: &[&str]| {
+            parse_page_access(
+                &PageAccessDto {
+                    all,
+                    channels: channels.iter().map(|c| c.to_string()).collect(),
+                },
+                &connected,
+            )
+        };
+        // Every page: the list does not matter.
+        assert_eq!(ask(true, &["oa-9"]), Ok((true, vec![])));
+        assert_eq!(ask(false, &["oa-2", " oa-2 "]), Ok((false, vec!["oa-2".to_string()])));
+        assert!(ask(false, &[]).is_err(), "at least one page");
+        assert!(ask(false, &["oa-9"]).is_err(), "only connected pages");
     }
 }
