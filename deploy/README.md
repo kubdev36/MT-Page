@@ -48,6 +48,8 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --
 
 `migrate` chạy lại trước khi API và worker mới khởi động. Muốn giữ được bản cũ để quay lại, đặt `TAG` khác nhau cho mỗi lần build (ví dụ `TAG=2026-12-21` trong `deploy/.env`). Khi cần quay lại, đặt `TAG` về bản cũ rồi `up -d` (không `--build`). Lưu ý: migration chỉ đi tới, nên quay lại bản cũ chỉ an toàn khi bản mới chưa đổi schema.
 
+**Bộ nhớ PostgreSQL**: mặc định cho máy chủ 4 GB RAM (`shared_buffers` 1GB, `effective_cache_size` 3GB). Máy lớn hơn thì đặt `PG_SHARED_BUFFERS` khoảng 1/4 RAM và `PG_EFFECTIVE_CACHE_SIZE` khoảng 3/4 RAM trong `deploy/.env`, rồi `up -d postgres` (PostgreSQL khởi động lại, mất vài giây).
+
 ## Vận hành
 
 | Việc | Lệnh (thêm `-f deploy/docker-compose.prod.yml --env-file deploy/.env` sau `docker compose`) |

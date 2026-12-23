@@ -191,3 +191,183 @@ async fn a_reply_that_failed_does_not_hide_the_one_sent_again() {
         (1, 1, Some(360))
     );
 }
+
+/// The report as it was computed before `staff_report_daily`: straight from the messages. The oracle of
+/// [`kept_up_numbers_match_counting_the_messages`]. One change: "since our last message" goes by message order
+/// (sent_at, id), not by the second, so a customer message of the same second stored before our reply is answered
+/// by it.
+const FROM_MESSAGES: &str = r#"WITH sent AS (
+        SELECT m.id, m.staff_id, m.conversation_id, m.sent_at, c.customer_id,
+               (m.sent_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS day
+        FROM messages m JOIN conversations c ON c.id = m.conversation_id
+        WHERE m.staff_id IS NOT NULL AND m.direction = 'outbound' AND m.delivery_status <> 'failed'
+          AND m.sent_at >= $1 AND m.sent_at < $2 AND c.channel_id = ANY($3)
+    ), people AS (
+        SELECT s.staff_id, GROUPING(s.staff_id) AS g,
+               count(DISTINCT (s.conversation_id, s.day)) AS interactions,
+               count(DISTINCT s.customer_id) AS customers,
+               count(DISTINCT s.customer_id) FILTER (WHERE cu.created_at >= $1) AS new_customers,
+               count(DISTINCT s.customer_id) FILTER (WHERE cu.created_at < $1) AS old_customers
+        FROM sent s JOIN customers cu ON cu.id = s.customer_id
+        GROUP BY GROUPING SETS ((s.staff_id), ())
+    ), waits AS (
+        SELECT s.staff_id, EXTRACT(EPOCH FROM s.sent_at - w.first_in)::float8 AS secs
+        FROM sent s
+        CROSS JOIN LATERAL (
+            SELECT p.direction FROM messages p
+            WHERE p.conversation_id = s.conversation_id AND (p.sent_at, p.id) < (s.sent_at, s.id)
+              AND p.delivery_status IS DISTINCT FROM 'failed'
+            ORDER BY p.sent_at DESC, p.id DESC LIMIT 1) prev
+        CROSS JOIN LATERAL (
+            SELECT min(i.sent_at) AS first_in FROM messages i
+            WHERE i.conversation_id = s.conversation_id AND i.direction = 'inbound'
+              AND (i.sent_at, i.id) < (s.sent_at, s.id)
+              AND NOT EXISTS (SELECT 1 FROM messages o
+                              WHERE o.conversation_id = s.conversation_id AND o.direction = 'outbound'
+                                AND o.delivery_status IS DISTINCT FROM 'failed'
+                                AND (o.sent_at, o.id) > (i.sent_at, i.id) AND (o.sent_at, o.id) < (s.sent_at, s.id))) w
+        WHERE prev.direction = 'inbound' AND w.first_in IS NOT NULL
+    ), answers AS (
+        SELECT staff_id, GROUPING(staff_id) AS g, round(avg(GREATEST(secs, 0)))::bigint AS avg_secs,
+               count(*) AS replies
+        FROM waits GROUP BY GROUPING SETS ((staff_id), ())
+    )
+    SELECT p.staff_id, p.interactions, p.customers, p.new_customers, p.old_customers, a.avg_secs,
+           COALESCE(a.replies, 0)
+    FROM people p LEFT JOIN answers a ON a.g = p.g AND a.staff_id IS NOT DISTINCT FROM p.staff_id
+    ORDER BY p.g DESC, p.interactions DESC, p.staff_id"#;
+
+type Row = (Option<i64>, i64, i64, i64, i64, Option<i64>, i64);
+
+/// Messages written out of order, across Vietnam days, failing and sent again afterwards: the numbers the triggers
+/// keep are those of counting the messages.
+#[tokio::test]
+#[ignore = "needs postgres"]
+async fn kept_up_numbers_match_counting_the_messages() {
+    let pool = database::testing::pool().await.expect("test database");
+    let ch = unique("ch");
+    let people = [
+        staff(&pool, "An").await,
+        staff(&pool, "Bình").await,
+        staff(&pool, "Chi").await,
+    ];
+    let mut conversations = Vec::new();
+    for _ in 0..4 {
+        conversations.push(conversation(&pool, &ch).await.0);
+    }
+    // xorshift: the same messages on every run.
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let start = Utc::now() - Duration::hours(60);
+    let mut planned = Vec::new();
+    for _ in 0..120 {
+        let conv = conversations[next(4) as usize];
+        let by = (next(2) == 0).then(|| people[next(3) as usize]);
+        // Some at the same second, so the id decides.
+        let at = start + Duration::seconds((next(3000) * 60) as i64);
+        planned.push((conv, by, at));
+    }
+    // Written in an order of their own, as webhooks and replies arrive.
+    for (conv, by, at) in &planned {
+        say(&pool, &ch, *conv, *by, *at).await;
+    }
+    let ours: Vec<i64> = sqlx::query_scalar(
+        "SELECT m.id FROM messages m JOIN conversations c ON c.id = m.conversation_id
+         WHERE c.channel_id = $1 AND m.staff_id IS NOT NULL ORDER BY m.id",
+    )
+    .bind(&ch)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    // Some fail after they were stored, some of those are sent again, one person leaves.
+    for id in &ours {
+        if next(4) == 0 {
+            sqlx::query("UPDATE messages SET delivery_status = 'failed' WHERE id = $1")
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            if next(3) == 0 {
+                sqlx::query("UPDATE messages SET delivery_status = 'sending' WHERE id = $1")
+                    .bind(id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+    sqlx::query("DELETE FROM staff WHERE id = $1")
+        .bind(people[2])
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let today = (Utc::now() + Duration::hours(7)).date_naive();
+    let (from, to) = (
+        database::assignment::vietnam_day(today - Duration::days(4)),
+        database::assignment::vietnam_day(today + Duration::days(1)),
+    );
+    let expected: Vec<Row> = sqlx::query_as(FROM_MESSAGES)
+        .bind(from)
+        .bind(to)
+        .bind(vec![ch.clone()])
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    let r = staff_report::report(&pool, std::slice::from_ref(&ch), from, to)
+        .await
+        .unwrap();
+    let got: Vec<Row> = std::iter::once(&r.total)
+        .chain(&r.rows)
+        .map(|x| {
+            (
+                x.staff_id,
+                x.interactions,
+                x.customers,
+                x.new_customers,
+                x.old_customers,
+                x.avg_response_secs,
+                x.replies,
+            )
+        })
+        .collect();
+    assert!(expected[0].6 > 5, "the test should have answers: {expected:?}");
+    assert_eq!(got, expected);
+
+    // The backfill of the migration (one pass, window functions) gives the waits the triggers kept.
+    let differ: i64 = sqlx::query_scalar(BACKFILL_DIFFERS)
+        .bind(&ch)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(differ, 0);
+}
+
+/// Counted replies of a channel whose kept wait is not what the backfill of migration 20261223000001 computes.
+const BACKFILL_DIFFERS: &str = r#"SELECT count(*) FROM messages m
+    JOIN conversations c ON c.id = m.conversation_id
+    LEFT JOIN message_reply_waits k ON k.message_id = m.id
+    LEFT JOIN (
+        SELECT id, GREATEST(EXTRACT(EPOCH FROM sent_at - first_in), 0)::float8 AS w
+        FROM (
+            SELECT id, sent_at, staff_id, direction, prev,
+                   min(sent_at) FILTER (WHERE direction = 'inbound') OVER (PARTITION BY conversation_id, run) AS first_in
+            FROM (
+                SELECT x.id, x.conversation_id, x.sent_at, x.direction, x.staff_id,
+                       lag(x.direction) OVER w AS prev,
+                       count(*) FILTER (WHERE x.direction = 'outbound')
+                           OVER (w ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS run
+                FROM messages x JOIN conversations xc ON xc.id = x.conversation_id
+                WHERE xc.channel_id = $1 AND x.delivery_status IS DISTINCT FROM 'failed'
+                WINDOW w AS (PARTITION BY x.conversation_id ORDER BY x.sent_at, x.id)
+            ) s
+        ) r
+        WHERE r.staff_id IS NOT NULL AND r.direction = 'outbound' AND r.prev = 'inbound'
+    ) b ON b.id = m.id
+    WHERE c.channel_id = $1 AND m.staff_id IS NOT NULL AND m.direction = 'outbound'
+      AND m.delivery_status <> 'failed' AND k.secs IS DISTINCT FROM b.w"#;

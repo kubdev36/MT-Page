@@ -6,10 +6,11 @@ import { useState } from "react";
 import { LabelChip } from "@/components/LabelChip";
 import { Dialog } from "@/components/settings/Dialog";
 import { Menu, MenuItem } from "@/components/settings/Menu";
-import { api, CHANNELS, HttpError, type LabelReportKind, type LabelReportRow } from "@/lib/api";
+import { api, HttpError, type LabelReportKind, type LabelReportRow } from "@/lib/api";
 import { vietnamDay } from "@/lib/assignment";
 import { addDays, chosenRows, dayHeads, reportCsv, shownDays, summary } from "@/lib/label-report";
 import { useLabels } from "@/lib/labels";
+import { pageName, workPages } from "@/lib/pages";
 import { qk } from "@/lib/realtime";
 import { fold } from "@/lib/search";
 import { cn } from "@/lib/utils";
@@ -38,7 +39,7 @@ export function LabelReport() {
   const [kind, setKind] = useState<LabelReportKind>("usage");
   const [scope, setScope] = useState<Scope>("business");
   // Vpage opens on the current month.
-  const [draft, setDraft] = useState({ from: `${vietnamDay().slice(0, 8)}01`, to: vietnamDay(), channel: CHANNELS[0], group: null as number | null });
+  const [draft, setDraft] = useState({ from: `${vietnamDay().slice(0, 8)}01`, to: vietnamDay(), channel: workPages()[0], group: null as number | null });
   const [applied, setApplied] = useState(draft);
   const [chosen, setChosen] = useState<number[]>([]);
   // "Tùy chỉnh hiển thị": the days hidden, by date, so another range keeps them hidden where it has them.
@@ -119,7 +120,7 @@ export function LabelReport() {
             <Picker
               legend="Chọn page"
               value={draft.channel}
-              options={CHANNELS.map((c) => [c, c])}
+              options={workPages().map((c) => [c, pageName(c)])}
               onChange={(channel) => setDraft({ ...draft, channel })}
             />
           ) : (

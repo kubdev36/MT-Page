@@ -60,7 +60,7 @@ async fn report(state: &AppState, me: &Me, q: &ReportQuery, of_history: bool) ->
             return HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid", "message": message }));
         }
     };
-    let channels = match state.scope(q.channels.as_deref()) {
+    let channels = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(c) => c,
         Err(e) => return forbidden(e),
     };

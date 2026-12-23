@@ -40,9 +40,15 @@ pub struct VisibilityCache(Mutex<HashMap<i64, (Instant, Arc<Visibility>)>>);
 const VISIBILITY_FOR: Duration = Duration::from_secs(3);
 
 impl AppState {
-    /// Empty = every configured channel. Unknown channel = Err (caller answers 403).
-    pub fn scope(&self, requested: Option<&str>) -> Result<Vec<String>, String> {
-        let allowed = &self.cfg.mock_channels;
+    /// The pages `staff` may work on (Phân quyền page), of the connected ones.
+    pub fn allowed_pages(&self, staff: &Staff) -> Vec<String> {
+        staff.allowed_pages(&self.cfg.mock_channels)
+    }
+
+    /// Empty = every page `staff` may work on. A page not connected, or one they may not work on = Err (caller
+    /// answers 403).
+    pub fn scope(&self, staff: &Staff, requested: Option<&str>) -> Result<Vec<String>, String> {
+        let allowed = &self.allowed_pages(staff);
         let Some(raw) = requested.filter(|s| !s.trim().is_empty()) else {
             return Ok(allowed.clone());
         };

@@ -37,7 +37,7 @@ struct MarksDto {
 
 #[get("/conversations/marks")]
 async fn list(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -56,7 +56,7 @@ async fn list(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQuery>) -> 
 
 #[put("/conversations/{id}/pin")]
 async fn pin(state: web::Data<AppState>, me: Me, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -88,7 +88,7 @@ async fn unpin(state: web::Data<AppState>, me: Me, path: web::Path<i64>) -> Http
 
 #[put("/conversations/{id}/mute")]
 async fn mute(state: web::Data<AppState>, me: Me, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };

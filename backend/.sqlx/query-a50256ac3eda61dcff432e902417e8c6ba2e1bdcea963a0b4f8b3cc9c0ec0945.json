@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO pages (channel_id, platform, name)\n         SELECT c, 'zalo_oa', c FROM UNNEST($1::text[]) AS c\n         ON CONFLICT (channel_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a50256ac3eda61dcff432e902417e8c6ba2e1bdcea963a0b4f8b3cc9c0ec0945"
+}

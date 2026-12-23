@@ -8,7 +8,7 @@ let api: APIRequestContext;
 let me: number;
 
 test.beforeAll(async () => {
-  accounts();
+  await accounts();
   api = await apiAs(DIRECTOR.username);
   const people: { items: { id: number; username: string }[] } = await (await api.get("/assignment/people")).json();
   me = people.items.find((p) => p.username === DIRECTOR.username)!.id;

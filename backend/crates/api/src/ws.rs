@@ -39,7 +39,7 @@ async fn ws(
     me: auth::Me,
 ) -> actix_web::Result<HttpResponse> {
     // Check scope BEFORE upgrading: a client must never receive another channel's messages.
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return Ok(HttpResponse::Forbidden().json(serde_json::json!({ "error": e }))),
     };

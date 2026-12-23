@@ -9,84 +9,84 @@ use sqlx::PgPool;
 pub const RIGHT: &str = "report.staff";
 
 /// Every person who wrote to a customer of `channels` in `[from, to)`, and the total. A message that could not be
-/// sent is not counted.
+/// sent is not counted. Whole Vietnam days: the range is taken from the day of `from` to the day before `to`
+/// (callers give the start of days).
 ///
 /// - Tương tác: the (conversation, Vietnam day) pairs they wrote in; several messages the same day count once.
 /// - Khách hàng: the customers of those conversations, new if created in the range.
 /// - SĐT mang về: phones of those customers first seen in the range.
 /// - Thời gian phản hồi: a message of theirs right after a customer message answers it; the wait runs from the
 ///   first customer message since our last one.
+///
+/// Read from `staff_report_daily`, which triggers keep as messages are written (migration
+/// 20261223000001_report_rollups): a year is about a million rows, not every message of the year.
 pub async fn report(
     pool: &PgPool,
     channels: &[String],
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> Result<StaffReportDto, sqlx::Error> {
+    let mut tx = crate::report_tx(pool).await?;
     let rows = sqlx::query_as!(
         StaffReportRowDto,
-        r#"WITH sent AS (
-               SELECT m.id, m.staff_id, m.conversation_id, m.sent_at, c.customer_id,
-                      (m.sent_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS day
-               FROM messages m JOIN conversations c ON c.id = m.conversation_id
-               WHERE m.staff_id IS NOT NULL AND m.direction = 'outbound' AND m.delivery_status <> 'failed'
-                 AND m.sent_at >= $1 AND m.sent_at < $2 AND c.channel_id = ANY($3)
+        r#"WITH d AS MATERIALIZED (
+               SELECT r.day, r.staff_id, r.conversation_id, c.customer_id, r.replies, r.wait_secs
+               FROM staff_report_daily r JOIN conversations c ON c.id = r.conversation_id
+               WHERE r.day >= ($1::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                 AND r.day <= (($2::timestamptz - interval '1 microsecond') AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                 AND c.channel_id = ANY($3)
+           ), sc AS MATERIALIZED (
+               SELECT DISTINCT d.staff_id, d.customer_id FROM d
            ), people AS (
-               SELECT s.staff_id, GROUPING(s.staff_id) AS g,
-                      count(DISTINCT (s.conversation_id, s.day)) AS interactions,
-                      count(DISTINCT s.customer_id) AS customers,
-                      count(DISTINCT s.customer_id) FILTER (WHERE cu.created_at >= $1) AS new_customers,
-                      count(DISTINCT s.customer_id) FILTER (WHERE cu.created_at < $1) AS old_customers
-               FROM sent s JOIN customers cu ON cu.id = s.customer_id
-               GROUP BY GROUPING SETS ((s.staff_id), ())
+               -- A row of d is one (day, person, conversation): a person's interactions are its rows.
+               SELECT d.staff_id, 0 AS g, count(*) AS interactions, sum(d.replies) AS replies,
+                      sum(d.wait_secs) AS wait_secs
+               FROM d GROUP BY d.staff_id
+               UNION ALL
+               SELECT NULL, 1, (SELECT count(*) FROM (SELECT DISTINCT conversation_id, day FROM d) x),
+                      sum(d.replies), sum(d.wait_secs)
+               FROM d
+           ), custs AS (
+               SELECT sc.staff_id, 0 AS g, count(*) AS customers,
+                      count(*) FILTER (WHERE cu.created_at >= $1) AS new_customers,
+                      count(*) FILTER (WHERE cu.created_at < $1) AS old_customers
+               FROM sc JOIN customers cu ON cu.id = sc.customer_id
+               GROUP BY sc.staff_id
+               UNION ALL
+               SELECT NULL, 1, count(*), count(*) FILTER (WHERE cu.created_at >= $1),
+                      count(*) FILTER (WHERE cu.created_at < $1)
+               FROM (SELECT DISTINCT customer_id FROM sc) u JOIN customers cu ON cu.id = u.customer_id
            ), phones AS (
-               SELECT d.staff_id, GROUPING(d.staff_id) AS g, count(DISTINCT (p.customer_id, p.phone)) AS phones
-               FROM (SELECT DISTINCT staff_id, customer_id FROM sent) d
-               JOIN customer_phones p ON p.customer_id = d.customer_id
-                                     AND p.first_seen_at >= $1 AND p.first_seen_at < $2
-               GROUP BY GROUPING SETS ((d.staff_id), ())
-           ), waits AS (
-               SELECT s.staff_id, EXTRACT(EPOCH FROM s.sent_at - w.first_in)::float8 AS secs
-               FROM sent s
-               CROSS JOIN LATERAL (
-                   SELECT p.direction FROM messages p
-                   WHERE p.conversation_id = s.conversation_id AND (p.sent_at, p.id) < (s.sent_at, s.id)
-                     AND p.delivery_status IS DISTINCT FROM 'failed'
-                   ORDER BY p.sent_at DESC, p.id DESC LIMIT 1) prev
-               CROSS JOIN LATERAL (
-                   SELECT min(i.sent_at) AS first_in FROM messages i
-                   WHERE i.conversation_id = s.conversation_id AND i.direction = 'inbound'
-                     AND (i.sent_at, i.id) < (s.sent_at, s.id)
-                     AND i.sent_at >= COALESCE((SELECT max(o.sent_at) FROM messages o
-                                                WHERE o.conversation_id = s.conversation_id
-                                                  AND o.direction = 'outbound'
-                                                  AND o.delivery_status IS DISTINCT FROM 'failed'
-                                                  AND (o.sent_at, o.id) < (s.sent_at, s.id)), '-infinity')) w
-               WHERE prev.direction = 'inbound' AND w.first_in IS NOT NULL
-           ), answers AS (
-               SELECT staff_id, GROUPING(staff_id) AS g, round(avg(GREATEST(secs, 0)))::bigint AS avg_secs,
-                      count(*) AS replies
-               FROM waits
-               GROUP BY GROUPING SETS ((staff_id), ())
+               SELECT sc.staff_id, 0 AS g, count(DISTINCT (p.customer_id, p.phone)) AS phones
+               FROM sc JOIN customer_phones p ON p.customer_id = sc.customer_id
+                                             AND p.first_seen_at >= $1 AND p.first_seen_at < $2
+               GROUP BY sc.staff_id
+               UNION ALL
+               SELECT NULL, 1, count(DISTINCT (p.customer_id, p.phone))
+               FROM sc JOIN customer_phones p ON p.customer_id = sc.customer_id
+                                             AND p.first_seen_at >= $1 AND p.first_seen_at < $2
            )
            SELECT p.staff_id AS "staff_id?",
                   CASE WHEN p.g = 1 THEN 'Tổng' ELSE COALESCE(st.display_name, 'Nhân viên đã xóa') END AS "name!",
-                  p.interactions AS "interactions!", p.customers AS "customers!",
-                  p.new_customers AS "new_customers!", p.old_customers AS "old_customers!",
-                  COALESCE(ph.phones, 0) AS "phones!", a.avg_secs AS "avg_response_secs?",
-                  COALESCE(a.replies, 0) AS "replies!"
+                  p.interactions AS "interactions!", COALESCE(cu.customers, 0) AS "customers!",
+                  COALESCE(cu.new_customers, 0) AS "new_customers!", COALESCE(cu.old_customers, 0) AS "old_customers!",
+                  COALESCE(ph.phones, 0) AS "phones!",
+                  CASE WHEN p.replies > 0 THEN round(p.wait_secs / p.replies)::bigint END AS "avg_response_secs?",
+                  COALESCE(p.replies, 0)::bigint AS "replies!"
            FROM people p
+           LEFT JOIN custs cu ON cu.g = p.g AND cu.staff_id IS NOT DISTINCT FROM p.staff_id
            LEFT JOIN phones ph ON ph.g = p.g AND ph.staff_id IS NOT DISTINCT FROM p.staff_id
-           LEFT JOIN answers a ON a.g = p.g AND a.staff_id IS NOT DISTINCT FROM p.staff_id
            LEFT JOIN staff st ON st.id = p.staff_id
            ORDER BY p.g DESC, p.interactions DESC, 2, p.staff_id"#,
         from,
         to,
         channels,
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
     let mut rows = rows.into_iter();
-    // GROUPING SETS give the total even of nothing; it comes first.
+    // The total row is there even of nothing; it comes first.
     let total = rows.next().unwrap_or_else(empty_total);
     Ok(StaffReportDto {
         total,

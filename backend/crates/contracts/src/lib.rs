@@ -831,6 +831,17 @@ pub struct StaffDto {
     pub last_login_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub login_hours: LoginHoursDto,
+    /// Phân quyền page. A director always has every page.
+    pub page_access: PageAccessDto,
+}
+
+/// Phân quyền page: every connected page, those connected later too (`all`), or only `channels`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PageAccessDto {
+    pub all: bool,
+    #[serde(default)]
+    pub channels: Vec<String>,
 }
 
 /// A row of Cài đặt > Nhân viên > Nhóm quyền.
@@ -1609,4 +1620,26 @@ mod tests {
             }
         );
     }
+}
+
+/// A page MTMPage is connected to (a channel: a Zalo OA, later a person's Zalo or a Facebook page), as the person
+/// sees it in "Chọn các pages cần quản lý".
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PageDto {
+    /// The channel id, as conversations and messages carry it.
+    pub id: String,
+    /// zalo_oa | zalo_personal | facebook.
+    pub platform: String,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    /// Among the pages this person chose to work on.
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PagesDto {
+    /// Every connected page, by name. None selected: the person has not chosen yet.
+    pub pages: Vec<PageDto>,
 }

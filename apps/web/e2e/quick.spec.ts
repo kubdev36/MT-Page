@@ -22,7 +22,7 @@ let group: { id: number; made: boolean };
 let messageId: number;
 
 test.beforeAll(async () => {
-  accounts();
+  await accounts();
   api = await apiAs(DIRECTOR.username);
   group = await groupOfChannel(api, "quick-message-groups", run);
   const res = await api.post(`/quick-message-groups/${group.id}/messages`, {

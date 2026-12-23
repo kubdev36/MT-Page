@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO staff_page_access (staff_id, channel_id) SELECT $1, c FROM UNNEST($2::text[]) AS c ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "52035ce7805664c8d2edcab4a531c9afc6658fe55f979447dc462c9686feec83"
+}

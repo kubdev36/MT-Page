@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   type AssignmentMe,
   api,
-  CHANNELS,
   type ConversationDto,
   type MessageDto,
   needsAttention,
@@ -15,6 +14,7 @@ import {
   wsUrl,
 } from "./api";
 import { noteLabels } from "./labels";
+import { workPages } from "./pages";
 import { change, replayAfterFetch } from "./replay";
 import { sharedItems } from "./shared";
 import {
@@ -56,6 +56,8 @@ export const qk = {
   labelCounts: ["label-counts"] as const,
   /** api.marks: the person's pins and mutes. */
   marks: ["marks"] as const,
+  /** api.pages: the connected pages and the chosen ones. */
+  pages: ["pages"] as const,
   quickGroups: ["quick-groups"] as const,
   /** Pages of conversations with one of these labels, or of one owner, see api.conversations. */
   byLabel: ["by-label"] as const,
@@ -169,7 +171,7 @@ export function useRealtime(onInbound: (message: MessageDto) => void) {
     const connect = () => {
       setStatus(attempt.current === 0 ? "connecting" : "reconnecting");
       ws = new WebSocket(
-        `${wsUrl()}?channels=${encodeURIComponent(CHANNELS.join(","))}`,
+        `${wsUrl()}?channels=${encodeURIComponent(workPages().join(","))}`,
       );
       ws.onopen = () => {
         // Every time, the first too: what was published before the socket was open (while down, between two

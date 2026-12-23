@@ -21,7 +21,7 @@ let group: { id: number; made: boolean };
 let labelId: number;
 
 test.beforeAll(async () => {
-  accounts();
+  await accounts();
   api = await apiAs(DIRECTOR.username);
   group = await groupOfChannel(api, "label-groups", run);
   const res = await api.post(`/label-groups/${group.id}/labels`, {

@@ -6,6 +6,9 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: mtmpage_poc_pg
+    # Parallel queries share memory through /dev/shm, 64 MB in a container by default: a report counting in
+    # 64 MB of work_mem failed with "could not resize shared memory segment … No space left on device".
+    shm_size: 1g
     environment:
       POSTGRES_USER: poc
       POSTGRES_PASSWORD: poc

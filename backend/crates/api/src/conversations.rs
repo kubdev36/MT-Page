@@ -27,7 +27,7 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
 /// Inbox header counter. The list is paged, so the client cannot count it from what it has loaded.
 #[get("/conversations/unread-count")]
 async fn unread_count(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -44,7 +44,7 @@ async fn unread_count(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQue
 /// "Lọc hội thoại theo nhãn": how many conversations the person sees have each label.
 #[get("/conversations/label-counts")]
 async fn labels_count(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -63,7 +63,7 @@ async fn labels_count(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQue
 /// Conversations with a reply that did not reach the customer, wherever they are in the paged list.
 #[get("/conversations/undelivered")]
 async fn undelivered(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -95,7 +95,7 @@ struct SearchQuery {
 /// Stored messages only: one that is still pending is found a moment later.
 #[get("/conversations/search")]
 async fn search(state: web::Data<AppState>, me: Me, q: web::Query<SearchQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -186,7 +186,7 @@ fn assignee_filter(raw: Option<&str>, me: i64) -> Result<AssigneeFilter, ()> {
 
 #[get("/conversations")]
 async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -295,8 +295,13 @@ async fn conversations(state: web::Data<AppState>, me: Me, q: web::Query<ListQue
 }
 
 #[get("/conversations/{id}/messages")]
-async fn messages(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<HistoryQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+async fn messages(
+    state: web::Data<AppState>,
+    me: Me,
+    path: web::Path<i64>,
+    q: web::Query<HistoryQuery>,
+) -> HttpResponse {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -349,8 +354,13 @@ struct SearchInQuery {
 
 /// "Tìm tin nhắn": the messages of one conversation that hold the text, newest first (at most 50).
 #[get("/conversations/{id}/search")]
-async fn search_in(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<SearchInQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+async fn search_in(
+    state: web::Data<AppState>,
+    me: Me,
+    path: web::Path<i64>,
+    q: web::Query<SearchInQuery>,
+) -> HttpResponse {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -373,8 +383,8 @@ async fn search_in(state: web::Data<AppState>, path: web::Path<i64>, q: web::Que
 }
 
 #[get("/conversations/{id}/shared")]
-async fn shared(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<HistoryQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+async fn shared(state: web::Data<AppState>, me: Me, path: web::Path<i64>, q: web::Query<HistoryQuery>) -> HttpResponse {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -397,8 +407,8 @@ async fn shared(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<
 }
 
 #[post("/conversations/{id}/read")]
-async fn read(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+async fn read(state: web::Data<AppState>, me: Me, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -415,6 +425,19 @@ pub(crate) fn forbidden(error: String) -> HttpResponse {
 
 pub(crate) fn not_found() -> HttpResponse {
     HttpResponse::NotFound().json(serde_json::json!({ "error": "conversation not found in your scope" }))
+}
+
+/// [`db_error`], but a report cut by its time limit ([`database::report_tx`]) says so: 503, not retryable as is.
+pub(crate) fn report_error(stage: &'static str, e: sqlx::Error) -> HttpResponse {
+    if database::errors::is_timeout(&e) {
+        tracing::warn!(stage, "report over its time limit");
+        return HttpResponse::ServiceUnavailable().json(serde_json::json!({
+            "error": "report too slow",
+            "retryable": false,
+            "message": "Báo cáo chạy quá lâu. Hãy chọn khoảng thời gian ngắn hơn hoặc ít page hơn."
+        }));
+    }
+    db_error(stage, e)
 }
 
 pub(crate) fn db_error(stage: &'static str, e: sqlx::Error) -> HttpResponse {

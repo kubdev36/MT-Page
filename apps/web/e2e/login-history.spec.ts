@@ -6,8 +6,8 @@ import { accounts, AGENT, API, DIRECTOR, signIn, staff } from "./helpers";
 // Its own account for the wrong password: wrong passwords of the shared accounts would count towards their lock-out.
 const WRONG = { username: "e2e-wrong-pass", displayName: "E2E Sai mật khẩu" };
 
-test.beforeAll(() => {
-  accounts();
+test.beforeAll(async () => {
+  await accounts();
   staff(WRONG.username, WRONG.displayName);
 });
 

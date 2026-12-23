@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT st.id, st.username, st.display_name, g.kind AS role, s.last_seen_at,\n                ARRAY(SELECT r.\"right\" FROM permission_group_rights r WHERE r.group_id = g.id) AS \"rights!\"\n         FROM staff_sessions s JOIN staff st ON st.id = s.staff_id JOIN permission_groups g ON g.id = st.group_id\n         WHERE s.token_hash = $1 AND s.expires_at > now()\n           AND s.last_seen_at > now() - make_interval(hours => $2) AND st.locked_at IS NULL\n           AND staff_in_hours(g.kind, st.login_hours, st.login_from, st.login_to)",
+  "query": "SELECT st.id, st.username, st.display_name, g.kind AS role, s.last_seen_at,\n                ARRAY(SELECT r.\"right\" FROM permission_group_rights r WHERE r.group_id = g.id) AS \"rights!\",\n                CASE WHEN g.kind = 'director' OR st.all_pages THEN NULL\n                     ELSE ARRAY(SELECT a.channel_id FROM staff_page_access a WHERE a.staff_id = st.id) END AS pages\n         FROM staff_sessions s JOIN staff st ON st.id = s.staff_id JOIN permission_groups g ON g.id = st.group_id\n         WHERE s.token_hash = $1 AND s.expires_at > now()\n           AND s.last_seen_at > now() - make_interval(hours => $2) AND st.locked_at IS NULL\n           AND staff_in_hours(g.kind, st.login_hours, st.login_from, st.login_to)",
   "describe": {
     "columns": [
       {
@@ -63,6 +63,12 @@
         "name": "rights!",
         "type_info": "TextArray",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "pages",
+        "type_info": "TextArray",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -77,8 +83,9 @@
       false,
       false,
       false,
+      null,
       null
     ]
   },
-  "hash": "7a72eef6f3f6f33b3cb5974a362a985077d63900314a53d0605a9b10d1fec2b8"
+  "hash": "b22c3a53ff92bcb8f88f46ae57f5ba92259a56e20ec5d8a2a23b225fd57c0bcb"
 }

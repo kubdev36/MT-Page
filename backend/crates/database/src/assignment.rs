@@ -1184,22 +1184,21 @@ pub async fn stats(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> Result<AssignmentStatsDto, sqlx::Error> {
+    let mut tx = crate::report_tx(pool).await?;
     let all = scope.channels.is_none();
     let channels = scope.channels.clone().unwrap_or_default();
     let staff = sqlx::query_as!(
         AssignmentStatDto,
         r#"WITH given AS (
                SELECT DISTINCT ON (e.conversation_id, e.to_staff) e.conversation_id, e.to_staff AS who, e.at,
-                      e.from_staff AS came_from
+                      e.from_staff AS came_from, c.first_inbound_at
                FROM assignment_events e JOIN conversations c ON c.id = e.conversation_id
                WHERE e.to_staff IS NOT NULL AND e.at >= $1 AND e.at < $2 AND ($3 OR c.channel_id = ANY($4))
                ORDER BY e.conversation_id, e.to_staff, e.at, e.id
            ), got AS (
                SELECT g.who,
                       count(*) AS assigned,
-                      count(*) FILTER (WHERE (SELECT min(m.sent_at) FROM messages m
-                                              WHERE m.conversation_id = g.conversation_id AND m.direction = 'inbound') >= $1)
-                          AS new_customers,
+                      count(*) FILTER (WHERE g.first_inbound_at >= $1) AS new_customers,
                       count(*) FILTER (WHERE g.came_from IS NOT NULL AND g.came_from <> g.who) AS from_others,
                       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = g.conversation_id
                                                      AND m.staff_id = g.who AND m.sent_at >= g.at)) AS handled
@@ -1216,9 +1215,10 @@ pub async fn stats(
                GROUP BY e.from_staff
            ), held AS (
                SELECT c.assignee_id AS who, count(*) AS holding,
-                      count(*) FILTER (WHERE lm.direction = 'inbound' AND c.unread_count = 0) AS processing,
+                      count(*) FILTER (WHERE c.last_message_direction = 'inbound' AND c.unread_count = 0)
+                          AS processing,
                       count(*) FILTER (WHERE c.unread_count > 0) AS unhandled
-               FROM conversations c LEFT JOIN messages lm ON lm.id = c.last_message_id
+               FROM conversations c
                WHERE c.assignee_id IS NOT NULL AND ($3 OR c.channel_id = ANY($4))
                GROUP BY c.assignee_id
            )
@@ -1241,22 +1241,20 @@ pub async fn stats(
         &channels,
         &scope.staff,
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let teams = sqlx::query_as!(
         AssignmentStatDto,
         r#"WITH given AS (
                SELECT DISTINCT ON (e.conversation_id, e.to_team) e.conversation_id, e.to_team AS who, e.at,
-                      e.from_team AS came_from
+                      e.from_team AS came_from, c.first_inbound_at
                FROM assignment_events e JOIN conversations c ON c.id = e.conversation_id
                WHERE e.to_team IS NOT NULL AND e.at >= $1 AND e.at < $2 AND ($3 OR c.channel_id = ANY($4))
                ORDER BY e.conversation_id, e.to_team, e.at, e.id
            ), got AS (
                SELECT g.who,
                       count(*) AS assigned,
-                      count(*) FILTER (WHERE (SELECT min(m.sent_at) FROM messages m
-                                              WHERE m.conversation_id = g.conversation_id AND m.direction = 'inbound') >= $1)
-                          AS new_customers,
+                      count(*) FILTER (WHERE g.first_inbound_at >= $1) AS new_customers,
                       count(*) FILTER (WHERE g.came_from IS NOT NULL AND g.came_from <> g.who) AS from_others,
                       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = g.conversation_id
                                                      AND m.staff_id IS NOT NULL AND m.sent_at >= g.at)) AS handled
@@ -1273,9 +1271,10 @@ pub async fn stats(
                GROUP BY e.from_team
            ), held AS (
                SELECT c.team_id AS who, count(*) AS holding,
-                      count(*) FILTER (WHERE lm.direction = 'inbound' AND c.unread_count = 0) AS processing,
+                      count(*) FILTER (WHERE c.last_message_direction = 'inbound' AND c.unread_count = 0)
+                          AS processing,
                       count(*) FILTER (WHERE c.unread_count > 0) AS unhandled
-               FROM conversations c LEFT JOIN messages lm ON lm.id = c.last_message_id
+               FROM conversations c
                WHERE c.team_id IS NOT NULL AND ($3 OR c.channel_id = ANY($4))
                GROUP BY c.team_id
            )
@@ -1298,23 +1297,22 @@ pub async fn stats(
         &channels,
         &scope.teams,
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let customers = sqlx::query!(
-        r#"SELECT count(*) FILTER (WHERE f.first >= $1) AS "new!", count(*) FILTER (WHERE f.first < $1) AS "old!"
-           FROM (SELECT DISTINCT e.conversation_id
+        r#"SELECT count(*) FILTER (WHERE d.first >= $1) AS "new!", count(*) FILTER (WHERE d.first < $1) AS "old!"
+           FROM (SELECT DISTINCT e.conversation_id, c.first_inbound_at AS first
                  FROM assignment_events e JOIN conversations c ON c.id = e.conversation_id
                  WHERE (e.to_staff IS NOT NULL OR e.to_team IS NOT NULL) AND e.at >= $1 AND e.at < $2
-                   AND ($3 OR c.channel_id = ANY($4))) d
-           CROSS JOIN LATERAL (SELECT min(m.sent_at) AS first FROM messages m
-                               WHERE m.conversation_id = d.conversation_id AND m.direction = 'inbound') f"#,
+                   AND ($3 OR c.channel_id = ANY($4))) d"#,
         from,
         to,
         all,
         &channels,
     )
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(AssignmentStatsDto {
         from,
         to,

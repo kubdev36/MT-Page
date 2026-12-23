@@ -15,9 +15,10 @@ import { openDrafts } from "@/lib/drafts";
 import { useMe } from "@/lib/me";
 import { matchesAssignees } from "@/lib/assignee-filter";
 import { useAssignmentMe, usePresence } from "@/lib/assignment";
-import { api, CHANNELS, type ConversationDto, convKey, type MessageDto, needsAttention, sortConversations } from "@/lib/api";
+import { api, type ConversationDto, convKey, type MessageDto, needsAttention, sortConversations } from "@/lib/api";
 import { type LabelFilter, type LabelMatch, matchesLabels, useLabels, withLabels } from "@/lib/labels";
 import { useMarks } from "@/lib/marks";
+import { workPages } from "@/lib/pages";
 import { applyRead, flattenConversations, LOST_EVENT, qk, resync, useRealtime } from "@/lib/realtime";
 import { useUnsaved } from "@/lib/replies";
 
@@ -160,7 +161,7 @@ export default function InboxPage() {
       <TopNav
         page="/"
         unread={unreadConversations}
-        channels={CHANNELS}
+        channels={workPages()}
         channel={channel}
         onChannel={setChannel}
         status={status}

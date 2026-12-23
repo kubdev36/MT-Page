@@ -2,6 +2,10 @@
 
 // With its extension: the unit tests load this file in Node, which does not guess one.
 import { loginUrl } from "./next-path.ts";
+import { type PageDto, workPages } from "./pages.ts";
+import type { PageAccess } from "./page-access.ts";
+
+export type { PageAccess };
 
 export type MessageDto = {
   messageKey: string; // "<channelId>:<externalMessageId>" — stable identity, used to upsert
@@ -278,9 +282,6 @@ export type RealtimeEvent =
   | { type: "appointments.changed"; eventId: string; staff: number[] }
   | { type: "resync"; reason: string };
 
-export const CHANNELS = (
-  process.env.NEXT_PUBLIC_CHANNELS ?? "oa-test-001,oa-test-002,oa-test-003"
-).split(",");
 /**
  * The API on port 3001 of the host the page came from: the login cookie is sent with the socket only when the
  * host names match (ports do not count for cookies). NEXT_PUBLIC_WS_URL changes it: a whole URL, or a path like
@@ -346,7 +347,8 @@ const withBody = (method: "POST" | "PUT", body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-const scope = () => `channels=${encodeURIComponent(CHANNELS.join(","))}`;
+/** The pages the person works on (lib/pages). */
+const scope = () => `channels=${encodeURIComponent(workPages().join(","))}`;
 
 /** "director": Giám đốc doanh nghiệp, "agent": Nhân viên trực page. */
 export type Role = "director" | "agent";
@@ -373,7 +375,10 @@ export type StaffMember = {
   lastLoginAt: string | null;
   createdAt: string;
   loginHours: LoginHours;
+  /** Phân quyền page. A director always has every page. */
+  pageAccess: PageAccess;
 };
+
 
 /** Minutes after midnight, Vietnam time; from > to wraps past midnight. Never applies to a director. */
 export type LoginHours = { enabled: boolean; from: number; to: number };
@@ -383,6 +388,7 @@ export type StaffChange = {
   groupId?: number;
   locked?: boolean;
   loginHours?: LoginHours;
+  pageAccess?: PageAccess;
 };
 
 /** Cài đặt > Nhân viên > Nhóm quyền. "director" and "agent" are the two built-in groups, which cannot be changed. */
@@ -626,6 +632,10 @@ export const api = {
       `/login-history?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&offset=${offset}&limit=${limit}` +
         (kind ? `&kind=${kind}` : ""),
     ),
+  /** Chọn các pages cần quản lý: the connected pages and the ones the person chose. */
+  pages: () => http<{ pages: PageDto[] }>("/pages"),
+  /** The pages the person works on from now on (at least one). */
+  selectPages: (channels: string[]) => http<void>("/pages/selection", withBody("PUT", { channels })),
   /** Days "YYYY-MM-DD", Vietnam time, both included, a year at most. `channels` absent: every page. */
   staffReport: (from: string, to: string, channels?: string[]) =>
     http<StaffReport>(

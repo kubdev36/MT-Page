@@ -21,7 +21,7 @@ let saved: { settings: Record<string, unknown>; configs: unknown[] };
 let ids: Record<string, number>;
 
 test.beforeAll(async () => {
-  accounts();
+  await accounts();
   director = await apiAs(DIRECTOR.username);
   const res = await director.get("/assignment");
   expect(res.ok()).toBeTruthy();

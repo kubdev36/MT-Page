@@ -5,9 +5,10 @@ import { ChevronDown, CircleHelp, Download, Save, Search } from "lucide-react";
 import { useState } from "react";
 import { Dialog } from "@/components/settings/Dialog";
 import { Menu, MenuItem } from "@/components/settings/Menu";
-import { api, CHANNELS, HttpError, type StaffReportRow } from "@/lib/api";
+import { api, HttpError, type StaffReportRow } from "@/lib/api";
 import { useAssignmentMe, vietnamDay } from "@/lib/assignment";
 import { avatarColor, initials } from "@/lib/format";
+import { workPages } from "@/lib/pages";
 import { qk } from "@/lib/realtime";
 import { fold } from "@/lib/search";
 import {
@@ -54,15 +55,15 @@ export function StaffReport() {
   const me = useAssignmentMe();
   const [tab, setTab] = useState<Tab>("interactions");
   // Vpage opens on the current month.
-  const [draft, setDraft] = useState({ from: `${vietnamDay().slice(0, 8)}01`, to: vietnamDay(), channels: CHANNELS });
+  const [draft, setDraft] = useState({ from: `${vietnamDay().slice(0, 8)}01`, to: vietnamDay(), channels: workPages() });
   const [applied, setApplied] = useState(draft);
   const [who, setWho] = useState<"staff" | "teams">("staff");
   const [hidden, setHidden] = useState<Record<Tab, string[]>>({ interactions: [], assignment: [] });
   const [choosing, setChoosing] = useState(false);
 
-  const all = applied.channels.length === CHANNELS.length;
-  const picked = all ? undefined : applied.channels;
-  const key = all ? "" : applied.channels.join(",");
+  // Always the pages asked for: without them the server counts every connected page, not only the chosen ones.
+  const picked = applied.channels;
+  const key = applied.channels.join(",");
   const report = useQuery({
     queryKey: qk.staffReport(applied.from, applied.to, key),
     queryFn: () => api.staffReport(applied.from, applied.to, picked),

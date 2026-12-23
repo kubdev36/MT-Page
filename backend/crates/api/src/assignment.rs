@@ -342,6 +342,12 @@ async fn stats(state: web::Data<AppState>, me: Me, q: web::Query<StatsQuery>) ->
         Ok(None) => return no_right("Chỉ Trưởng nhóm và người được chia hội thoại mới xem được số liệu này."),
         Err(e) => return db_error("assignment.stats", e),
     };
+    // Phân quyền page: never a page the person may not work on.
+    let allowed = state.allowed_pages(&me.0);
+    scope.channels = Some(match scope.channels {
+        None => allowed,
+        Some(seen) => seen.into_iter().filter(|c| allowed.contains(c)).collect(),
+    });
     if let Some(picked) = q.channels.as_deref() {
         // Only pages the person may see stay.
         let picked: Vec<String> = picked
@@ -361,6 +367,6 @@ async fn stats(state: web::Data<AppState>, me: Me, q: web::Query<StatsQuery>) ->
     );
     match assignment::stats(&state.pg, &scope, start, end).await {
         Ok(stats) => HttpResponse::Ok().json(stats),
-        Err(e) => db_error("assignment.stats", e),
+        Err(e) => crate::conversations::report_error("assignment.stats", e),
     }
 }

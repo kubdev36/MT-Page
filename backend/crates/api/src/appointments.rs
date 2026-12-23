@@ -100,7 +100,7 @@ fn clean(mut input: AppointmentInput, now: DateTime<Utc>, new_time: bool) -> Res
 
 #[get("/appointments/waiting")]
 async fn waiting(state: web::Data<AppState>, q: web::Query<ScopeQuery>, me: Me) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -113,7 +113,7 @@ async fn waiting(state: web::Data<AppState>, q: web::Query<ScopeQuery>, me: Me) 
 /// The conversations with an appointment not finished: the soonest, for the ⏰ in the conversation list.
 #[get("/appointments/open")]
 async fn open(state: web::Data<AppState>, q: web::Query<ScopeQuery>, me: Me) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -129,7 +129,7 @@ async fn open(state: web::Data<AppState>, q: web::Query<ScopeQuery>, me: Me) -> 
 
 #[get("/appointments")]
 async fn mine(state: web::Data<AppState>, q: web::Query<MineQuery>, me: Me) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -147,8 +147,13 @@ async fn mine(state: web::Data<AppState>, q: web::Query<MineQuery>, me: Me) -> H
 }
 
 #[get("/conversations/{id}/appointments")]
-async fn of_conversation(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<ScopeQuery>) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+async fn of_conversation(
+    state: web::Data<AppState>,
+    me: Me,
+    path: web::Path<i64>,
+    q: web::Query<ScopeQuery>,
+) -> HttpResponse {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -173,7 +178,7 @@ async fn create(
     body: web::Json<AppointmentInput>,
     me: Me,
 ) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -211,7 +216,7 @@ async fn update(
     body: web::Json<AppointmentInput>,
     me: Me,
 ) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };
@@ -255,7 +260,7 @@ async fn cancel(state: web::Data<AppState>, path: web::Path<i64>, q: web::Query<
 }
 
 async fn finish(state: &AppState, id: i64, q: &ScopeQuery, as_done: bool, me: &Me) -> HttpResponse {
-    let scope = match state.scope(q.channels.as_deref()) {
+    let scope = match state.scope(&me.0, q.channels.as_deref()) {
         Ok(s) => s,
         Err(e) => return forbidden(e),
     };

@@ -14,7 +14,7 @@ let saved: Setup;
 let agentId: number;
 
 test.beforeAll(async () => {
-  accounts();
+  await accounts();
   director = await apiAs(DIRECTOR.username);
   saved = await (await director.get("/assignment")).json();
   const people: { items: { id: number; username: string }[] } = await (await director.get("/assignment/people")).json();

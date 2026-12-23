@@ -14,7 +14,6 @@ import {
 import { useState } from "react";
 import {
   api,
-  CHANNELS,
   HttpError,
   type Label,
   type LabelGroup,
@@ -22,6 +21,7 @@ import {
 } from "@/lib/api";
 import { fullTime } from "@/lib/format";
 import { shortcutText, useLabels } from "@/lib/labels";
+import { allPages, pageName } from "@/lib/pages";
 import { qk } from "@/lib/realtime";
 import { fold } from "@/lib/search";
 import { cn } from "@/lib/utils";
@@ -189,7 +189,7 @@ export function LabelSettings() {
                     }
                   >
                     {() =>
-                      CHANNELS.map((ch) => {
+                      allPages().map((ch) => {
                         const other = groups.find(
                           (g) => g.id !== group.id && g.channels.includes(ch),
                         );
@@ -220,7 +220,7 @@ export function LabelSettings() {
                                 )
                               }
                             />
-                            {ch}
+                            {pageName(ch)}
                             {other && (
                               <span className="text-xs">
                                 (đang dùng nhóm {other.name})

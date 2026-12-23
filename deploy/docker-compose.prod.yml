@@ -37,6 +37,20 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    # The image's defaults (128 MB of cache) are for a laptop. About a quarter of the server's memory for
+    # shared_buffers, three quarters for effective_cache_size (deploy/.env). shm_size: parallel queries and VACUUM
+    # share memory through /dev/shm, 64 MB in a container by default ("No space left on device").
+    shm_size: 1g
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-1GB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-3GB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-16MB}
+      - -c
+      - maintenance_work_mem=256MB
     environment:
       POSTGRES_USER: mtm
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -155,7 +169,6 @@ services:
       args:
         MTM_API_URL: http://api:3001
         NEXT_PUBLIC_WS_URL: /ws
-        NEXT_PUBLIC_CHANNELS: ${CHANNELS}
         STICKERS: ${STICKERS:-true}
     restart: unless-stopped
     init: true
