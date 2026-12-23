@@ -67,6 +67,8 @@ export const qk = {
   /** Theo dõi nhân viên / Báo cáo > Chia hội thoại over [from, to]. */
   assignmentStats: (from: string, to: string, channels = "") => ["assignment-stats", from, to, channels] as const,
   labelReport: (kind: string, from: string, to: string, channels = "", group = "") => ["label-report", kind, from, to, channels, group] as const,
+  staffReport: (from: string, to: string, channels = "") => ["staff-report", from, to, channels] as const,
+  loginHistory: (from: string, to: string, kind: string, offset: number) => ["login-history", from, to, kind, offset] as const,
 };
 
 /** Sent on window when the open conversation went to someone else and is no longer seen. Detail: its id. */

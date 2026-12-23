@@ -39,7 +39,7 @@ const LATER: [LucideIcon, string][] = [
   [MapPin, "Google Maps"],
 ];
 const STAFF: [LucideIcon, string, string?][] = [
-  [ChartColumn, "Báo cáo nhân viên"],
+  [ChartColumn, "Báo cáo nhân viên", "/reports/staff"],
   [Contact, "Thời gian hoạt động"],
   [TrendingUp, "Lịch sử nhận / chuyển hội thoại", "/reports/assignment"],
 ];

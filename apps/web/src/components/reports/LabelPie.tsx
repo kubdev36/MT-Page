@@ -12,12 +12,12 @@ const OTHER_COLOR = "#cbd5e1";
 /** A percentage is written beside a slice from this share up; the legend has every one. */
 const LABELLED = 0.025;
 
-/** The slices of `items`, most first: the first MAX_SLICES, then "Khác" for the rest. Empty ones are left out. */
-export function slicesOf(items: Slice[]): Slice[] {
+/** The slices of `items`, most first: the first `max`, then "Khác" for the rest ("Khác (3 {unit})"). Empty ones are left out. */
+export function slicesOf(items: Slice[], unit = "nhãn", max = MAX_SLICES): Slice[] {
   const used = items.filter((s) => s.value > 0).sort((a, b) => b.value - a.value);
-  if (used.length <= MAX_SLICES + 1) return used;
-  const rest = used.slice(MAX_SLICES).reduce((n, s) => n + s.value, 0);
-  return [...used.slice(0, MAX_SLICES), { key: "other", name: `Khác (${used.length - MAX_SLICES} nhãn)`, value: rest, color: OTHER_COLOR }];
+  if (used.length <= max + 1) return used;
+  const rest = used.slice(max).reduce((n, s) => n + s.value, 0);
+  return [...used.slice(0, max), { key: "other", name: `Khác (${used.length - max} ${unit})`, value: rest, color: OTHER_COLOR }];
 }
 
 const percent = new Intl.NumberFormat("vi-VN", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -53,7 +53,7 @@ function laidOut(slices: Slice[], total: number) {
  * "Biểu đồ sử dụng nhãn hội thoại", like Vpage's: a pie with the share of the larger slices written beside them,
  * the legend on the right with each share. Hovering a slice or its legend row tells its number.
  */
-export function LabelPie({ slices, title }: { slices: Slice[]; title: string }) {
+export function LabelPie({ slices, title, empty = "Không có nhãn nào trong khoảng thời gian này." }: { slices: Slice[]; title: string; empty?: string }) {
   const [hover, setHover] = useState<string | null>(null);
   const total = slices.reduce((n, s) => n + s.value, 0);
   const drawn = laidOut(slices, total);
@@ -64,7 +64,7 @@ export function LabelPie({ slices, title }: { slices: Slice[]; title: string }) 
       <figure className="flex flex-1 flex-col items-center">
         <figcaption className="text-base font-semibold text-zinc-800">{title}</figcaption>
         {total === 0 ? (
-          <p className="flex h-60 items-center text-slate-500">Không có nhãn nào trong khoảng thời gian này.</p>
+          <p className="flex h-60 items-center text-slate-500">{empty}</p>
         ) : (
           <div className="relative">
             <svg viewBox={`0 0 ${SIZE} ${SIZE * 0.72}`} width={SIZE} height={SIZE * 0.72} role="img" aria-label={title}>

@@ -377,17 +377,19 @@ async fn login(state: web::Data<AppState>, req: HttpRequest, body: web::Json<Log
     let matches = web::block(move || verify_password(&password, &stored))
         .await
         .unwrap_or(false);
+    // Recorded with the account when there is one, for Lịch sử đăng nhập; the answer is the same either way.
+    let known = account.as_ref().map(|a| a.id);
     let Some(account) = account.filter(|a| matches && a.password_hash.is_some()) else {
-        record(&state, &username, None, ip.as_deref(), "wrong").await;
+        record(&state, &req, &username, known, "wrong").await;
         return wrong();
     };
     if account.locked {
-        record(&state, &username, Some(account.id), ip.as_deref(), "locked").await;
+        record(&state, &req, &username, Some(account.id), "locked").await;
         return HttpResponse::Forbidden()
             .json(serde_json::json!({ "error": "locked", "message": "Tài khoản đã bị khóa." }));
     }
     if !account.in_hours {
-        record(&state, &username, Some(account.id), ip.as_deref(), "hours").await;
+        record(&state, &req, &username, Some(account.id), "hours").await;
         return HttpResponse::Forbidden().json(serde_json::json!({
             "error": "hours",
             "message": format!(
@@ -408,23 +410,18 @@ async fn login(state: web::Data<AppState>, req: HttpRequest, body: web::Json<Log
         }
     }
     let token = new_token();
-    let user_agent = req
-        .headers()
-        .get("user-agent")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.chars().take(300).collect::<String>());
     if let Err(e) = staff::create_session(
         &state.pg,
         account.id,
         &token_hash(&token),
         ip.as_deref(),
-        user_agent.as_deref(),
+        user_agent(&req).as_deref(),
     )
     .await
     {
         return db_error("auth.login", e);
     }
-    record(&state, &username, Some(account.id), ip.as_deref(), "ok").await;
+    record(&state, &req, &username, Some(account.id), "ok").await;
     tracing::info!(stage = "auth.login", staff_id = account.id, "signed in");
     let rights = match staff::rights(&state.pg, account.id).await {
         Ok(v) => v,
@@ -457,7 +454,7 @@ async fn logout(state: web::Data<AppState>, req: HttpRequest) -> HttpResponse {
         let hash = token_hash(c.value());
         state.sessions.forget(&hash);
         match staff::end_session(&state.pg, &hash).await {
-            Ok(Some((id, username))) => record(&state, &username, Some(id), client_ip(&req).as_deref(), "logout").await,
+            Ok(Some((id, username))) => record(&state, &req, &username, Some(id), "logout").await,
             Ok(None) => {}
             Err(e) => return db_error("auth.logout", e),
         }
@@ -483,9 +480,18 @@ pub fn clock(minutes: i16) -> String {
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
-/// A lost record is logged, not answered: it must not keep anyone out.
-async fn record(state: &AppState, username: &str, staff_id: Option<i64>, ip: Option<&str>, result: &str) {
-    if let Err(e) = staff::record_login(&state.pg, username, staff_id, ip, result).await {
+/// The browser's User-Agent, cut to 300 characters (it is shown, not trusted).
+fn user_agent(req: &HttpRequest) -> Option<String> {
+    req.headers()
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.chars().take(300).collect())
+}
+
+/// With the address and the browser of `req`. A lost record is logged, not answered: it must not keep anyone out.
+async fn record(state: &AppState, req: &HttpRequest, username: &str, staff_id: Option<i64>, result: &str) {
+    let (ip, agent) = (client_ip(req), user_agent(req));
+    if let Err(e) = staff::record_login(&state.pg, username, staff_id, ip.as_deref(), agent.as_deref(), result).await {
         tracing::warn!(stage = "auth.record", error = %e, result, "cannot record a login attempt");
     }
 }

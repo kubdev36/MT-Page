@@ -10,6 +10,7 @@ mod customers;
 mod health;
 mod label_report;
 mod labels;
+mod login_history;
 mod marks;
 mod media;
 mod media_cli;
@@ -19,6 +20,7 @@ mod read_merge;
 mod replies;
 mod staff_admin;
 mod staff_cli;
+mod staff_report;
 mod state;
 mod webhook;
 mod ws;
@@ -172,6 +174,8 @@ async fn serve(cfg: AppConfig) -> Result<()> {
             .configure(replies::routes)
             .configure(labels::routes)
             .configure(label_report::routes)
+            .configure(staff_report::routes)
+            .configure(login_history::routes)
             .configure(notes::routes)
             .configure(appointments::routes)
             .configure(customers::routes)

@@ -340,7 +340,7 @@ function ColumnsDialog({ hidden, onClose, onSave }: { hidden: Key[]; onClose: ()
   );
 }
 
-function PagePicker({ picked, onPick }: { picked: string[]; onPick: (channels: string[]) => void }) {
+export function PagePicker({ picked, onPick }: { picked: string[]; onPick: (channels: string[]) => void }) {
   const flip = (c: string) => onPick(picked.includes(c) ? picked.filter((x) => x !== c) : [...picked, c]);
   return (
     <div className="relative">
@@ -375,7 +375,7 @@ function PagePicker({ picked, onPick }: { picked: string[]; onPick: (channels: s
 }
 
 /** Vpage's column button: two orange bars. */
-function ColumnsIcon() {
+export function ColumnsIcon() {
   return (
     <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
       <rect x="2.5" y="2" width="4" height="12" rx="1" />

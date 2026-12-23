@@ -99,19 +99,21 @@ pub async fn recent_failures(
     Ok((row.by_user, row.by_ip))
 }
 
-/// `ip` None: not known (through a proxy that is not trusted).
+/// `ip` None: not known (through a proxy that is not trusted). `user_agent`: the browser's, at most 300 characters.
 pub async fn record_login(
     pool: &PgPool,
     username: &str,
     staff_id: Option<i64>,
     ip: Option<&str>,
+    user_agent: Option<&str>,
     result: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "INSERT INTO login_events (username, staff_id, ip, result) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO login_events (username, staff_id, ip, user_agent, result) VALUES ($1, $2, $3, $4, $5)",
         username,
         staff_id,
         ip,
+        user_agent,
         result,
     )
     .execute(pool)
@@ -151,8 +153,8 @@ pub async fn create_session(
     tx.commit().await
 }
 
-/// Login attempts are kept this long, for looking into who tried what.
-pub const LOGIN_EVENTS_KEEP_DAYS: i32 = 30;
+/// Login attempts are kept this long, for looking into who tried what (Cài đặt > Lịch sử đăng nhập/đăng xuất).
+pub const LOGIN_EVENTS_KEEP_DAYS: i32 = 90;
 
 /// One batch of attempts older than [`LOGIN_EVENTS_KEEP_DAYS`]; the caller repeats while a full batch went.
 pub async fn delete_old_login_events(pool: &PgPool, limit: i64) -> Result<u64, sqlx::Error> {
