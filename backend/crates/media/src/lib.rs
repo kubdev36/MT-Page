@@ -629,15 +629,16 @@ mod tests {
             "a wrong key shows at the start, not at the first picture"
         );
 
-        // A browser reading a large file slowly: past the request limit, the file still comes whole.
+        // A browser reading a large file slowly: past the request limit, the file still comes whole. Written with
+        // the usual limits: 12 MB going up in 500 ms depends on the machine, and the upload is not what is tested.
+        let id = ulid::Ulid::generate().to_string();
+        let big: Vec<u8> = (0..12 * 1024 * 1024).map(|i| (i % 253) as u8).collect();
+        store.write(&id, &big).await.unwrap();
         let quick = Limits {
             request: Duration::from_millis(500),
             ..Limits::default()
         };
         let store = MediaStore::s3_with(&settings, quick).unwrap();
-        let id = ulid::Ulid::generate().to_string();
-        let big: Vec<u8> = (0..12 * 1024 * 1024).map(|i| (i % 253) as u8).collect();
-        store.write(&id, &big).await.unwrap();
         let file = store.open(&id).await.unwrap();
         let size = file.size;
         let mut stream = file.stream(0, size).await.unwrap();

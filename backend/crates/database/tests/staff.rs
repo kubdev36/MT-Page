@@ -108,16 +108,20 @@ async fn wrong_passwords_are_counted_by_name_and_by_address() {
     let pool = pool().await;
     let (name, ip) = (unique("guess"), unique("ip"));
     for _ in 0..3 {
-        staff::record_login(&pool, &name, None, Some(&ip), "wrong")
+        staff::record_login(&pool, &name, None, Some(&ip), None, "wrong")
             .await
             .unwrap();
     }
-    staff::record_login(&pool, &unique("other"), None, Some(&ip), "wrong")
+    staff::record_login(&pool, &unique("other"), None, Some(&ip), None, "wrong")
         .await
         .unwrap();
-    staff::record_login(&pool, &name, None, Some(&ip), "ok").await.unwrap();
+    staff::record_login(&pool, &name, None, Some(&ip), None, "ok")
+        .await
+        .unwrap();
     // Address not known (through Next): counted by name only.
-    staff::record_login(&pool, &name, None, None, "wrong").await.unwrap();
+    staff::record_login(&pool, &name, None, None, None, "wrong")
+        .await
+        .unwrap();
     assert_eq!(
         staff::recent_failures(&pool, &name, Some(&ip), 15).await.unwrap(),
         (4, 4)
@@ -136,9 +140,13 @@ async fn wrong_passwords_are_counted_by_name_and_by_address() {
 async fn old_login_attempts_and_ended_sessions_are_deleted() {
     let pool = pool().await;
     let (old, new) = (unique("old"), unique("new"));
-    staff::record_login(&pool, &old, None, None, "wrong").await.unwrap();
-    staff::record_login(&pool, &new, None, None, "wrong").await.unwrap();
-    sqlx::query("UPDATE login_events SET created_at = now() - interval '31 days' WHERE username = $1")
+    staff::record_login(&pool, &old, None, None, None, "wrong")
+        .await
+        .unwrap();
+    staff::record_login(&pool, &new, None, None, None, "wrong")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE login_events SET created_at = now() - interval '91 days' WHERE username = $1")
         .bind(&old)
         .execute(&pool)
         .await

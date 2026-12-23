@@ -546,6 +546,45 @@ export type AssignmentStats = {
   teams: AssignmentStat[];
 };
 
+/** Báo cáo nhân viên > Tương tác theo nhân viên: one person, or "Tổng" (`staffId: null`). */
+export type StaffReportRow = {
+  staffId: number | null;
+  name: string;
+  /** Tương tác > Nhắn tin: the (conversation, day) pairs they wrote in. */
+  interactions: number;
+  /** Khách hàng > Tổng = newCustomers + oldCustomers. */
+  customers: number;
+  /** Created in the range ("Theo ngày tạo"). */
+  newCustomers: number;
+  oldCustomers: number;
+  /** SĐT mang về. */
+  phones: number;
+  /** Thời gian phản hồi trung bình. null: no answer in the range. */
+  avgResponseSecs: number | null;
+  replies: number;
+};
+
+export type StaffReport = { total: StaffReportRow; rows: StaffReportRow[] };
+
+/** Cài đặt > Lịch sử đăng nhập/đăng xuất. ok = Đăng nhập; wrong: wrong password or no such account. */
+export type LoginResult = "ok" | "logout" | "wrong" | "locked" | "hours";
+/** "Loại log": "" = all. */
+export type LoginKind = "" | "login" | "logout" | "refused";
+
+export type LoginEvent = {
+  id: number;
+  result: LoginResult;
+  /** As typed at the login: with "wrong" maybe no account at all. */
+  username: string;
+  /** The account's name now; null: no such account. */
+  displayName: string | null;
+  ip: string | null;
+  userAgent: string | null;
+  at: string;
+};
+
+export type LoginHistory = { total: number; items: LoginEvent[] };
+
 export type AssignmentEvent = {
   id: number;
   fromStaff: string | null;
@@ -579,6 +618,18 @@ export const api = {
   assignmentStats: (from: string, to: string, channels?: string[]) =>
     http<AssignmentStats>(
       `/assignment/stats?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` +
+        (channels ? `&channels=${encodeURIComponent(channels.join(","))}` : ""),
+    ),
+  /** Days "YYYY-MM-DD", Vietnam time, both included, within the 90 days kept. Newest first. */
+  loginHistory: (from: string, to: string, kind: LoginKind, offset: number, limit: number) =>
+    http<LoginHistory>(
+      `/login-history?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&offset=${offset}&limit=${limit}` +
+        (kind ? `&kind=${kind}` : ""),
+    ),
+  /** Days "YYYY-MM-DD", Vietnam time, both included, a year at most. `channels` absent: every page. */
+  staffReport: (from: string, to: string, channels?: string[]) =>
+    http<StaffReport>(
+      `/reports/staff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` +
         (channels ? `&channels=${encodeURIComponent(channels.join(","))}` : ""),
     ),
   /** Days "YYYY-MM-DD", Vietnam time, both included, 93 at most. `channels` absent: every page. */

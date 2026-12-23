@@ -46,7 +46,7 @@ const MENU: [LucideIcon, string, string?][] = [
   [Megaphone, "Liên kết tài khoản quảng cáo"],
   [Users, "Tiếp thị liên kết"],
   [History, "Lịch sử cài đặt"],
-  [LogIn, "Lịch sử đăng nhập/đăng xuất"],
+  [LogIn, "Lịch sử đăng nhập/đăng xuất", "/settings/login-history"],
 ];
 
 export function SettingsShell({ page, title, children }: { page: string; title: string; children: React.ReactNode }) {

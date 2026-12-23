@@ -581,6 +581,65 @@ pub struct LabelReportDto {
     pub rows: Vec<LabelReportRowDto>,
 }
 
+/// Báo cáo nhân viên > Tương tác theo nhân viên: one person, or everyone (`staff_id: None`, "Tổng"). The total
+/// counts a customer or a phone once, even if several people wrote to them.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StaffReportRowDto {
+    pub staff_id: Option<i64>,
+    pub name: String,
+    /// Tương tác > Nhắn tin: the (conversation, day) pairs in which they wrote.
+    pub interactions: i64,
+    /// Khách hàng > Tổng: the customers they wrote to.
+    pub customers: i64,
+    /// Khách mới: the customer was created in the range ("Theo ngày tạo"); Khách cũ: before it.
+    pub new_customers: i64,
+    pub old_customers: i64,
+    /// SĐT mang về: phones those customers first wrote in the range.
+    pub phones: i64,
+    /// Thời gian phản hồi trung bình, in seconds: from the first unanswered customer message to their answer.
+    /// None: they answered no customer message in the range.
+    pub avg_response_secs: Option<i64>,
+    /// How many answers the average is of.
+    pub replies: i64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StaffReportDto {
+    pub total: StaffReportRowDto,
+    /// Most interactions first.
+    pub rows: Vec<StaffReportRowDto>,
+}
+
+/// Cài đặt > Lịch sử đăng nhập/đăng xuất: one sign-in, sign-out or refused sign-in.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginEventDto {
+    pub id: i64,
+    /// ok (Đăng nhập) | logout (Đăng xuất) | wrong (wrong password or no such account) | locked | hours (outside
+    /// the hours the account may sign in).
+    pub result: String,
+    /// As typed at the login: with `wrong` it may be no account at all.
+    pub username: String,
+    /// The account's name now. None: no such account, or deleted since.
+    pub display_name: Option<String>,
+    /// None: not known (a proxy that is not trusted).
+    pub ip: Option<String>,
+    /// None: recorded before the browser was kept.
+    pub user_agent: Option<String>,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginHistoryDto {
+    /// All the events of the filter ("Số lượng"), not only this page.
+    pub total: i64,
+    /// Newest first.
+    pub items: Vec<LoginEventDto>,
+}
+
 /// How a Lịch hẹn repeats.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]

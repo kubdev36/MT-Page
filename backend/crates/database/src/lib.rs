@@ -82,6 +82,7 @@ pub mod ingest;
 pub mod ingest_batch;
 pub mod label_report;
 pub mod labels;
+pub mod login_history;
 pub mod marks;
 pub mod media;
 pub mod notes;
@@ -95,6 +96,7 @@ mod rows;
 pub mod search;
 pub mod shifts;
 pub mod staff;
+pub mod staff_report;
 pub mod testing;
 
 use std::time::Duration;

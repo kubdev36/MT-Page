@@ -1,4 +1,5 @@
 import type { LabelReport, LabelReportKind, LabelReportRow } from "./api.ts";
+import { toCsv } from "./csv.ts";
 
 /** "YYYY-MM-DD" `n` days on. */
 export function addDays(day: string, n: number): string {
@@ -44,7 +45,7 @@ export function reportCsv(rows: LabelReportRow[], from: string, shown: number[],
     ...(kind === "history" ? [String(r.added), String(r.removed)] : []),
     ...shown.map((i) => String(r.byDay[i] ?? 0)),
   ]);
-  return `\uFEFF${[head, ...lines].map((l) => l.map((x) => `"${x.replaceAll('"', '""')}"`).join(",")).join("\r\n")}`;
+  return toCsv([head, ...lines]);
 }
 
 /** The days of the report not hidden (`hidden`: "YYYY-MM-DD"), by index from `from`. */
