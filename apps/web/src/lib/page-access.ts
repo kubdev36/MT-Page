@@ -6,12 +6,14 @@
 
 export type PageAccess = { all: boolean; channels: string[] };
 
-type Member = { role: string; pageAccess: PageAccess };
+// Without pageAccess (an API from before Phân quyền page, during a deploy): every page, as that API does.
+type Member = { role: string; pageAccess?: PageAccess };
 
 /** The connected pages (`connected`, in its order) the person may work on. */
 export function pagesOf(member: Member, connected: string[]) {
-  if (member.role === "director" || member.pageAccess.all) return connected;
-  return connected.filter((c) => member.pageAccess.channels.includes(c));
+  const access = member.pageAccess;
+  if (member.role === "director" || !access || access.all) return connected;
+  return connected.filter((c) => access.channels.includes(c));
 }
 
 /** "Gắn page": these pages too. Someone with every page keeps every page. */
@@ -25,4 +27,20 @@ export function withoutPages(access: PageAccess, connected: string[], removed: s
   const base = access.all ? connected : connected.filter((c) => access.channels.includes(c));
   const left = base.filter((c) => !removed.includes(c));
   return left.length > 0 ? { all: false, channels: left } : null;
+}
+
+/**
+ * The API refused a page in the request (`channel '…' is not allowed`, state::scope): the director took it away, or
+ * it was disconnected, while this tab still sends it.
+ */
+export const pageRefused = (status: number, error: unknown) =>
+  status === 403 && typeof error === "string" && /^channel '.+' is not allowed$/.test(error);
+
+/** Reload so the pages are read again; at most once in `gapMs`, so a page still refused after it cannot loop. */
+export function reloadForPages(store: Pick<Storage, "getItem" | "setItem">, now: number, reload: () => void, gapMs = 30_000) {
+  const last = Number(store.getItem("mtm-pages-reload") ?? 0);
+  if (now - last < gapMs) return false;
+  store.setItem("mtm-pages-reload", String(now));
+  reload();
+  return true;
 }

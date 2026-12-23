@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.staff_id, COALESCE(m.ratio, 0)::int8 AS \"ratio!\", m.paused, m.days_off,\n                  COALESCE(s.online_until > now() AND s.active_at > now() - make_interval(mins => $2), false) AS \"online!\",\n                  s.receiving, s.locked_at IS NULL AS \"unlocked!\",\n                  staff_in_hours(g.kind, s.login_hours, s.login_from, s.login_to) AS \"in_hours!\",\n                  (SELECT count(*) FROM assignment_events e\n                   WHERE e.config_id = m.config_id AND e.to_staff = m.staff_id AND e.reason = ANY($3)\n                     AND e.at >= GREATEST(m.since, $4)) AS \"got!\",\n                  (SELECT count(*) FROM conversations c JOIN messages lm ON lm.id = c.last_message_id\n                   WHERE c.assignee_id = m.staff_id\n                     AND CASE WHEN $5 = 'unread' THEN c.unread_count > 0 ELSE lm.direction = 'inbound' END) AS \"load!\"\n           FROM assignment_members m JOIN staff s ON s.id = m.staff_id JOIN permission_groups g ON g.id = s.group_id\n           WHERE m.config_id = $1 AND m.member\n           ORDER BY m.position",
+  "query": "SELECT m.staff_id, COALESCE(m.ratio, 0)::int8 AS \"ratio!\", m.paused, m.days_off,\n                  COALESCE(s.online_until > now() AND s.active_at > now() - make_interval(mins => $2), false) AS \"online!\",\n                  s.receiving, s.locked_at IS NULL AS \"unlocked!\",\n                  staff_in_hours(g.kind, s.login_hours, s.login_from, s.login_to) AS \"in_hours!\",\n                  CASE WHEN g.kind = 'director' OR s.all_pages THEN NULL\n                       ELSE ARRAY(SELECT a.channel_id FROM staff_page_access a WHERE a.staff_id = s.id) END AS pages,\n                  (SELECT count(*) FROM assignment_events e\n                   WHERE e.config_id = m.config_id AND e.to_staff = m.staff_id AND e.reason = ANY($3)\n                     AND e.at >= GREATEST(m.since, $4)) AS \"got!\",\n                  (SELECT count(*) FROM conversations c JOIN messages lm ON lm.id = c.last_message_id\n                   WHERE c.assignee_id = m.staff_id\n                     AND CASE WHEN $5 = 'unread' THEN c.unread_count > 0 ELSE lm.direction = 'inbound' END) AS \"load!\"\n           FROM assignment_members m JOIN staff s ON s.id = m.staff_id JOIN permission_groups g ON g.id = s.group_id\n           WHERE m.config_id = $1 AND m.member\n           ORDER BY m.position",
   "describe": {
     "columns": [
       {
@@ -73,12 +73,18 @@
       },
       {
         "ordinal": 8,
+        "name": "pages",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
         "name": "got!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "load!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -103,8 +109,9 @@
       null,
       null,
       null,
+      null,
       null
     ]
   },
-  "hash": "db9b6519f6a04c190fc5fe118d5c9c8b7300f22a784db16863d2e12bd339590c"
+  "hash": "2f7afef47c38d59821d8a82e5c7fc0a9fbc93ea77100c9bb1838b9c754c722e1"
 }

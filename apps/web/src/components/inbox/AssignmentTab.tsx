@@ -13,6 +13,7 @@ const REASONS: Record<AssignmentEvent["reason"], string> = {
   auto: "Tự động chia theo tỉ lệ",
   returning: "Khách cũ: về lại người đã chăm sóc",
   reclaim: "Quá thời gian chưa xử lý: chuyển người khác",
+  page: "Người giữ bị gỡ page: trả về chờ chia",
   return: "Quá thời gian chưa trả lời: về danh sách chờ",
   manual: "Chia tay",
   transfer: "Nhân viên tự chuyển",

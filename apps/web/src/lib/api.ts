@@ -3,7 +3,7 @@
 // With its extension: the unit tests load this file in Node, which does not guess one.
 import { loginUrl } from "./next-path.ts";
 import { type PageDto, workPages } from "./pages.ts";
-import type { PageAccess } from "./page-access.ts";
+import { type PageAccess, pageRefused, reloadForPages } from "./page-access.ts";
 
 export type { PageAccess };
 
@@ -331,6 +331,8 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
   if (res.status === 401 && path !== "/auth/login") toLogin();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
+    if (pageRefused(res.status, body.error) && typeof window !== "undefined")
+      reloadForPages(window.sessionStorage, Date.now(), () => window.location.reload());
     throw new HttpError(
       res.status,
       body.message ?? `${res.status} ${body.error ?? res.statusText}`,
@@ -599,7 +601,7 @@ export type AssignmentEvent = {
   toTeam: string | null;
   /** null = the automatic split. */
   byStaff: string | null;
-  reason: "auto" | "returning" | "reclaim" | "return" | "manual" | "transfer";
+  reason: "auto" | "returning" | "reclaim" | "return" | "manual" | "transfer" | "page";
   at: string;
 };
 
@@ -661,7 +663,11 @@ export const api = {
     http<Me>("/auth/login", withBody("POST", { username, password })),
   logout: () => http<void>("/auth/logout", { method: "POST" }),
   me: () => http<Me>("/auth/me"),
-  staff: () => http<{ items: StaffMember[] }>("/staff").then((r) => r.items),
+  // An API from before Phân quyền page sends no pageAccess: every page, as it does.
+  staff: () =>
+    http<{ items: (Omit<StaffMember, "pageAccess"> & { pageAccess?: PageAccess })[] }>("/staff").then((r) =>
+      r.items.map((s) => ({ ...s, pageAccess: s.pageAccess ?? { all: true, channels: [] } })),
+    ),
   addStaff: (input: {
     username: string;
     displayName: string;

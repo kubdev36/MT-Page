@@ -797,3 +797,110 @@ async fn by_shift_only_those_in_a_shift_get_conversations_and_keep_them_when_it_
     );
     w.done(&pool).await;
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn only_those_given_the_page_get_its_conversations() {
+    let pool = pool().await;
+    let w = World::new(&pool, "staff", &[Some(1), Some(1)]).await;
+    let other = unique("other");
+    // Phân quyền page: 1 only has another page.
+    assert!(
+        staff::set_pages(&pool, &w.staff[1].1, false, std::slice::from_ref(&other))
+            .await
+            .unwrap()
+    );
+    customers(&pool, &w.channel, 6, 0).await;
+    let s = on("staff");
+    assert_eq!(assignment::sweep_config(&pool, &s, w.config).await.unwrap(), 6);
+    assert_eq!((w.count(&pool, 0).await, w.count(&pool, 1).await), (6, 0), "none to 1");
+
+    // The page is taken from 0 and given to 1: what 0 holds, with a customer waiting, goes to 1.
+    assert!(
+        staff::set_pages(&pool, &w.staff[0].1, false, std::slice::from_ref(&other))
+            .await
+            .unwrap()
+    );
+    assert!(
+        staff::set_pages(&pool, &w.staff[1].1, false, std::slice::from_ref(&w.channel))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        assignment::sweep_config(&pool, &s, w.config).await.unwrap(),
+        12,
+        "6 back to waiting, then 6 split"
+    );
+    assert_eq!((w.count(&pool, 0).await, w.count(&pool, 1).await), (0, 6));
+    let c = list_conversations(&pool, std::slice::from_ref(&w.channel), None, 1)
+        .await
+        .unwrap()
+        .items
+        .remove(0);
+    let history = assignment::history(&pool, c.id, 10).await.unwrap();
+    assert_eq!(history[0].reason, "auto");
+    assert_eq!(history[1].reason, "page");
+
+    // Nobody may take it: back to waiting all the same, not left with someone who cannot open it.
+    assert!(
+        staff::set_pages(&pool, &w.staff[1].1, false, std::slice::from_ref(&other))
+            .await
+            .unwrap()
+    );
+    assignment::sweep_config(&pool, &s, w.config).await.unwrap();
+    assert_eq!((w.count(&pool, 0).await, w.count(&pool, 1).await), (0, 0));
+
+    // By hand: not to someone without the page.
+    let c = assignment::conversation(&pool, c.id).await.unwrap().unwrap();
+    assert!(matches!(
+        assignment::assign(
+            &pool,
+            c.id,
+            c.assignment_version,
+            Some(w.id(0)),
+            None,
+            w.id(1),
+            "manual"
+        )
+        .await
+        .unwrap(),
+        Assign::NoPage
+    ));
+    assert_eq!(
+        assignment::on_page(&pool, &[w.id(0), w.id(1)], &w.channel)
+            .await
+            .unwrap(),
+        Vec::<i64>::new()
+    );
+    // Chia hàng loạt: "Chia đều" skips those without the page; nobody with it = an error for each.
+    let ids: Vec<i64> = list_conversations(&pool, std::slice::from_ref(&w.channel), None, 10)
+        .await
+        .unwrap()
+        .items
+        .iter()
+        .map(|c| c.id)
+        .collect();
+    let refused = assignment::split(&pool, &ids, &[w.id(0), w.id(1)], w.id(0))
+        .await
+        .unwrap();
+    assert!(refused.iter().all(|(_, r)| r.is_err()));
+    assert!(staff::set_pages(&pool, &w.staff[1].1, true, &[]).await.unwrap());
+    let given = assignment::split(&pool, &ids, &[w.id(0), w.id(1)], w.id(0))
+        .await
+        .unwrap();
+    assert!(
+        given
+            .iter()
+            .all(|(_, r)| r.as_ref().is_ok_and(|c| c.assignee_id == Some(w.id(1))))
+    );
+    // "Chia theo tỉ lệ đã cài đặt": the same.
+    assert!(staff::set_pages(&pool, &w.staff[0].1, true, &[]).await.unwrap());
+    assert!(staff::set_pages(&pool, &w.staff[1].1, false, &[other]).await.unwrap());
+    let by_ratio = assignment::split(&pool, &ids, &[], w.id(0)).await.unwrap();
+    assert!(
+        by_ratio
+            .iter()
+            .all(|(_, r)| r.as_ref().is_ok_and(|c| c.assignee_id == Some(w.id(0))))
+    );
+    w.done(&pool).await;
+}
