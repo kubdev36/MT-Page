@@ -808,6 +808,8 @@ pub enum Assign {
     NotFound,
     /// No such staff, locked, or no such team.
     NoTarget,
+    /// That person may not work on the conversation's page (Phân quyền page).
+    NoPage,
 }
 
 /// Gives the conversation to `to_staff` or `to_team` (or back to the waiting list with both `None`), if it is still
@@ -832,6 +834,16 @@ pub async fn assign(
         .await?;
         if !ok {
             return Ok(Assign::NoTarget);
+        }
+        let on_page = sqlx::query_scalar!(
+            r#"SELECT staff_on_page($1, c.channel_id) AS "ok!" FROM conversations c WHERE c.id = $2"#,
+            id,
+            conversation_id
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        if on_page == Some(false) {
+            return Ok(Assign::NoPage);
         }
     }
     if let Some(id) = to_team {
@@ -981,10 +993,14 @@ pub async fn split(
             return Ok(ids.iter().map(|&id| (id, Err(why.to_string()))).collect());
         }
     }
+    // Phân quyền page: the pages of those chosen, and of the members of each configuration used below.
+    let mut pages = pages_of(pool, to).await?;
     // By configuration: its members in list order, with their shares of today.
     let mut shares: HashMap<i64, Vec<Candidate>> = HashMap::new();
+    // "Chia đều" among those of `to` who may work on the page: the next one after the last given.
+    let mut turn = 0usize;
     let mut out = Vec::with_capacity(ids.len());
-    for (i, &id) in ids.iter().enumerate() {
+    for &id in ids {
         let Some(c) = conversation(pool, id).await? else {
             out.push((id, Err("Không có hội thoại này.".to_string())));
             continue;
@@ -1022,6 +1038,8 @@ pub async fn split(
                 )
                 .fetch_all(pool)
                 .await?;
+                let ids: Vec<i64> = rows.iter().map(|r| r.staff_id).collect();
+                pages.extend(pages_of(pool, &ids).await?);
                 slot.insert(
                     rows.into_iter()
                         .map(|r| Candidate {
@@ -1034,7 +1052,9 @@ pub async fn split(
                 );
             }
             let list = &shares[&cfg_id];
-            match pick(list, c.assignee_id, None) {
+            match pick_where(list, c.assignee_id, None, |m| {
+                works_on(&pages, m.staff_id, &c.channel_id)
+            }) {
                 Some(k) => (list[k].staff_id, "auto", Some(cfg_id)),
                 None => {
                     out.push((
@@ -1049,7 +1069,18 @@ pub async fn split(
                 .iter()
                 .find(|x| x.mode == s.mode && x.channels.contains(&c.channel_id))
                 .and_then(|x| x.id);
-            (to[i % to.len()], "manual", config)
+            let Some(k) = (0..to.len())
+                .map(|k| (turn + k) % to.len())
+                .find(|&k| works_on(&pages, to[k], &c.channel_id))
+            else {
+                out.push((
+                    id,
+                    Err("Không nhân viên nào được chọn được giao page của hội thoại này.".to_string()),
+                ));
+                continue;
+            };
+            turn = k + 1;
+            (to[k], "manual", config)
         };
         if c.assignee_id == Some(target) && c.team_id.is_none() {
             out.push((id, Ok(c)));
@@ -1424,14 +1455,82 @@ pub async fn sweep_config(pool: &PgPool, s: &AssignmentSettings, config_id: i64)
     else {
         return Ok(0);
     };
-    let changed = match c.mode.as_str() {
-        "staff" => staff_split(&mut tx, &Rules::staff(s), config_id, &c.channels).await?,
-        "shift" => staff_split(&mut tx, &Rules::shift(s), config_id, &c.channels).await?,
-        "team" => team_split(&mut tx, config_id, &c.channels).await?,
-        _ => manual_return(&mut tx, s, config_id, &c.channels).await?,
-    };
+    // Before any split: what someone holds on a page that was taken away from them goes back to the waiting list
+    // (of its team, if any), whatever the mode, so that a customer does not wait on someone who cannot open it.
+    let released = release_off_page(&mut tx, config_id, &c.channels).await?;
+    let changed = released
+        + match c.mode.as_str() {
+            "staff" => staff_split(&mut tx, &Rules::staff(s), config_id, &c.channels).await?,
+            "shift" => staff_split(&mut tx, &Rules::shift(s), config_id, &c.channels).await?,
+            "team" => team_split(&mut tx, config_id, &c.channels).await?,
+            _ => manual_return(&mut tx, s, config_id, &c.channels).await?,
+        };
     tx.commit().await?;
     Ok(changed)
+}
+
+/// Conversations of `channels` where a customer waits on someone who may no longer work on that page (Phân quyền
+/// page): back to the waiting list, keeping their team.
+async fn release_off_page(
+    tx: &mut Transaction<'_, Postgres>,
+    config_id: i64,
+    channels: &[String],
+) -> Result<usize, sqlx::Error> {
+    let stuck = sqlx::query!(
+        r#"SELECT c.id, c.team_id, c.assignment_version AS version
+           FROM conversations c JOIN messages lm ON lm.id = c.last_message_id
+           WHERE c.channel_id = ANY($1) AND c.assignee_id IS NOT NULL AND lm.direction = 'inbound'
+             AND NOT staff_on_page(c.assignee_id, c.channel_id)
+           ORDER BY c.last_message_at
+           LIMIT $2"#,
+        channels,
+        SWEEP_LIMIT,
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut changed = 0;
+    for w in stuck {
+        if let Applied::Done(_) = apply(tx, w.id, w.version, None, w.team_id, None, "page", Some(config_id)).await? {
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+/// The pages each member may work on (Phân quyền page), `None` = every page: the rule of `staff_on_page` in SQL.
+type Pages = HashMap<i64, Option<Vec<String>>>;
+
+/// [`Pages`] of these people.
+async fn pages_of(pool: &PgPool, ids: &[i64]) -> Result<Pages, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"SELECT s.id,
+                  CASE WHEN g.kind = 'director' OR s.all_pages THEN NULL
+                       ELSE ARRAY(SELECT a.channel_id FROM staff_page_access a WHERE a.staff_id = s.id) END AS pages
+           FROM staff s JOIN permission_groups g ON g.id = s.group_id
+           WHERE s.id = ANY($1)"#,
+        ids
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.id, r.pages)).collect())
+}
+
+/// Those of `ids` (in their order) who may work on `channel`.
+pub async fn on_page(pool: &PgPool, ids: &[i64], channel: &str) -> Result<Vec<i64>, sqlx::Error> {
+    let pages = pages_of(pool, ids).await?;
+    Ok(ids
+        .iter()
+        .copied()
+        .filter(|&id| works_on(&pages, id, channel))
+        .collect())
+}
+
+fn works_on(pages: &Pages, staff_id: i64, channel: &str) -> bool {
+    match pages.get(&staff_id) {
+        Some(None) => true,
+        Some(Some(list)) => list.iter().any(|c| c == channel),
+        None => false,
+    }
 }
 
 /// Someone a configuration can give conversations to.
@@ -1447,9 +1546,19 @@ pub struct Candidate {
 
 /// Lowest share used (got / ratio) first; a tie goes to the one higher in the list. `candidates` are in list order.
 pub fn pick(candidates: &[Candidate], exclude: Option<i64>, limit: Option<i64>) -> Option<usize> {
+    pick_where(candidates, exclude, limit, |_| true)
+}
+
+/// [`pick`] among those `ok` lets through (Phân quyền page: those who may work on the conversation's page).
+pub fn pick_where(
+    candidates: &[Candidate],
+    exclude: Option<i64>,
+    limit: Option<i64>,
+    ok: impl Fn(&Candidate) -> bool,
+) -> Option<usize> {
     let mut best: Option<usize> = None;
     for (i, c) in candidates.iter().enumerate() {
-        if c.ratio <= 0 || Some(c.staff_id) == exclude || limit.is_some_and(|l| c.load >= l) {
+        if c.ratio <= 0 || Some(c.staff_id) == exclude || limit.is_some_and(|l| c.load >= l) || !ok(c) {
             continue;
         }
         best = match best {
@@ -1463,6 +1572,7 @@ pub fn pick(candidates: &[Candidate], exclude: Option<i64>, limit: Option<i64>) 
 
 struct Waiting {
     id: i64,
+    channel_id: String,
     assignee_id: Option<i64>,
     version: i32,
     previous: Option<i64>,
@@ -1555,6 +1665,8 @@ async fn staff_split(
                   COALESCE(s.online_until > now() AND s.active_at > now() - make_interval(mins => $2), false) AS "online!",
                   s.receiving, s.locked_at IS NULL AS "unlocked!",
                   staff_in_hours(g.kind, s.login_hours, s.login_from, s.login_to) AS "in_hours!",
+                  CASE WHEN g.kind = 'director' OR s.all_pages THEN NULL
+                       ELSE ARRAY(SELECT a.channel_id FROM staff_page_access a WHERE a.staff_id = s.id) END AS pages,
                   (SELECT count(*) FROM assignment_events e
                    WHERE e.config_id = m.config_id AND e.to_staff = m.staff_id AND e.reason = ANY($3)
                      AND e.at >= GREATEST(m.since, $4)) AS "got!",
@@ -1627,10 +1739,11 @@ async fn staff_split(
         })
         .collect();
     let limit = st.limit;
+    let pages: Pages = members.iter().map(|m| (m.staff_id, m.pages.clone())).collect();
 
     let waiting = sqlx::query_as!(
         Waiting,
-        r#"SELECT c.id, c.assignee_id, c.assignment_version AS version,
+        r#"SELECT c.id, c.channel_id, c.assignee_id, c.assignment_version AS version,
                   (SELECT e.to_staff FROM assignment_events e
                    WHERE e.conversation_id = c.id AND e.to_staff IS NOT NULL ORDER BY e.id DESC LIMIT 1) AS previous
            FROM conversations c JOIN messages lm ON lm.id = c.last_message_id
@@ -1654,20 +1767,19 @@ async fn staff_split(
 
     let mut changed = 0;
     for w in waiting {
+        // Only to those who may work on its page.
+        let on_page = |id: i64| works_on(&pages, id, &w.channel_id);
+        let choose = |exclude: Option<i64>| {
+            pick_where(&candidates, exclude, limit, |c| on_page(c.staff_id)).map(|i| candidates[i].staff_id)
+        };
         let (to, reason) = match w.assignee_id {
-            None => match w.previous.filter(|p| staying.contains(p)) {
+            None => match w.previous.filter(|p| staying.contains(p) && on_page(*p)) {
                 Some(p) => (Some(p), "returning"),
-                None => (pick(&candidates, None, limit).map(|i| candidates[i].staff_id), "auto"),
+                None => (choose(None), "auto"),
             },
-            Some(a) if gone.contains(&a) => (
-                pick(&candidates, Some(a), limit).map(|i| candidates[i].staff_id),
-                "auto",
-            ),
+            Some(a) if gone.contains(&a) => (choose(Some(a)), "auto"),
             // Held by someone still there, but not answered in time.
-            Some(a) => (
-                pick(&candidates, Some(a), limit).map(|i| candidates[i].staff_id),
-                "reclaim",
-            ),
+            Some(a) => (choose(Some(a)), "reclaim"),
         };
         let Some(to) = to else { continue };
         if let Applied::Done(_) = apply(tx, w.id, w.version, Some(to), None, None, reason, Some(config_id)).await? {

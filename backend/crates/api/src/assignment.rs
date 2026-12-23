@@ -178,7 +178,11 @@ async fn conversation(state: web::Data<AppState>, me: Me, path: web::Path<i64>) 
         let Some(c) = assignment::conversation(&state.pg, id).await? else {
             return Ok(None);
         };
-        let power = power(&state, &me, &c).await?;
+        let power = match power(&state, &me, &c).await? {
+            // Only those who may work on its page (Phân quyền page).
+            Power::Transfer(to) => Power::Transfer(assignment::on_page(&state.pg, &to, &c.channel_id).await?),
+            p => p,
+        };
         let history = assignment::history(&state.pg, id, HISTORY).await?;
         Ok::<_, sqlx::Error>(Some((c, power, history)))
     };
@@ -257,6 +261,9 @@ async fn assign(
         })),
         Ok(Assign::NotFound) => crate::conversations::not_found(),
         Ok(Assign::NoTarget) => invalid("Nhân viên hoặc nhóm này không còn, hoặc tài khoản đã bị khóa."),
+        Ok(Assign::NoPage) => {
+            invalid("Nhân viên này chưa được giao page của hội thoại (Cài đặt › Nhân viên › Pages quản lý).")
+        }
         Err(e) => db_error("assignment.assign", e),
     }
 }

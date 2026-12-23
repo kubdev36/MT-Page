@@ -1,7 +1,20 @@
 // Chọn các pages cần quản lý: reached from the account menu (Chọn lại page), at least one page, back where the
 // person was with the pages chosen.
 import { expect, test } from "@playwright/test";
-import { accounts, AGENT, apiAs, CHANNEL, DIRECTOR, PASSWORD, runId, signIn, staff, worksOnEveryPage } from "./helpers";
+import {
+  accounts,
+  AGENT,
+  apiAs,
+  CHANNEL,
+  customerSays,
+  DIRECTOR,
+  newCustomer,
+  PASSWORD,
+  runId,
+  signIn,
+  staff,
+  worksOnEveryPage,
+} from "./helpers";
 
 test.beforeAll(async () => {
   await accounts();
@@ -89,4 +102,25 @@ test("Phân quyền page: the director gives the agent one page, and the agent w
     "title",
     `${CHANNEL}. Bấm để sửa.`,
   );
+});
+
+test("a page taken away while the agent has the inbox open: the app goes on with the pages left", async ({ page }) => {
+  await accounts();
+  const customer = newCustomer(runId(), "go-page");
+  await customerSays(customer, "Còn hàng không ạ");
+  await signIn(page, AGENT.username);
+  const pagesInMenu = page.locator("header select").first().locator("option");
+  await expect(pagesInMenu).toHaveCount(4); // Tất cả kênh + 3 pages
+
+  // From 3 pages to 1, while the tab still sends the 3.
+  const director = await apiAs(DIRECTOR.username);
+  const access = await director.put(`/staff/${AGENT.username}`, { data: { pageAccess: { all: false, channels: [CHANNEL] } } });
+  expect(access.status(), await access.text()).toBe(204);
+  await director.dispose();
+  await page.waitForTimeout(6_000); // the session cache (SESSION_CACHE_FOR)
+
+  // The next request is refused: the app reads its pages again instead of showing errors.
+  await page.getByRole("button", { name: new RegExp(customer.id) }).first().click();
+  await expect(pagesInMenu).toHaveCount(2);
+  await expect(page.getByRole("button", { name: new RegExp(customer.id) }).first()).toBeVisible();
 });

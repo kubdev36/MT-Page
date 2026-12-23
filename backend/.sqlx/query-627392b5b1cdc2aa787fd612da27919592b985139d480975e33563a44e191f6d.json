@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id, c.team_id, c.assignment_version AS version\n           FROM conversations c JOIN messages lm ON lm.id = c.last_message_id\n           WHERE c.channel_id = ANY($1) AND c.assignee_id IS NOT NULL AND lm.direction = 'inbound'\n             AND NOT staff_on_page(c.assignee_id, c.channel_id)\n           ORDER BY c.last_message_at\n           LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "team_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "assignment_version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "627392b5b1cdc2aa787fd612da27919592b985139d480975e33563a44e191f6d"
+}
