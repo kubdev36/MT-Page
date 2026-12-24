@@ -9,6 +9,7 @@ mod cleanup;
 mod dispatcher;
 mod ingest;
 mod media;
+mod profiles;
 mod sender;
 mod voice;
 mod wakeup;
@@ -58,6 +59,7 @@ async fn main() -> Result<()> {
         );
     }
     let deps = IngestDeps {
+        pool: pool.clone(),
         batch,
         fault_sleep_after_commit,
     };
@@ -116,12 +118,14 @@ async fn main() -> Result<()> {
     let sender = sender::Sender::new(
         pool.clone(),
         &cfg,
-        registry,
+        registry.clone(),
         outbox_notify_for_sender,
         fault_sleep_after_send,
     );
     let outbound_wake = wakeup::spawn_redis_source(redis_for_sender, contracts::OUTBOUND_WAKE_CHANNEL);
     tokio::spawn(sender.run(outbound_wake, cfg.outbound_poll, shutdown_rx.clone()));
+    // The names of Zalo customers, which webhooks do not carry.
+    tokio::spawn(profiles::run(registry, pool.clone(), shutdown_rx.clone()));
 
     let mut backoff = BACKOFF_START;
     loop {

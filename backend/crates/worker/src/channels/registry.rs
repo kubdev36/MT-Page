@@ -186,6 +186,19 @@ impl Registry {
             .collect()
     }
 
+    /// The pages whose replies go to Zalo, with a token.
+    pub fn zalo_pages(&self) -> Vec<String> {
+        let pages = self.pages.read().unwrap().clone();
+        let mut ids: Vec<&str> = pages.keys().map(String::as_str).collect();
+        ids.extend(self.env_tokens.channels());
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
+            .filter(|id| matches!(self.adapter(id), Ok(Adapter::ZaloOa(_))))
+            .map(str::to_string)
+            .collect()
+    }
+
     /// Reads the pages until it works: until then the sender cannot tell which platform a page is on.
     pub async fn load(&self, shutdown: &mut watch::Receiver<bool>) -> bool {
         loop {

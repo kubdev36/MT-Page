@@ -42,6 +42,7 @@ fn envelope(channel: &str, who: &str, ago_minutes: i64) -> MessageEnvelope {
         source: "test".into(),
         attachments: Vec::new(),
         quoted_id: None,
+        direction: Default::default(),
     }
 }
 

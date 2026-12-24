@@ -36,6 +36,7 @@ fn env(channel: &str, who: &str, n: i64, content: &str) -> MessageEnvelope {
         source: "test".into(),
         attachments: Vec::new(),
         quoted_id: None,
+        direction: Default::default(),
     }
 }
 

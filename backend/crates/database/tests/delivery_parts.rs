@@ -32,6 +32,7 @@ async fn the_parts_stored_by_the_sender_decide_when_a_reply_is_sent() {
             source: "test".into(),
             attachments: Vec::new(),
             quoted_id: None,
+            direction: Default::default(),
         },
     )
     .await

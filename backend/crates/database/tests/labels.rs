@@ -45,6 +45,7 @@ async fn write(pool: &PgPool, channel: &str, who: &str) {
         source: "test".into(),
         attachments: Vec::new(),
         quoted_id: None,
+        direction: Default::default(),
     };
     persist_batch(pool, &[env]).await.unwrap();
 }

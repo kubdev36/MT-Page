@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT channel_id, platform, name, source, external_id, status, status_detail, status_checked_at,\n                  credentials IS NOT NULL AS \"has_credentials!\", credentials_expires_at\n           FROM pages\n           ORDER BY lower(name), channel_id",
+  "query": "SELECT channel_id, platform, name, source, external_id, status, status_detail, status_checked_at,\n                  credentials IS NOT NULL AS \"has_credentials!\", credentials_expires_at, last_event_at\n           FROM pages\n           ORDER BY lower(name), channel_id",
   "describe": {
     "columns": [
       {
@@ -107,6 +107,17 @@
             "name": "credentials_expires_at"
           }
         }
+      },
+      {
+        "ordinal": 10,
+        "name": "last_event_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pages",
+            "name": "last_event_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -122,8 +133,9 @@
       true,
       true,
       null,
+      true,
       true
     ]
   },
-  "hash": "11124dd16d3c801d56d2b150492010cdb7ee1476c55fb8ec05b84861fe895a6e"
+  "hash": "6d050298a44985da35cb497219ed9c2ec2e48e711f5b154c22d0a1c698127617"
 }

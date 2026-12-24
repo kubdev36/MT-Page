@@ -4,7 +4,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Bump when [`MessageEnvelope`] changes so jobs already in the queue can still be read.
-pub const ENVELOPE_SCHEMA_VERSION: u16 = 1;
+/// 2: [`MessageEnvelope::direction`] (absent in version 1: inbound).
+pub const ENVELOPE_SCHEMA_VERSION: u16 = 2;
 
 /// Body of `POST /webhooks/mock`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -255,6 +256,18 @@ pub struct MessageEnvelope {
     pub attachments: Vec<EnvelopeAttachment>,
     #[serde(default)]
     pub quoted_id: Option<String>,
+    /// Outbound: the page sent it from outside MTMPage (the platform's own inbox, a phone), or it is the platform's
+    /// echo of a reply we sent (ADR-030). The customer is the one it was sent to.
+    #[serde(default)]
+    pub direction: Direction,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    #[default]
+    Inbound,
+    Outbound,
 }
 
 impl MessageEnvelope {

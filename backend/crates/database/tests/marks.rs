@@ -53,6 +53,7 @@ async fn says(pool: &PgPool, channel: &str, who: &str, content: &str, minutes_ag
         source: "test".into(),
         attachments: Vec::new(),
         quoted_id: None,
+        direction: Default::default(),
     };
     persist_one(pool, &env).await.unwrap();
     sqlx::query_scalar("SELECT id FROM conversations WHERE channel_id = $1 AND external_conversation_id = $2")

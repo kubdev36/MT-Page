@@ -15,8 +15,8 @@ use database::{
 use media::MediaStore;
 use sqlx::PgPool;
 
-pub use api::ZaloApi;
-use api::{HistoryItem, HistoryKind, MAX_IMAGE_BYTES, MAX_TEXT_CHARS, OutMessage, Uploaded, ZaloError};
+use api::{HistoryItem, HistoryKind, MAX_IMAGE_BYTES, MAX_TEXT_CHARS, OutMessage, Uploaded};
+pub use api::{ZaloApi, ZaloError};
 
 use super::{Channel, Delivery, Found, SendError, Token};
 use crate::sender::short;
@@ -44,6 +44,11 @@ impl ZaloChannel {
             oa: oa.to_string(),
             token,
         }
+    }
+
+    /// The name a customer shows on Zalo, from the same request limit as the replies.
+    pub async fn customer_name(&self, user: &str) -> Result<Option<String>, ZaloError> {
+        self.shared.api.user_name(&self.oa, self.token.expose(), user).await
     }
 
     #[cfg(test)]

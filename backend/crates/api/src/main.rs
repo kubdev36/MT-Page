@@ -9,6 +9,7 @@ mod channels;
 mod conversations;
 mod customers;
 mod health;
+mod inbound;
 mod label_report;
 mod labels;
 mod login_history;
@@ -86,12 +87,14 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     let redis = redis::Client::open(cfg.redis_url.as_str()).context("invalid REDIS_URL")?;
     let bind = cfg.api_bind.clone();
     let mock_webhooks = cfg.mock_webhooks;
+    let zalo_webhook = cfg.zalo_webhook.is_some();
 
     tracing::info!(
         stage = "startup",
         bind = %bind,
         production = cfg.production,
         mock_webhooks,
+        zalo_webhook,
         configured_channels = ?cfg.mock_channels,
         database = %cfg.database_url_redacted(),
         "api starting"
@@ -175,6 +178,9 @@ async fn serve(cfg: AppConfig) -> Result<()> {
             .configure(|c| {
                 if mock_webhooks {
                     webhook::routes(c);
+                }
+                if zalo_webhook {
+                    inbound::zalo_oa::routes(c);
                 }
             })
             .configure(conversations::routes)

@@ -117,6 +117,11 @@ async fn list(cfg: &AppConfig) -> Result<()> {
             println!("    checked: {}", at.format("%Y-%m-%d %H:%M UTC"));
         }
         println!("    credentials: {credentials}");
+        match p.last_event_at {
+            Some(at) => println!("    last webhook event: {}", at.format("%Y-%m-%d %H:%M UTC")),
+            None if p.source == "connected" => println!("    last webhook event: none yet"),
+            None => {}
+        }
     }
     Ok(())
 }

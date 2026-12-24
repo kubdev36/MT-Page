@@ -34,6 +34,7 @@ fn env(run: &str, n: u32, content: &str, sent_at: DateTime<Utc>) -> MessageEnvel
         source: "test".into(),
         attachments: Vec::new(),
         quoted_id: None,
+        direction: Default::default(),
     }
 }
 

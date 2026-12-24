@@ -35,6 +35,7 @@ async fn conversation(pool: &PgPool, channel: &str) -> i64 {
         source: "test".into(),
         attachments: Vec::new(),
         quoted_id: None,
+        direction: Default::default(),
     };
     persist_batch(pool, &[env]).await.unwrap();
     list_conversations(pool, &[channel.into()], None, 1)

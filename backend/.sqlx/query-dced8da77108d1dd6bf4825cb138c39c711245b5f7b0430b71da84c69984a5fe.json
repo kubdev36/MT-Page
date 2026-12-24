@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE customers SET name = $2, profile_checked_at = now(), updated_at = now()\n         WHERE id = $1 AND name IS NULL AND $2::text IS NOT NULL\n         RETURNING updated_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "customers",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dced8da77108d1dd6bf4825cb138c39c711245b5f7b0430b71da84c69984a5fe"
+}

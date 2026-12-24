@@ -9,10 +9,10 @@
 use std::time::{Duration, Instant};
 
 use actix_web::{HttpRequest, HttpResponse, post, web};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use contracts::{
-    AttachmentKind, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, InboundAttachment, Link, MessageDto, MessageEnvelope,
-    MessageState, MockReceiptRequest, MockWebhookRequest, RealtimeEvent, Video,
+    AttachmentKind, Direction, ENVELOPE_SCHEMA_VERSION, EnvelopeAttachment, InboundAttachment, Link, MessageDto,
+    MessageEnvelope, MessageState, MockReceiptRequest, MockWebhookRequest, RealtimeEvent, Video,
 };
 use queue::EnqueueOutcome;
 use realtime::PendingAdd;
@@ -127,6 +127,31 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
         );
     }
 
+    let envelope = envelope(input, raw, &trace_id, received_at, "mock", Direction::Inbound);
+    let message_id = envelope.external_message_id.clone();
+    match enqueue_message(&state, envelope, &trace_id, started).await {
+        Ok(enqueued) => HttpResponse::Ok().json(WebhookResponse {
+            accepted: true,
+            duplicate: Some(enqueued == Enqueued::Duplicate),
+            message_id: Some(&message_id),
+            trace_id: &trace_id,
+            retryable: None,
+            error: None,
+        }),
+        Err(error) => unavailable(&trace_id, &message_id, error),
+    }
+}
+
+/// A message read from a webhook (`input` already validated) as the queue takes it. `raw`: the event as the
+/// platform sent it, kept in `messages.raw_payload`.
+pub(crate) fn envelope(
+    input: MockWebhookRequest,
+    raw: serde_json::Value,
+    trace_id: &str,
+    received_at: DateTime<Utc>,
+    source: &str,
+    direction: Direction,
+) -> MessageEnvelope {
     for (i, _) in input
         .attachments
         .iter()
@@ -137,9 +162,9 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
         tracing::warn!(stage = "webhook.unsupported", trace_id = %trace_id, kind = %raw["attachments"][i]["type"]);
     }
     let attachments = input.attachments.into_iter().map(envelope_attachment).collect();
-    let envelope = MessageEnvelope {
+    MessageEnvelope {
         schema_version: ENVELOPE_SCHEMA_VERSION,
-        trace_id: trace_id.clone(),
+        trace_id: trace_id.to_string(),
         platform: input.platform,
         channel_id: input.channel_id,
         external_message_id: input.message_id,
@@ -149,14 +174,33 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
         sent_at: input.sent_at,
         received_at,
         raw_payload: raw,
-        source: "mock".to_string(),
+        source: source.to_string(),
         attachments,
         quoted_id: input.quote_message_id,
-    };
+        direction,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Enqueued {
+    Accepted,
+    /// Queued before: the platform sent it again.
+    Duplicate,
+}
+
+/// Returns only once the job is committed (write-behind, ADR-004). `Err`: not queued, or not known; the platform
+/// may send it again safely (the message key is the job's idempotency key).
+pub(crate) async fn enqueue_message(
+    state: &AppState,
+    envelope: MessageEnvelope,
+    trace_id: &str,
+    started: Instant,
+) -> Result<Enqueued, String> {
     let message_id = envelope.external_message_id.clone();
     let channel_id = envelope.channel_id.clone();
-    // Built now: the envelope moves into the queue.
-    let pending_message = pending_dto(&envelope);
+    // Built now: the envelope moves into the queue. A message of the page may be the echo of our own reply: it is
+    // not shown before the worker decided.
+    let pending_message = (envelope.direction == Direction::Inbound).then(|| pending_dto(&envelope));
 
     let mut storage = state.storage.clone();
     let result = common::timing::pg(tokio::time::timeout(
@@ -177,16 +221,13 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
                 waker.wake();
             }
             // Only after the job is durable. Never fails the webhook (Redis down: shown after DB commit).
-            if !duplicate {
-                add_pending(&state.pending, pending_message, &trace_id).await;
+            if let (Some(pending), false) = (pending_message, duplicate) {
+                add_pending(&state.pending, pending, trace_id).await;
             }
-            HttpResponse::Ok().json(WebhookResponse {
-                accepted: true,
-                duplicate: Some(duplicate),
-                message_id: Some(&message_id),
-                trace_id: &trace_id,
-                retryable: None,
-                error: None,
+            Ok(if duplicate {
+                Enqueued::Duplicate
+            } else {
+                Enqueued::Accepted
             })
         }
         Ok(Err(e)) => {
@@ -194,18 +235,14 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
                 stage = "queue.enqueue.failed", trace_id = %trace_id, message_id = %message_id, duration_ms,
                 error = %e,
             );
-            unavailable(&trace_id, &message_id, format!("enqueue failed: {e}"))
+            Err(format!("enqueue failed: {e}"))
         }
         Err(_) => {
             // The INSERT may or may not have committed; a retry is safe (idempotency key).
             tracing::error!(
                 stage = "queue.enqueue.timeout", trace_id = %trace_id, message_id = %message_id, duration_ms,
             );
-            unavailable(
-                &trace_id,
-                &message_id,
-                "enqueue timed out, outcome unknown; retry".to_string(),
-            )
+            Err("enqueue timed out, outcome unknown; retry".to_string())
         }
     }
 }

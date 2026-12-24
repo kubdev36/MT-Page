@@ -175,6 +175,23 @@ impl ZaloApi {
         Ok(items)
     }
 
+    /// The name the user shows on Zalo, if any. `Refused`: Zalo will not tell (the user never wrote to the OA).
+    /// Only from the spare part of the OA's limit: `Limited` when replies may need it.
+    pub async fn user_name(&self, oa: &str, token: &str, user: &str) -> Result<Option<String>, ZaloError> {
+        self.limiter.acquire_spare(oa, Instant::now()).map_err(ZaloError::Limited)?;
+        let data = json!({ "user_id": user }).to_string();
+        let request = self
+            .http
+            .get(format!("{}/v3.0/oa/user/detail", self.base))
+            .query(&[("data", data)]);
+        let answer = self.call(oa, token, request).await?;
+        Ok(answer["display_name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_string))
+    }
+
     async fn call(&self, oa: &str, token: &str, request: reqwest::RequestBuilder) -> Result<Value, ZaloError> {
         let answer = request.header("access_token", token).send().await.map_err(|e| {
             if e.is_connect() {
@@ -305,6 +322,16 @@ impl RateLimiter {
     }
 
     fn acquire(&self, oa: &str, now: Instant) -> Result<(), Duration> {
+        self.acquire_within(oa, now, self.per_minute)
+    }
+
+    /// For what can wait (a customer's name): only while the OA has used less than a quarter of its limit, so that
+    /// replies, and the history lookups that keep them from going twice, always have the rest.
+    fn acquire_spare(&self, oa: &str, now: Instant) -> Result<(), Duration> {
+        self.acquire_within(oa, now, self.per_minute / 4)
+    }
+
+    fn acquire_within(&self, oa: &str, now: Instant, cap: usize) -> Result<(), Duration> {
         let mut oas = self.oas.lock().unwrap();
         let state = oas.entry(oa.to_string()).or_default();
         if let Some(until) = state.paused_until.filter(|t| *t > now) {
@@ -318,7 +345,8 @@ impl RateLimiter {
             state.recent.pop_front();
         }
         match state.recent.front() {
-            Some(oldest) if state.recent.len() >= self.per_minute => Err(*oldest + RATE_WINDOW - now),
+            Some(oldest) if state.recent.len() >= cap => Err(*oldest + RATE_WINDOW - now),
+            None if cap == 0 => Err(RATE_WINDOW),
             _ => {
                 state.recent.push_back(now);
                 Ok(())
@@ -334,6 +362,19 @@ impl RateLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_can_wait_takes_only_a_quarter_of_the_limit() {
+        let (l, t) = (RateLimiter::new(8), Instant::now());
+        assert_eq!(l.acquire_spare("a", t), Ok(()));
+        assert_eq!(l.acquire_spare("a", t), Ok(()));
+        assert!(l.acquire_spare("a", t).is_err());
+        for _ in 0..6 {
+            assert_eq!(l.acquire("a", t), Ok(()), "replies still have the rest");
+        }
+        assert!(l.acquire("a", t).is_err());
+        assert!(RateLimiter::new(3).acquire_spare("b", t).is_err(), "no quarter of 3");
+    }
 
     #[test]
     fn limiter_counts_any_60_seconds_per_oa() {

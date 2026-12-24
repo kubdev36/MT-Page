@@ -42,6 +42,8 @@ pub struct PageRow {
     pub status_checked_at: Option<DateTime<Utc>>,
     pub has_credentials: bool,
     pub credentials_expires_at: Option<DateTime<Utc>>,
+    /// The last webhook event of the page, noted at most once a minute.
+    pub last_event_at: Option<DateTime<Utc>>,
 }
 
 /// Every page that has a row, connected or not, by name.
@@ -49,7 +51,7 @@ pub async fn all(pool: &PgPool) -> Result<Vec<PageRow>, sqlx::Error> {
     sqlx::query_as!(
         PageRow,
         r#"SELECT channel_id, platform, name, source, external_id, status, status_detail, status_checked_at,
-                  credentials IS NOT NULL AS "has_credentials!", credentials_expires_at
+                  credentials IS NOT NULL AS "has_credentials!", credentials_expires_at, last_event_at
            FROM pages
            ORDER BY lower(name), channel_id"#
     )
@@ -216,4 +218,35 @@ pub async fn disconnect(pool: &PgPool, channel_id: &str) -> Result<bool, sqlx::E
     .execute(pool)
     .await?;
     Ok(updated.rows_affected() == 1)
+}
+
+/// A connected page as the webhooks find it: by the platform's id of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InboundPage {
+    pub platform: String,
+    pub external_id: String,
+    pub channel_id: String,
+}
+
+/// The connected pages that take events: every one but the disconnected.
+pub async fn inbound(pool: &PgPool) -> Result<Vec<InboundPage>, sqlx::Error> {
+    sqlx::query_as!(
+        InboundPage,
+        r#"SELECT platform, external_id AS "external_id!", channel_id FROM pages
+           WHERE source = 'connected' AND status <> 'disconnected' AND external_id IS NOT NULL
+           ORDER BY channel_id"#
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// The platform sent an event for these pages.
+pub async fn events_seen(pool: &PgPool, channels: &[String]) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE pages SET last_event_at = now() WHERE channel_id = ANY($1)",
+        channels
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
 }

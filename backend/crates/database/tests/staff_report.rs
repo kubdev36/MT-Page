@@ -30,6 +30,7 @@ async fn conversation(pool: &PgPool, channel: &str) -> (i64, i64, i64) {
         source: "test".into(),
         attachments: Vec::new(),
         quoted_id: None,
+        direction: Default::default(),
     };
     persist_batch(pool, &[env]).await.unwrap();
     sqlx::query_as(
