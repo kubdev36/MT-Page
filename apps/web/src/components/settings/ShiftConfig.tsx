@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import type { AssignmentConfig, AssignmentShift, Person } from "@/lib/api";
 import { comingDaysOff, daysText, hoursText, longDate, newShift, running, shiftProblem, shortDate, vietnamDate, WEEKDAYS } from "@/lib/shifts";
 import { cn } from "@/lib/utils";
-import { PersonCell, TimeOfDay } from "./AssignmentSettings";
+import { PersonCell, TimeOfDay } from "./AssignmentParts";
 import { FormDialog, INPUT } from "./LabelDialogs";
 
 const NOTE = "rounded-md border border-cyan-200 bg-cyan-50 px-3.5 py-2.5 text-[13px] leading-6 text-cyan-900";
