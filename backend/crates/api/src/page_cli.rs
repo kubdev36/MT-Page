@@ -4,17 +4,18 @@
 //! `page connect` reads the access token from MTM_PAGE_TOKEN and the refresh token from MTM_PAGE_REFRESH_TOKEN, or
 //! else from the first two lines of standard input, so that they are not seen in the process list. They are sealed
 //! with CHANNEL_SECRET_KEY before they reach the database. With a refresh token the worker renews the access token at
-//! once and then before it expires (ZALO_APP_ID, ZALO_APP_SECRET); without one the page stops working when it expires. The API and
+//! once and then before it expires (ZALO_APP_ID, ZALO_APP_SECRET); without one the page stops working when it expires.
+//! A Facebook page has no refresh token: its page token does not expire. The API and
 //! the worker see the change within a few seconds.
 
 use anyhow::{Context, Result, bail};
 use common::{AppConfig, PageCredentials};
 use database::pages::{self, Connect, ConnectPage};
 
-const USAGE: &str = "Use: mtm-api page list | page connect <channel id> --platform zalo_oa --external-id <id of the OA> \
+const USAGE: &str = "Use: mtm-api page list | page connect <channel id> --platform zalo_oa|facebook --external-id <id of the OA or page> \
                      [--name <name>] | page disconnect <channel id>";
-/// The platforms the worker can send to (`worker/src/channels`).
-const PLATFORMS: [&str; 1] = ["zalo_oa"];
+/// The platforms MTMPage takes (`worker/src/channels`, `api/src/inbound`).
+const PLATFORMS: [&str; 2] = ["zalo_oa", "facebook"];
 
 pub async fn run(cfg: &AppConfig, args: &[String]) -> Result<()> {
     match (args.first().map(String::as_str), args.get(1)) {
@@ -63,12 +64,26 @@ async fn connect(cfg: &AppConfig, channel: &str, options: &[String]) -> Result<(
         bail!("CHANNEL_SECRET_KEY is not set: tokens are only stored sealed (openssl rand -base64 32)");
     };
     let (access_token, refresh_token) = read_tokens()?;
-    if refresh_token.is_none() {
+    if platform == "facebook" {
+        // A page token got from a long-lived user token does not expire; it stops working when the user changes
+        // their password or takes the app off.
+        if refresh_token.is_some() {
+            bail!("a Facebook page has no refresh token: give the page token only");
+        }
+        if cfg.facebook.is_none() {
+            eprintln!("FB_APP_ID, FB_APP_SECRET and FB_VERIFY_TOKEN must be set, or the page's webhook is off");
+        }
+    } else if refresh_token.is_none() {
         eprintln!("no refresh token: the access token is not renewed, the page stops working when it expires");
     } else if cfg.zalo_app.is_none() {
         eprintln!("ZALO_APP_ID and ZALO_APP_SECRET must be set for the worker, or it cannot renew the token");
     }
-    let renewable = refresh_token.is_some();
+    let renewable = platform == "zalo_oa" && refresh_token.is_some();
+    let meta_name = match platform {
+        "facebook" => Some(facebook_page(cfg, &access_token, external_id).await?),
+        _ => None,
+    };
+    let name = name.or(meta_name.as_deref().filter(|n| !n.is_empty()));
     let credentials = PageCredentials {
         access_token,
         refresh_token,
@@ -90,6 +105,60 @@ async fn connect(cfg: &AppConfig, channel: &str, options: &[String]) -> Result<(
         Connect::TakenBy(other) => bail!("{platform} {external_id} is already connected as '{other}'"),
     }
     Ok(())
+}
+
+/// Facebook: checks that the token is the page's own and subscribes the page to the app's webhook, before anything
+/// is stored. Returns the page's name on Facebook.
+async fn facebook_page(cfg: &AppConfig, token: &str, page_id: &str) -> Result<String> {
+    let base = format!(
+        "{}/{}",
+        cfg.facebook_graph_url.trim_end_matches('/'),
+        cfg.facebook_graph_version
+    );
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()?;
+    // The token is in the address: a reqwest error is printed without it.
+    let call = async |request: reqwest::RequestBuilder| -> Result<serde_json::Value> {
+        let answer = request
+            .query(&[("access_token", token)])
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("Meta did not answer: {}", e.without_url()))?;
+        let body: serde_json::Value = answer
+            .json()
+            .await
+            .map_err(|e| anyhow::anyhow!("Meta's answer is not JSON: {}", e.without_url()))?;
+        if let Some(e) = body.get("error") {
+            bail!(
+                "Meta refused: {} (code {})",
+                e["message"].as_str().unwrap_or_default(),
+                e["code"]
+            );
+        }
+        Ok(body)
+    };
+    let me = call(http.get(format!("{base}/me")).query(&[("fields", "id,name")]))
+        .await
+        .context("checking the page token")?;
+    if me["id"].as_str() != Some(page_id) {
+        bail!(
+            "the token is of {}, not of page {page_id}: give the page's own token (a page token, not a user token)",
+            me["id"]
+        );
+    }
+    let fields = "messages,message_echoes,message_reads,message_deliveries";
+    let subscribed = call(
+        http.post(format!("{base}/me/subscribed_apps"))
+            .query(&[("subscribed_fields", fields)]),
+    )
+    .await
+    .context("subscribing the page to the app's webhook")?;
+    if subscribed["success"].as_bool() != Some(true) {
+        bail!("Meta did not subscribe the page to the app's webhook");
+    }
+    eprintln!("page {page_id} subscribed to the app's webhook ({fields})");
+    Ok(me["name"].as_str().unwrap_or_default().trim().to_string())
 }
 
 async fn list(cfg: &AppConfig) -> Result<()> {

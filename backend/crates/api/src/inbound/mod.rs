@@ -9,6 +9,7 @@
 //!
 //! `/webhooks/mock` (`webhook.rs`) stays as it was, for the pages of MOCK_CHANNELS.
 
+pub mod facebook;
 pub mod zalo_oa;
 
 use std::time::Instant;
@@ -38,8 +39,11 @@ pub enum Event {
         /// The customer's conversation, as the platform names it.
         conversation: String,
         kind: ReceiptKind,
+        /// Empty with `watermark`.
         message_ids: Vec<String>,
         at: DateTime<Utc>,
+        /// Every reply sent up to `at`, not `message_ids` (Messenger).
+        watermark: bool,
     },
     /// An event we do not use (a follow, a form, a reaction for now).
     Ignored { page: Option<String>, kind: String },
@@ -124,12 +128,36 @@ pub async fn receive(state: &AppState, req: &HttpRequest, body: &[u8], channel: 
                 Event::Receipt {
                     conversation,
                     kind,
-                    message_ids,
+                    mut message_ids,
                     at,
+                    watermark,
                     ..
                 },
                 Some(channel_id),
             ) => {
+                if watermark {
+                    let found = common::timing::pg(database::receipts::ids_up_to(
+                        &state.pg,
+                        &channel_id,
+                        &conversation,
+                        kind,
+                        at,
+                        domain::MAX_RECEIPT_IDS,
+                    ))
+                    .await;
+                    message_ids = match found {
+                        Ok(ids) => ids,
+                        Err(e) => {
+                            tracing::error!(stage = "receipt.watermark", platform, trace_id = %trace_id, error = %e);
+                            return unavailable(&trace_id, "database unavailable, retry".into());
+                        }
+                    };
+                    if message_ids.is_empty() {
+                        // Nothing sent since the last one, or only replies we did not send.
+                        accepted += 1;
+                        continue;
+                    }
+                }
                 let receipt = MockReceiptRequest {
                     platform: platform.to_string(),
                     channel_id,

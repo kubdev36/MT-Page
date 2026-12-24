@@ -32,6 +32,11 @@ x-backend: &backend
     ZALO_OA_SECRET_KEY: ${ZALO_OA_SECRET_KEY:-}
     ZALO_APP_SECRET: ${ZALO_APP_SECRET:-}
     ZALO_OAUTH_URL: ${ZALO_OAUTH_URL:-https://oauth.zaloapp.com}
+    FB_APP_ID: ${FB_APP_ID:-}
+    FB_APP_SECRET: ${FB_APP_SECRET:-}
+    FB_VERIFY_TOKEN: ${FB_VERIFY_TOKEN:-}
+    FB_GRAPH_URL: ${FB_GRAPH_URL:-https://graph.facebook.com}
+    FB_GRAPH_VERSION: ${FB_GRAPH_VERSION:-v27.0}
     RUST_LOG: ${RUST_LOG:-info}
   logging: &logging
     driver: json-file

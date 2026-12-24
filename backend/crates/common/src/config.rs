@@ -113,6 +113,14 @@ pub struct AppConfig {
     /// Not set: they are not renewed, and stop working within about a day.
     #[serde(skip)]
     pub zalo_app: Option<ZaloApp>,
+    /// `FB_APP_ID`, `FB_APP_SECRET` and `FB_VERIFY_TOKEN`: the Meta app of Messenger pages (ADR-030). Not set:
+    /// the webhook of Facebook pages is off (404).
+    #[serde(skip)]
+    pub facebook: Option<FacebookApp>,
+    /// The Graph API: `https://graph.facebook.com` on Meta, the simulator of `mtm-sim` by default.
+    pub facebook_graph_url: String,
+    /// Like `v27.0`: Meta keeps a version about two years.
+    pub facebook_graph_version: String,
 
     /// Images (ADR-011) on disk: the API and the worker must use the same directory. Not used with [`S3Settings`].
     pub media_dir: String,
@@ -183,6 +191,45 @@ impl fmt::Debug for ZaloApp {
         f.debug_struct("ZaloApp")
             .field("app_id", &self.app_id)
             .finish_non_exhaustive()
+    }
+}
+
+/// The Meta app: Meta signs webhooks with the app secret, and asks for the verify token once, when the webhook is
+/// set up. Never printed but the app id.
+#[derive(Clone)]
+pub struct FacebookApp {
+    pub app_id: String,
+    pub app_secret: String,
+    pub verify_token: String,
+}
+
+impl fmt::Debug for FacebookApp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FacebookApp")
+            .field("app_id", &self.app_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl FacebookApp {
+    fn from_lookup(get: &impl Fn(&str, &str) -> String) -> Result<Option<Self>> {
+        let keys = ["FB_APP_ID", "FB_APP_SECRET", "FB_VERIFY_TOKEN"];
+        let values: Vec<String> = keys.iter().map(|k| get(k, "").trim().to_string()).collect();
+        if values.iter().all(String::is_empty) {
+            return Ok(None);
+        }
+        if let Some(missing) = keys.iter().zip(&values).find(|(_, v)| v.is_empty()) {
+            bail!(
+                "{} is not set: the Meta app needs FB_APP_ID, FB_APP_SECRET and FB_VERIFY_TOKEN",
+                missing.0
+            );
+        }
+        let [app_id, app_secret, verify_token] = values.try_into().expect("three values");
+        Ok(Some(Self {
+            app_id,
+            app_secret,
+            verify_token,
+        }))
     }
 }
 
@@ -385,6 +432,18 @@ impl AppConfig {
                     app_id: app_id.to_string(),
                     app_secret: secret.to_string(),
                 }),
+            },
+            facebook: FacebookApp::from_lookup(&get)?,
+            facebook_graph_url: get("FB_GRAPH_URL", "http://127.0.0.1:3002"),
+            facebook_graph_version: match get("FB_GRAPH_VERSION", "v27.0").trim() {
+                v if v.strip_prefix('v').is_some_and(|n| {
+                    n.split_once('.')
+                        .is_some_and(|(a, b)| a.parse::<u32>().is_ok() && b.parse::<u32>().is_ok())
+                }) =>
+                {
+                    v.to_string()
+                }
+                other => bail!("FB_GRAPH_VERSION must be like v27.0, got '{other}'"),
             },
             media_dir: get("MEDIA_DIR", "media"),
             s3: S3Settings::from_lookup(&get)?,
@@ -602,6 +661,27 @@ mod tests {
         assert!(cfg.zalo_webhook.is_none(), "the webhook has its own key");
         let printed = format!("{:?}", cfg.zalo_app);
         assert!(printed.contains("app") && !printed.contains("s3cret"), "{printed}");
+    }
+
+    #[test]
+    fn the_meta_app_needs_all_three_values_and_never_prints_its_secrets() {
+        let cfg = load_pairs(&[]).unwrap();
+        assert!(cfg.facebook.is_none());
+        assert_eq!(cfg.facebook_graph_version, "v27.0");
+        assert!(load_pairs(&[("FB_APP_ID", "app")]).is_err());
+        assert!(load_pairs(&[("FB_APP_ID", "app"), ("FB_APP_SECRET", "s3cret")]).is_err());
+        let all = [
+            ("FB_APP_ID", "app"),
+            ("FB_APP_SECRET", "s3cret"),
+            ("FB_VERIFY_TOKEN", "v3rify"),
+        ];
+        let printed = format!("{:?}", load_pairs(&all).unwrap().facebook);
+        assert!(
+            printed.contains("app") && !printed.contains("s3cret") && !printed.contains("v3rify"),
+            "{printed}"
+        );
+        assert!(load_pairs(&[("FB_GRAPH_VERSION", "27")]).is_err());
+        assert!(load_pairs(&[("FB_GRAPH_VERSION", "v28.0")]).is_ok());
     }
 
     #[test]

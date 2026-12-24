@@ -140,7 +140,7 @@ Mỗi page gửi tin qua adapter của nền tảng nó (ADR-030, `worker/src/ch
 - page của `MOCK_CHANNELS` có token trong `ZALO_ACCESS_TOKENS`: gửi qua Zalo OA;
 - page khác của `MOCK_CHANNELS`: gửi qua nền tảng giả (`PLATFORM_URL`).
 
-Hiện chỉ gửi được qua Zalo OA.
+Page kết nối gửi được qua Zalo OA và Messenger (page Facebook).
 
 Tin đến từ nền tảng qua webhook của nền tảng đó (`api/src/inbound/`). Webhook Zalo `POST /webhooks/zalo_oa` bật khi có `ZALO_APP_ID` và `ZALO_OA_SECRET_KEY`; nó nhận sự kiện của mọi page Zalo đã kết nối:
 
@@ -148,17 +148,29 @@ Tin đến từ nền tảng qua webhook của nền tảng đó (`api/src/inbou
 - tin OA gửi: tin của MTMPage quay về (không hiện lần hai), và tin nhân viên gõ ở trang OA của Zalo, hiện như tin đã gửi không có người gửi;
 - khách đã nhận, đã xem.
 
-Chữ ký sai thì 401. Sự kiện của OA chưa kết nối, hay loại không dùng, được trả 200 rồi bỏ. Tên khách lấy từ Zalo (worker hỏi mỗi khách một lần) khi khách chưa có tên; tên nhân viên đặt không bao giờ bị thay. `page list` cho biết lúc nhận sự kiện gần nhất của page.
+Webhook Messenger `/webhooks/facebook` bật khi có `FB_APP_ID`, `FB_APP_SECRET` và `FB_VERIFY_TOKEN`; nó nhận sự kiện của mọi page Facebook đã kết nối:
+
+- `GET`: Meta kiểm tra webhook một lần khi cài ứng dụng, `hub.verify_token` phải đúng `FB_VERIFY_TOKEN`;
+- tin của khách (chữ, ảnh, GIF, sticker, file, âm thanh, video, link, bài viết và reel chia sẻ; loại khác hiện là "không hỗ trợ"), kể cả tin trả lời một tin khác. Meta gom nhiều sự kiện vào một lần gọi: đọc theo thứ tự thời gian, gửi lại vẫn chỉ một tin;
+- tin page gửi: tin của MTMPage quay về (không hiện lần hai), và tin nhân viên gõ ở hộp thư của Meta (Business Suite, ứng dụng Pages), hiện như tin đã gửi không có người gửi;
+- đã nhận, đã xem: Meta báo "đã xem đến thời điểm T", nên mọi tin của ta gửi trước T được tính là đã xem;
+- thả cảm xúc, sửa tin, nút bấm, chuyển hội thoại sang ứng dụng khác: trả 200, ghi log, chưa hiện.
+
+Meta chỉ cho trả lời trong 24 giờ kể từ tin gần nhất của khách; sau đó tin báo "Gửi lỗi" kèm lý do. Một tin Messenger là chữ hoặc một tệp, nên tin trả lời đi thành chữ trước, rồi từng ảnh, từng file (ảnh JPG, PNG, GIF tới 8 MB, file tới 25 MB; không gửi được sticker Zalo). Mất phản hồi khi gửi thì worker tìm tin trong hội thoại (API Conversations) chứ không gửi lại. Tên khách chỉ có khi ứng dụng được Meta cấp Advanced Access cho hồ sơ người dùng.
+
+Chữ ký sai thì 401. Sự kiện của page chưa kết nối, hay loại không dùng, được trả 200 rồi bỏ. Tên khách lấy từ nền tảng (worker hỏi mỗi khách một lần) khi khách chưa có tên; tên nhân viên đặt không bao giờ bị thay. `page list` cho biết lúc nhận sự kiện gần nhất của page.
 
 | Lệnh (trong `backend/`) | Việc |
 |---|---|
 | `mtm-api page list` | Các page, nguồn (cấu hình hay kết nối), trạng thái, có token hay không. Không bao giờ in token |
-| `mtm-api page connect <mã page> --platform zalo_oa --external-id <mã OA> [--name "<tên>"]` | Kết nối, hoặc kết nối lại với token mới. Access token đọc từ `MTM_PAGE_TOKEN`, refresh token từ `MTM_PAGE_REFRESH_TOKEN` (hoặc gõ vào 2 dòng khi được hỏi), mã hóa bằng `CHANNEL_SECRET_KEY` rồi mới lưu. Một page của `MOCK_CHANNELS` kết nối theo cách này thì chuyển thành page kết nối |
+| `mtm-api page connect <mã page> --platform zalo_oa\|facebook --external-id <mã OA hoặc mã page> [--name "<tên>"]` | Kết nối, hoặc kết nối lại với token mới. Access token đọc từ `MTM_PAGE_TOKEN`, refresh token từ `MTM_PAGE_REFRESH_TOKEN` (hoặc gõ vào 2 dòng khi được hỏi), mã hóa bằng `CHANNEL_SECRET_KEY` rồi mới lưu. Một page của `MOCK_CHANNELS` kết nối theo cách này thì chuyển thành page kết nối. Facebook: chỉ page token (không có refresh token); lệnh kiểm token đúng là của page đó rồi đăng ký page vào webhook của ứng dụng (`subscribed_apps`), lấy tên page nếu không có `--name` |
 | `mtm-api page disconnect <mã page>` | Ngắt kết nối: xóa token, page không còn trong hộp thư, hội thoại cũ vẫn giữ |
 
 Access token Zalo sống khoảng 25 giờ. Page kết nối kèm refresh token được worker gia hạn (cần `ZALO_APP_ID`, `ZALO_APP_SECRET`): ngay sau khi kết nối, rồi 1 giờ trước khi hết hạn. Mỗi refresh token chỉ dùng được một lần, nên mỗi lần gia hạn chỉ một worker làm. `page list` cho biết lần gia hạn tới. Không có refresh token thì page ngừng gửi được khi token hết hạn.
 
-Nền tảng không nhận token nữa (Zalo -216, -220) thì tin đang gửi báo "Gửi lỗi" ngay kèm lý do, page chuyển sang `token_invalid` (xem bằng `page list`) và được gia hạn ngay nếu có refresh token; gia hạn được thì page về `active`, bấm "Thử lại" ở tin đó. Zalo từ chối refresh token thì page giữ `token_invalid` kèm lý do: kết nối lại rồi bấm "Thử lại". Page có token trong `ZALO_ACCESS_TOKENS` tự về `active` khi gửi được tin.
+Page token Facebook không hết hạn, nhưng mất hiệu lực khi người cấp đổi mật khẩu hay gỡ ứng dụng.
+
+Nền tảng không nhận token nữa (Zalo -216, -220; Meta 190) thì tin đang gửi báo "Gửi lỗi" ngay kèm lý do, page chuyển sang `token_invalid` (xem bằng `page list`) và được gia hạn ngay nếu có refresh token; gia hạn được thì page về `active`, bấm "Thử lại" ở tin đó. Zalo từ chối refresh token thì page giữ `token_invalid` kèm lý do: kết nối lại rồi bấm "Thử lại". Page có token trong `ZALO_ACCESS_TOKENS` tự về `active` khi gửi được tin.
 
 ## API
 
@@ -168,6 +180,7 @@ Nền tảng không nhận token nữa (Zalo -216, -220) thì tin đang gửi b�
 | `POST /auth/logout`, `GET /auth/me` | Đăng xuất (204); người đang đăng nhập `{"id","username","displayName"}` |
 | `POST /webhooks/mock` | Nhận tin giả. 200 = đã vào hàng đợi bền (`duplicate: true` nếu trùng); 400 sai dữ liệu; 403 kênh ngoài phạm vi; 503 PG lỗi, gửi lại. Ảnh: `"attachments":[{"type":"image","url":"…"}]`, khi đó `content` được để trống. File: `{"type":"file","url":"…","name":"bao-gia.pdf","size":12345}` (`name`, `size` không bắt buộc) |
 | `POST /webhooks/zalo_oa` | Sự kiện của Zalo OA (ADR-030), chữ ký `X-ZEvent-Signature`. 200 khi đã vào hàng đợi bền hoặc đã bỏ (page chưa kết nối, loại không dùng); 401 sai chữ ký; 503 PG lỗi. Tắt (404) khi thiếu `ZALO_APP_ID`, `ZALO_OA_SECRET_KEY` |
+| `GET`, `POST /webhooks/facebook` | Sự kiện Messenger của page Facebook (ADR-030), chữ ký `X-Hub-Signature-256`. `GET`: Meta kiểm tra webhook (`hub.verify_token`, trả `hub.challenge`; sai thì 403). `POST`: như webhook Zalo; một sự kiện không đọc được thì bỏ, không trả lỗi, vì Meta lỗi nhiều sẽ ngừng gửi cho cả ứng dụng. Tắt (404) khi thiếu `FB_APP_ID`, `FB_APP_SECRET`, `FB_VERIFY_TOKEN` |
 | `POST /webhooks/mock/receipts` | Khách đã nhận hoặc đã xem tin của ta. Body `{"platform":"mock","channelId","conversationId","event":"received"\|"seen","messageIds":[...],"at"}`, `messageIds` là mã tin của nền tảng. Ghi DB ngay, báo lại nhiều lần không sao; 503 thì gửi lại |
 | `GET /conversations?channels=&before=&limit=&labels=&assignee=&phone=&unreplied=` | Danh sách hội thoại, mới nhất trước, phân trang bằng cursor (mặc định 50, tối đa 200 mỗi trang). Trang đầu có thêm hội thoại chưa ghi xong DB (id âm). `labels=1,2` kèm `match=any|all|only` (mặc định `any`), hoặc `labels=none`. `assignee=`: mã nhân viên, `me`, `team:<id>` và `none` (chưa được chia), cách nhau bằng dấu phẩy, khớp một trong số đó là được; `phone=1`: chỉ hội thoại có số điện thoại; `unreplied=1`: chỉ hội thoại có tin cuối là của khách; có lọc thì chỉ trả hội thoại đã ghi DB |
 | `GET /conversations/label-counts?channels=` | Số hội thoại người đang đăng nhập thấy được trên mỗi nhãn `{"items":[{"labelId","count"}]}`, cho khung lọc theo nhãn |
@@ -198,7 +211,7 @@ Nền tảng không nhận token nữa (Zalo -216, -220) thì tin đang gửi b�
 | `listen --run X [--seconds S] [--expect N] [--disconnect-after N]` | Client WebSocket giống UI: upsert theo key, pending không bao giờ đè persisted, resync qua REST. Ghi `runs/X/ws.csv` |
 | `verify --run X [--reads]` | Chờ hàng đợi rỗng, so tập ID với DB, kiểm tra outbox, unread, tin cuối, DLQ. Độ trễ lưu tính đến lúc COMMIT thật. `--reads`: trong lúc chạy có người đánh dấu đã đọc, nên chỉ yêu cầu unread không vượt số tin |
 | `stages --run X` | Tách độ trễ theo chặng: enqueue → chờ hàng đợi → chờ gom lô → ghi DB → outbox → WebSocket |
-| `platform [--fail-rate P] [--lost-response-rate P] [--latency-ms N] [--receipts-url URL]` | Nền tảng giả nhận tin trả lời (cổng 3002). Chống trùng theo `Idempotency-Key`. `GET /deliveries` xem khách đã nhận gì; `GET /images/{tên}`, `GET /files/{tên}`, `GET /videos/{tên}`, `GET /voices/{tên}` và `GET /api/emoticon/oasticker?eid={mã}` là ảnh, file, video, tin thoại và sticker khách gửi; `POST /media` nhận ảnh và file của nhân viên; `POST /admin/config` đổi hành vi |
+| `platform [--fail-rate P] [--lost-response-rate P] [--latency-ms N] [--receipts-url URL]` | Nền tảng giả nhận tin trả lời (cổng 3002). Chống trùng theo `Idempotency-Key`. `GET /deliveries` xem khách đã nhận gì; `GET /images/{tên}`, `GET /files/{tên}`, `GET /videos/{tên}`, `GET /voices/{tên}` và `GET /api/emoticon/oasticker?eid={mã}` là ảnh, file, video, tin thoại và sticker khách gửi; `POST /media` nhận ảnh và file của nhân viên; `POST /admin/config` đổi hành vi. Kèm bộ giả lập Messenger (Graph API: gửi tin, Conversations, hồ sơ khách, `subscribed_apps`, `debug_token`), webhook ký như Meta, page `fb-page-001..003` với token `pt-<page>-1`, `--messenger-webhook URL`; `/admin/messenger/*` để khách nhắn, gửi lại sự kiện, báo đã xem, đổi token |
 | `reply --run X --count N [--tag T] [--dup-each K] [--reject-every N] [--demo]` | Gửi tin trả lời qua API như UI, vào các hội thoại của run X; lỗi mạng/503 thì gửi lại cùng mã tin |
 | `verify-out --run X [--tag T] [--expect-failed N]` | Chờ gửi xong, đối chiếu DB với nền tảng: đủ tin, mỗi khách nhận đúng 1 lần, đúng thứ tự từng hội thoại |
 
@@ -286,6 +299,9 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `ZALO_APP_SECRET` | (trống) | "App Secret Key" của ứng dụng Zalo, đi cùng `ZALO_APP_ID`: worker gia hạn token của page kết nối. Không ghi ra log |
 | `ZALO_OAUTH_URL` | `http://127.0.0.1:3002` | Nơi Zalo gia hạn token (`https://oauth.zaloapp.com` khi chạy thật). Mặc định là nền tảng giả |
 | `ZALO_RATE_PER_MINUTE` | `100` | Số lượt gọi Zalo mỗi phút của một OA, tính riêng trong từng worker |
+| `FB_APP_ID` / `FB_APP_SECRET` / `FB_VERIFY_TOKEN` | (trống) | Ứng dụng Meta của các page Facebook: mã, "App Secret" (Meta ký webhook bằng nó) và chuỗi tự chọn nhập ở mục Webhooks khi cài. Đặt đủ cả ba thì có `/webhooks/facebook`, thiếu một cái thì không chạy. Khóa và chuỗi không ghi ra log |
+| `FB_GRAPH_URL` | `http://127.0.0.1:3002` | Graph API (`https://graph.facebook.com` khi chạy thật). Mặc định là bộ giả lập Messenger của nền tảng giả |
+| `FB_GRAPH_VERSION` | `v27.0` | Phiên bản Graph API; Meta giữ mỗi phiên bản khoảng hai năm |
 | `MEDIA_STORE` | `local` | Nơi lưu ảnh và file (ADR-029): `local` (thư mục `MEDIA_DIR`) hoặc `s3` (bucket riêng tư, xem các biến `S3_*`). Kiểm tra bằng `mtm-api media check`; chép file đang có trên ổ lên bucket bằng `mtm-api media upload-local` (chạy lại được) |
 | `MEDIA_DIR` | `media` | Thư mục chứa ảnh, sticker và file (tính từ thư mục chạy, tức `backend/media`). API và worker phải dùng **cùng một** thư mục |
 | `S3_ENDPOINT` | (trống) | Trống = AWS. Máy local: `http://127.0.0.1:59000` (MinIO của docker compose). Dùng được R2 và các dịch vụ trong nước có API S3 |
@@ -293,7 +309,7 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | (bắt buộc với `s3`) | Máy local: `mtm-media`, `mtm-local`, `mtm-local-secret`. Khóa bí mật không bao giờ được in ra log |
 | `S3_PREFIX` | (trống) | Thêm trước tên mọi file, ví dụ `media/`, khi dùng chung bucket |
 | `S3_VIRTUAL_HOSTED` | tự chọn | `false` (path style) khi có `S3_ENDPOINT`, `true` với AWS |
-| `MEDIA_ALLOWED_HOSTS` | `127.0.0.1:3002` | Các `host` hoặc `host:cổng` mà worker được phép tải ảnh, sticker và file về. URL nằm trong webhook nên không được gọi tùy ý vào mạng nội bộ |
+| `MEDIA_ALLOWED_HOSTS` | `127.0.0.1:3002` | Các `host`, `host:cổng` hoặc `*.tên-miền` (mọi host dưới tên miền đó, cổng mặc định) mà worker được phép tải ảnh, sticker và file về. Messenger: `*.fbcdn.net,lookaside.fbsbx.com`. URL nằm trong webhook nên không được gọi tùy ý vào mạng nội bộ |
 | `FFMPEG` | `ffmpeg` | Chương trình đổi tin thoại sang MP3: tên (tìm trong `PATH`) hoặc đường dẫn đầy đủ. Không chạy được thì worker ghi cảnh báo `media.no_ffmpeg` khi khởi động |
 | `FAULT_SLEEP_AFTER_SEND_MS` | (trống) | **Chỉ để test T19**: worker ngủ sau khi nền tảng nhận tin, trước khi ghi "đã gửi" |
 
@@ -324,7 +340,7 @@ POC-MTPAGE/
 │   └── tools/sim/              # binary mtm-sim: bắn tải, nghe WS, verify, nền tảng giả, gửi trả lời
 ├── tests/
 │   ├── load/                   # T01, T07, các script đo hiệu năng
-│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn), T30 (đã nhận, đã xem), T31 (tin chưa hỗ trợ), T32 (nhãn), T33 (ghi chú), T34 (tin nhắn nhanh), T35 (đăng nhập, nhân viên, phân quyền), T36 (chia hội thoại)
+│   └── failure/                # T02, T03, T04, T11, T12-T14 (đọc ghép pending, Redis lỗi), T15-T17, T18-T20 (trả lời), T22 (ảnh, sticker), T23 (trả lời qua API kiểu Zalo), T24 (file), T25 (vị trí), T26 (liên kết), T27 (video), T28 (tin thoại), T29 (trích dẫn), T30 (đã nhận, đã xem), T31 (tin chưa hỗ trợ), T32 (nhãn), T33 (ghi chú), T34 (tin nhắn nhanh), T35 (đăng nhập, nhân viên, phân quyền), T36 (chia hội thoại), T37-T39 (Zalo: page kết nối, webhook, gia hạn token), T40 (Messenger)
 ├── scripts/                    # start-all, stop-all, reset-db, get-stickers (tải hình sticker của Zalo), get-store-maps (vẽ bản đồ cửa hàng)
 ├── spikes/apalis-pg/           # spike M0, giữ lại làm bằng chứng
 ├── docker-compose.yml

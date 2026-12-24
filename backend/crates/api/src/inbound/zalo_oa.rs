@@ -116,6 +116,7 @@ fn read_event(event: Value) -> Result<Event, String> {
             },
             message_ids,
             at,
+            watermark: false,
         });
     }
     let (direction, page, customer) = if name.starts_with("user_send_") {

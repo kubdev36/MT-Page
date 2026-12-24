@@ -127,6 +127,7 @@ impl Sender {
         let recorded = match self.registry.adapter(&job.channel_id) {
             Ok(Adapter::Mock(channel)) => self.deliver_with(&*channel, &job).await,
             Ok(Adapter::ZaloOa(channel)) => self.deliver_with(&channel, &job).await,
+            Ok(Adapter::Facebook(channel)) => self.deliver_with(&channel, &job).await,
             Err(reason) => {
                 tracing::warn!(stage = "outbound.failed", message_key = %key, trace_id = %job.trace_id,
                     channel_id = %job.channel_id, error = %reason, "the page cannot send");

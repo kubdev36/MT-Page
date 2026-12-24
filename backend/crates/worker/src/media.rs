@@ -230,14 +230,26 @@ async fn copy(
     Ok((content_type, size))
 }
 
-/// An entry is `host` (default port only) or `host:port`.
+/// An entry is `host` (default port only), `host:port`, or `*.domain`: any host under the domain, default port only
+/// (Meta's CDN has a host per region, like `scontent-sin6-2.xx.fbcdn.net`).
 fn host_allowed(url: &Url, allowed: &[String]) -> bool {
     let Some(host) = url.host_str() else { return false };
     let target = match url.port() {
         Some(port) => format!("{host}:{port}"),
         None => host.to_string(),
     };
-    matches!(url.scheme(), "http" | "https") && allowed.iter().any(|a| a.eq_ignore_ascii_case(&target))
+    let host = host.to_ascii_lowercase();
+    let under = |domain: &str| {
+        url.port().is_none()
+            && host.len() > domain.len() + 1
+            && host.ends_with(&domain.to_ascii_lowercase())
+            && host.as_bytes()[host.len() - domain.len() - 1] == b'.'
+    };
+    matches!(url.scheme(), "http" | "https")
+        && allowed.iter().any(|a| match a.strip_prefix("*.") {
+            Some(domain) => !domain.is_empty() && under(domain),
+            None => a.eq_ignore_ascii_case(&target),
+        })
 }
 
 fn backoff(attempts: i32) -> Duration {
@@ -265,6 +277,25 @@ mod tests {
         ] {
             assert!(!ok(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_wildcard_takes_the_hosts_under_its_domain_only() {
+        let allowed = ["*.fbcdn.net".to_string(), "lookaside.fbsbx.com".to_string()];
+        let ok = |u: &str| host_allowed(&Url::parse(u).unwrap(), &allowed);
+        assert!(ok("https://scontent-sin6-2.xx.fbcdn.net/v/t1/a.jpg?oh=1"));
+        assert!(ok("https://SCONTENT.xx.FBCDN.net/a.jpg"));
+        assert!(ok("https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=1"));
+        for bad in [
+            "https://fbcdn.net/a.jpg",
+            "https://evilfbcdn.net/a.jpg",
+            "https://scontent.fbcdn.net.evil.test/a.jpg",
+            "https://scontent.xx.fbcdn.net:8443/a.jpg",
+            "https://cdn.fbsbx.com/a.jpg",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+        assert!(!host_allowed(&Url::parse("https://a.b/").unwrap(), &["*.".to_string()]));
     }
 
     #[test]

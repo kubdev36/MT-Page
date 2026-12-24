@@ -60,3 +60,40 @@ pub async fn record(
     tx.commit().await?;
     Ok(changed)
 }
+
+/// How far after a watermark a reply may have been marked sent and still be covered by it: `delivered_at` is our
+/// clock once the platform answered, the watermark the platform's time of the message. ASSUMPTION: answers come
+/// within 3 s; a reply sent within 3 s after the customer read is taken as read too.
+const WATERMARK_SLACK_MS: i64 = 3000;
+
+/// The platform's ids of the replies of a conversation sent up to `watermark` that do not have this receipt yet,
+/// oldest first: Messenger tells "read up to this time" (`read.watermark`), not which messages.
+pub async fn ids_up_to(
+    pool: &PgPool,
+    channel_id: &str,
+    external_conversation_id: &str,
+    kind: ReceiptKind,
+    watermark: DateTime<Utc>,
+    limit: usize,
+) -> Result<Vec<String>, sqlx::Error> {
+    let until = watermark + chrono::Duration::milliseconds(WATERMARK_SLACK_MS);
+    sqlx::query_scalar!(
+        r#"SELECT p.id AS "id!" FROM messages m
+           JOIN conversations c ON c.id = m.conversation_id
+           CROSS JOIN LATERAL unnest(m.provider_part_ids) WITH ORDINALITY AS p(id, n)
+           LEFT JOIN message_receipts r ON r.channel_id = $1 AND r.provider_message_id = p.id
+           WHERE c.channel_id = $1 AND c.external_conversation_id = $2 AND m.direction = 'outbound'
+             AND m.sent_at <= $3 AND m.delivered_at <= $3 AND p.id <> ''
+             AND (r.provider_message_id IS NULL
+                  OR (r.seen_at IS NULL AND ($4 OR r.received_at IS NULL)))
+           ORDER BY m.sent_at, m.id, p.n
+           LIMIT $5"#,
+        channel_id,
+        external_conversation_id,
+        until,
+        kind == ReceiptKind::Seen,
+        limit as i64,
+    )
+    .fetch_all(pool)
+    .await
+}

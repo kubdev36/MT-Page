@@ -88,6 +88,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
     let bind = cfg.api_bind.clone();
     let mock_webhooks = cfg.mock_webhooks;
     let zalo_webhook = cfg.zalo_webhook.is_some();
+    let facebook_webhook = cfg.facebook.is_some();
 
     tracing::info!(
         stage = "startup",
@@ -95,6 +96,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
         production = cfg.production,
         mock_webhooks,
         zalo_webhook,
+        facebook_webhook,
         configured_channels = ?cfg.mock_channels,
         database = %cfg.database_url_redacted(),
         "api starting"
@@ -181,6 +183,9 @@ async fn serve(cfg: AppConfig) -> Result<()> {
                 }
                 if zalo_webhook {
                     inbound::zalo_oa::routes(c);
+                }
+                if facebook_webhook {
+                    inbound::facebook::routes(c);
                 }
             })
             .configure(conversations::routes)
