@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH heads AS (\n             SELECT DISTINCT ON (conversation_id) id, claimed_at, next_attempt_at\n             FROM messages\n             WHERE delivery_status = 'sending'\n             ORDER BY conversation_id, sent_at, id\n         ), due AS (\n             SELECT id FROM heads\n             WHERE next_attempt_at <= now()\n               AND (claimed_at IS NULL OR claimed_at < now() - make_interval(secs => $3))\n             ORDER BY next_attempt_at\n             LIMIT $2\n         )\n         UPDATE messages m\n         SET claimed_by = $1, claimed_at = now(),\n             delivery_attempts = m.delivery_attempts + CASE WHEN m.send_started_at IS NULL THEN 1 ELSE 0 END\n         FROM due\n         WHERE m.id = due.id\n           AND m.delivery_status = 'sending'\n           AND (m.claimed_at IS NULL OR m.claimed_at < now() - make_interval(secs => $3))\n         RETURNING m.id, m.conversation_id, m.channel_id, m.external_message_id, m.content, m.delivery_attempts,\n                   m.trace_id, m.quoted_id, m.send_started_at, m.delivery_checks, m.provider_part_ids,\n                   m.attachments AS \"attachments: Json<Vec<AttachmentDto>>\",\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   (SELECT cu.external_customer_id FROM conversations c JOIN customers cu ON cu.id = c.customer_id\n                    WHERE c.id = m.conversation_id) AS \"recipient_id!\"",
+  "query": "WITH heads AS (\n             SELECT DISTINCT ON (conversation_id) id, claimed_at, next_attempt_at\n             FROM messages\n             WHERE delivery_status = 'sending'\n             ORDER BY conversation_id, sent_at, id\n         ), due AS (\n             SELECT id FROM heads\n             WHERE next_attempt_at <= now()\n               AND (claimed_at IS NULL OR claimed_at < now() - make_interval(secs => $3))\n             ORDER BY next_attempt_at\n             LIMIT $2\n         )\n         UPDATE messages m\n         SET claimed_by = $1, claimed_at = now(),\n             delivery_attempts = m.delivery_attempts + CASE WHEN m.send_started_at IS NULL THEN 1 ELSE 0 END\n         FROM due\n         WHERE m.id = due.id\n           AND m.delivery_status = 'sending'\n           AND (m.claimed_at IS NULL OR m.claimed_at < now() - make_interval(secs => $3))\n         RETURNING m.id, m.conversation_id, m.channel_id, m.external_message_id, m.content, m.delivery_attempts,\n                   m.trace_id, m.quoted_id, m.send_started_at, m.delivery_checks, m.provider_part_ids,\n                   m.delivery_parts, m.attachments AS \"attachments: Json<Vec<AttachmentDto>>\",\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   (SELECT cu.external_customer_id FROM conversations c JOIN customers cu ON cu.id = c.customer_id\n                    WHERE c.id = m.conversation_id) AS \"recipient_id!\"",
   "describe": {
     "columns": [
       {
@@ -126,6 +126,17 @@
       },
       {
         "ordinal": 11,
+        "name": "delivery_parts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivery_parts"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
         "name": "attachments: Json<Vec<AttachmentDto>>",
         "type_info": "Jsonb",
         "origin": {
@@ -136,13 +147,13 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "external_conversation_id!",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "recipient_id!",
         "type_info": "Text",
         "origin": "Expression"
@@ -167,10 +178,11 @@
       true,
       false,
       false,
+      true,
       false,
       null,
       null
     ]
   },
-  "hash": "c2e9e4e41a77a5bc031612e815fafc14210f0ef62d628f8ae8d33da81daa47c7"
+  "hash": "a6db993f87f9945059dba5ebfc33b4eebcb12a7687b0c29045f5a19f4e26d138"
 }

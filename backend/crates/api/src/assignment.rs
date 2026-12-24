@@ -52,7 +52,7 @@ async fn setup_answer(state: &AppState) -> HttpResponse {
         Ok(setup) => HttpResponse::Ok().json(serde_json::json!({
             "settings": setup.settings,
             "configs": setup.configs,
-            "channels": state.cfg.mock_channels,
+            "channels": state.channels.ids().as_slice(),
         })),
         Err(e) => db_error("assignment.setup", e),
     }
@@ -63,7 +63,7 @@ async fn put_setup(state: web::Data<AppState>, me: Me, body: web::Json<Assignmen
     if !me.0.can(assignment::SETTINGS) {
         return no_right("Nhóm quyền của bạn không được cài đặt chia hội thoại.");
     }
-    match assignment::save(&state.pg, &body, &state.cfg.mock_channels).await {
+    match assignment::save(&state.pg, &body, &state.channels.ids()).await {
         Ok(Save::Saved) => {
             state.forget_visibility();
             setup_answer(&state).await

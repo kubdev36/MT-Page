@@ -33,6 +33,8 @@ $tests = @(
     "failure/t34-quick-messages.ps1",
     "failure/t35-login.ps1",
     "failure/t36-assignment.ps1",
+    "failure/t37-connected-page.ps1",
+    "failure/t38-zalo-webhook.ps1",
     # Last: they stop Redis or cut its connections.
     "failure/t12-read-merge-pending.ps1",
     "failure/t13-redis-subscriber-drop.ps1",

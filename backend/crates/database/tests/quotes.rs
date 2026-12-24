@@ -30,6 +30,7 @@ async fn a_quote_is_found_in_both_directions_and_whatever_the_order() {
         source: "test".into(),
         attachments: Vec::new(),
         quoted_id: quoted.map(Into::into),
+        direction: Default::default(),
     };
     // Same batch, and both ways of storing; "late" comes after the message that quotes it.
     persist_batch(

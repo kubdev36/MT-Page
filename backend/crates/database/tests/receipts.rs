@@ -30,6 +30,7 @@ async fn receipts_come_in_any_order_count_once_and_need_every_part() {
         source: "test".into(),
         attachments: Vec::new(),
         quoted_id: None,
+        direction: Default::default(),
     };
     persist_one(&pool, &env).await.unwrap();
     let conversation = list_conversations(&pool, &scope, None, 1)

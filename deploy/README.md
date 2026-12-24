@@ -58,6 +58,9 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --
 | Xem log | `docker compose logs -f api worker` (log JSON, mỗi file tối đa 20 MB × 5) |
 | Đổi mật khẩu nhân viên | `docker compose run --rm api mtm-api staff password <tên>` |
 | Kiểm tra kho ảnh, file | `docker compose run --rm api mtm-api media check` |
+| Xem các page và trạng thái kết nối | `docker compose run --rm api mtm-api page list` |
+| Kết nối một Zalo OA (token gõ vào khi được hỏi) | `docker compose run --rm api mtm-api page connect <mã page> --platform zalo_oa --external-id <mã OA>` |
+| Ngắt kết nối một page | `docker compose run --rm api mtm-api page disconnect <mã page>` |
 | Sao lưu DB ngay | `docker compose exec backup /bin/sh /backup.sh now` |
 | Xem các bản sao lưu | `docker compose exec backup /bin/sh /backup.sh list` |
 | Tắt | `docker compose down` (dữ liệu nằm trong volume `pg_data`, `minio_data`, không mất) |
@@ -120,7 +123,7 @@ docker rm -f restore-test
 ## An toàn
 
 - `APP_ENV=production` đã được đặt sẵn: API và worker **không khởi động** khi cấu hình chưa an toàn (cookie không https, `WEB_ORIGINS` sai, mật khẩu thử, webhook giả bật) và báo hết những gì cần sửa.
-- Webhook giả (`/webhooks/mock`) tắt. Khi có webhook Zalo thật, nginx đã chuyển `/webhooks/` thẳng vào API, có giới hạn tần suất.
+- Webhook giả (`/webhooks/mock`) tắt. Webhook Zalo (`/webhooks/zalo_oa`) bật khi đặt `ZALO_APP_ID` và `ZALO_OA_SECRET_KEY`; nginx chuyển `/webhooks/` thẳng vào API, có giới hạn tần suất. Ở trang của ứng dụng Zalo, đặt địa chỉ webhook là `https://<tên miền>/webhooks/zalo_oa` và bật các sự kiện tin nhắn của người dùng, của OA, đã nhận và đã xem.
 - nginx giới hạn đăng nhập 10 lần mỗi phút mỗi địa chỉ (API còn đếm sai mật khẩu riêng), và gửi HSTS.
 - `deploy/.env` và `deploy/certs/` không bao giờ vào git (`deploy/.gitignore`) hay vào image (`.dockerignore`). Ai đọc được `deploy/.env` là đọc được mọi mật khẩu: chỉ người vận hành được đọc (`chmod 600 deploy/.env`).
 - **TRUSTED_PROXIES** đặt sẵn là địa chỉ cố định của nginx (`172.30.0.10`) và web (`172.30.0.11`) trong mạng riêng, để API biết đúng địa chỉ người đăng nhập. Đổi dải mạng trong compose thì đổi cả hai.

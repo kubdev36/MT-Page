@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FROM outbox_events WHERE event_type = 'customer.updated' AND aggregate_id IN\n             (SELECT id FROM conversations WHERE channel_id = $1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b502591cb316758001cbf600f80ee7a5ed90d55fda18ed8d386ec13d0a0fb4db"
+}

@@ -46,9 +46,14 @@ function Build-Release {
     try { cargo build --release --workspace; if ($LASTEXITCODE) { throw "build failed" } } finally { Pop-Location }
 }
 
-function Start-Api {
-    Start-Process -FilePath $ApiExe -ArgumentList serve -WorkingDirectory $Backend @Hidden `
-        -RedirectStandardOutput (Join-Path $Logs "api.out.log") -RedirectStandardError (Join-Path $Logs "api.err.log") -PassThru
+function Start-Api([hashtable]$Env = @{}) {
+    foreach ($k in $Env.Keys) { Set-Item "env:$k" $Env[$k] }
+    try {
+        Start-Process -FilePath $ApiExe -ArgumentList serve -WorkingDirectory $Backend @Hidden `
+            -RedirectStandardOutput (Join-Path $Logs "api.out.log") -RedirectStandardError (Join-Path $Logs "api.err.log") -PassThru
+    } finally {
+        foreach ($k in $Env.Keys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
+    }
 }
 
 function Start-Worker([string]$Tag = "main", [hashtable]$Env = @{}) {

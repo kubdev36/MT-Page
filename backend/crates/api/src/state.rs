@@ -30,6 +30,8 @@ pub struct AppState {
     pub media: MediaStore,
     pub sessions: crate::auth::SessionCache,
     pub visibility: VisibilityCache,
+    /// The connected pages (ADR-030).
+    pub channels: Arc<crate::channels::Channels>,
 }
 
 /// What each person sees (Chia hội thoại), found again at most every VISIBILITY_FOR: one or two queries less per request.
@@ -42,7 +44,7 @@ const VISIBILITY_FOR: Duration = Duration::from_secs(3);
 impl AppState {
     /// The pages `staff` may work on (Phân quyền page), of the connected ones.
     pub fn allowed_pages(&self, staff: &Staff) -> Vec<String> {
-        staff.allowed_pages(&self.cfg.mock_channels)
+        staff.allowed_pages(&self.channels.ids())
     }
 
     /// Empty = every page `staff` may work on. A page not connected, or one they may not work on = Err (caller
@@ -79,7 +81,7 @@ impl AppState {
                 &self.pg,
                 staff.id,
                 staff.can(assignment::VIEW_ALL),
-                &self.cfg.mock_channels,
+                &self.channels.ids(),
             )
             .await?,
         );

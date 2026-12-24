@@ -51,6 +51,7 @@ fn image_message(channel: &str, n: u32, images: u32) -> MessageEnvelope {
             })
             .collect(),
         quoted_id: None,
+        direction: Default::default(),
     }
 }
 

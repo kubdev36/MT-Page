@@ -159,6 +159,7 @@ async fn a_quick_picture_is_seen_everywhere_and_only_sent_as_a_copy() {
         source: "test".into(),
         attachments: Vec::new(),
         quoted_id: None,
+        direction: Default::default(),
     };
     persist_batch(&pool, &[env]).await.unwrap();
     let conversation = list_conversations(&pool, &scope, None, 1).await.unwrap().items[0].id;

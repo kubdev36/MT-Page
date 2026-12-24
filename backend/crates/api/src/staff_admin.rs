@@ -224,7 +224,7 @@ async fn update(
     let page_access = match input
         .page_access
         .as_ref()
-        .map(|p| parse_page_access(p, &state.cfg.mock_channels))
+        .map(|p| parse_page_access(p, &state.channels.ids()))
         .transpose()
     {
         Ok(v) => v,

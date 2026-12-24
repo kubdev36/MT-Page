@@ -7,7 +7,9 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use contracts::{AGENT_SENDER, AttachmentDto, ConversationDto, MessageDto, RealtimeEvent, outbound_external_id};
+use contracts::{
+    AGENT_SENDER, AttachmentDto, ConversationDto, MessageDto, MessageEnvelope, RealtimeEvent, outbound_external_id,
+};
 use sqlx::{PgPool, Postgres, Transaction, types::Json};
 
 use crate::rows::MessageRow;
@@ -168,6 +170,138 @@ pub async fn create_reply(
     Ok(CreateReply::Created(message))
 }
 
+/// What became of a message the page sent, as the platform reported it (ADR-030).
+#[derive(Debug, PartialEq, Eq)]
+pub enum ShopMessage {
+    /// The platform's echo of a reply sent from MTMPage: it is that reply, nothing to store. Also the echo of a
+    /// reply whose outcome is unknown, when it looks like it (same text, or both with attachments): the agent
+    /// confirms that reply, and it must not show twice.
+    Ours,
+    /// Stored before.
+    Known,
+    /// A reply of the conversation is being sent and its platform id is not recorded yet: this may be its echo.
+    /// Ask again shortly.
+    Wait,
+    /// Sent from outside MTMPage (the platform's own inbox, a phone): stored as a sent reply of nobody.
+    Stored(i64),
+}
+
+/// A message the page itself sent, from a webhook. Our own replies come back this way too: they are recognised by
+/// the platform's id the sender recorded, and while a reply of the conversation is on its way the caller waits.
+pub async fn persist_shop_message(pool: &PgPool, env: &MessageEnvelope) -> Result<ShopMessage, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let customer = sqlx::query_scalar!(
+        "INSERT INTO customers (channel_id, external_customer_id) VALUES ($1, $2)
+         ON CONFLICT ON CONSTRAINT uq_customers_channel_external DO UPDATE SET updated_at = now()
+         RETURNING id",
+        env.channel_id,
+        env.external_customer_id,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let conversation_id = sqlx::query_scalar!(
+        "INSERT INTO conversations (channel_id, external_conversation_id, customer_id) VALUES ($1, $2, $3)
+         ON CONFLICT ON CONSTRAINT uq_conversations_channel_external DO UPDATE SET updated_at = now()
+         RETURNING id",
+        env.channel_id,
+        env.external_conversation_id,
+        customer,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    // Locked like a reply locks it, so the check below and the insert see the same replies.
+    sqlx::query!("SELECT id FROM conversations WHERE id = $1 FOR UPDATE", conversation_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    // One statement, one snapshot: a reply the sender marks sent in between is seen either sending or with its id.
+    let seen = sqlx::query!(
+        r#"SELECT
+               EXISTS (SELECT 1 FROM messages WHERE conversation_id = $1 AND direction = 'outbound'
+                       AND external_message_id <> $2
+                       AND (provider_message_id = $2 OR $2 = ANY(provider_part_ids))) AS "ours!",
+               EXISTS (SELECT 1 FROM messages WHERE conversation_id = $1 AND direction = 'outbound'
+                       AND delivery_status = 'unknown' AND NOT delivery_dismissed
+                       AND ((content <> '' AND content = $3)
+                            OR ($4 AND jsonb_array_length(COALESCE(attachments, '[]'::jsonb)) > 0))) AS "unsure!",
+               EXISTS (SELECT 1 FROM messages WHERE conversation_id = $1 AND direction = 'outbound'
+                       AND delivery_status = 'sending' AND send_started_at IS NOT NULL) AS "in_flight!""#,
+        conversation_id,
+        env.external_message_id,
+        env.content,
+        !env.attachments.is_empty(),
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if seen.ours || seen.unsure {
+        tx.rollback().await?;
+        return Ok(ShopMessage::Ours);
+    }
+    if seen.in_flight {
+        tx.rollback().await?;
+        return Ok(ShopMessage::Wait);
+    }
+    let attachments = env.attachment_dtos();
+    let inserted = sqlx::query_scalar!(
+        "INSERT INTO messages (channel_id, external_message_id, conversation_id, sender_id, direction, content,
+                               sent_at, received_at, persisted_at, source, trace_id, raw_payload, attachments,
+                               quoted_id, delivery_status, delivered_at, provider_message_id, provider_part_ids,
+                               delivery_parts)
+         VALUES ($1, $2, $3, $4, 'outbound', $5, $6, $7, now(), $8, $9, $10, $11, $12, 'sent', $6, $2,
+                 ARRAY[$2], 1)
+         ON CONFLICT ON CONSTRAINT uq_messages_channel_external DO NOTHING
+         RETURNING id",
+        env.channel_id,
+        env.external_message_id,
+        conversation_id,
+        AGENT_SENDER,
+        env.content,
+        env.sent_at,
+        env.received_at,
+        env.source,
+        env.trace_id,
+        env.raw_payload,
+        Json(&attachments) as _,
+        env.quoted_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(message_id) = inserted else {
+        tx.rollback().await?;
+        return Ok(ShopMessage::Known);
+    };
+    crate::media::insert_pending(&mut tx, &[(message_id, env)]).await?;
+    // Last message moves only forward, as for a reply; the unread count does not change.
+    let conversation = update_conversations!(
+        "UPDATE conversations c SET
+             last_message_id = CASE WHEN c.last_message_at IS NULL
+                 OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)
+                 THEN m.id ELSE c.last_message_id END,
+             last_message_external_id = CASE WHEN c.last_message_at IS NULL
+                 OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)
+                 THEN m.external_message_id ELSE c.last_message_external_id END,
+             last_message_at = CASE WHEN c.last_message_at IS NULL
+                 OR (m.sent_at, m.external_message_id) > (c.last_message_at, c.last_message_external_id)
+                 THEN m.sent_at ELSE c.last_message_at END,
+             updated_at = now()
+         FROM messages m
+         WHERE c.id = $1 AND m.id = $2",
+        conversation_id,
+        message_id,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let message = fetch_message(&mut tx, message_id).await?;
+    let event = RealtimeEvent::MessagePersisted {
+        event_id: format!("message.persisted:{message_id}"),
+        channel_id: env.channel_id.clone(),
+        message,
+        conversation: ConversationDto::from(conversation),
+    };
+    insert_event(&mut tx, "message.persisted", conversation_id, message_id, &event).await?;
+    tx.commit().await?;
+    Ok(ShopMessage::Stored(message_id))
+}
+
 #[derive(Debug, Clone)]
 pub struct OutboundJob {
     pub id: i64,
@@ -184,6 +318,8 @@ pub struct OutboundJob {
     pub send_started_at: Option<DateTime<Utc>>,
     pub delivery_checks: i32,
     pub provider_part_ids: Vec<String>,
+    /// Platform messages the reply takes, once a part was started (ADR-030).
+    pub delivery_parts: Option<i32>,
     pub trace_id: String,
     pub external_conversation_id: String,
     pub recipient_id: String,
@@ -222,7 +358,7 @@ pub async fn claim_due(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<O
            AND (m.claimed_at IS NULL OR m.claimed_at < now() - make_interval(secs => $3))
          RETURNING m.id, m.conversation_id, m.channel_id, m.external_message_id, m.content, m.delivery_attempts,
                    m.trace_id, m.quoted_id, m.send_started_at, m.delivery_checks, m.provider_part_ids,
-                   m.attachments AS "attachments: Json<Vec<AttachmentDto>>",
+                   m.delivery_parts, m.attachments AS "attachments: Json<Vec<AttachmentDto>>",
                    (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)
                        AS "external_conversation_id!",
                    (SELECT cu.external_customer_id FROM conversations c JOIN customers cu ON cu.id = c.customer_id
@@ -255,25 +391,29 @@ pub async fn mark_sent(pool: &PgPool, id: i64, claimer: &str, provider_message_i
 }
 
 /// Call right before a request that may reach the customer. `false` = the claim was lost: do not send.
-/// Renews the claim, so the request has the whole claim timeout for itself.
-pub async fn begin_send(pool: &PgPool, id: i64, claimer: &str) -> Result<bool, sqlx::Error> {
+/// Renews the claim, so the request has the whole claim timeout for itself. `parts`: platform messages the whole
+/// reply takes, kept for [`confirm_sent`], which does not know the platform.
+pub async fn begin_send(pool: &PgPool, id: i64, claimer: &str, parts: i32) -> Result<bool, sqlx::Error> {
     let updated = sqlx::query!(
-        "UPDATE messages SET send_started_at = now(), delivery_checks = 0, claimed_at = now()
+        "UPDATE messages SET send_started_at = now(), delivery_checks = 0, claimed_at = now(), delivery_parts = $3
          WHERE id = $1 AND claimed_by = $2 AND delivery_status = 'sending' AND send_started_at IS NULL",
         id,
         claimer,
+        parts,
     )
     .execute(pool)
     .await?;
     Ok(updated.rows_affected() == 1)
 }
 
-/// The customer has the next part. The last one makes the reply `sent`; otherwise the next part is due at once.
+/// The customer has the next part of `parts`. The last one makes the reply `sent`; otherwise the next part is due
+/// at once.
 pub async fn mark_part_sent(
     pool: &PgPool,
     id: i64,
     claimer: &str,
     provider_message_id: &str,
+    parts: i32,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = query_messages!(
@@ -284,16 +424,16 @@ pub async fn mark_part_sent(
              provider_message_id = COALESCE(m.provider_message_id, NULLIF($3, '')),
              provider_part_ids = m.provider_part_ids || $3::text,
              delivery_attempts = CASE WHEN p.last THEN m.delivery_attempts ELSE 0 END,
-             send_started_at = NULL, delivery_checks = 0, delivery_error = NULL,
+             send_started_at = NULL, delivery_checks = 0, delivery_error = NULL, delivery_parts = $4,
              claimed_by = NULL, claimed_at = NULL, delivery_version = m.delivery_version + 1
-         FROM (SELECT cardinality(provider_part_ids) + 1 >= reply_part_count(content, attachments) AS last
-               FROM messages WHERE id = $1) p
+         FROM (SELECT cardinality(provider_part_ids) + 1 >= $4 AS last FROM messages WHERE id = $1) p
          WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
          RETURNING ",
         "",
         id,
         claimer,
         provider_message_id,
+        parts,
     )
     .fetch_optional(&mut *tx)
     .await?;
@@ -496,7 +636,8 @@ pub async fn retry_failed(pool: &PgPool, channels: &[String], id: i64) -> Result
     finish_change(tx, row, channels, id).await
 }
 
-/// An agent saw in Zalo that an `unknown` part did arrive. Parts after it are still to be sent.
+/// An agent saw on the platform that an `unknown` part did arrive. Parts after it are still to be sent. The number of
+/// parts is the one the worker stored when it started the part; `reply_part_count` (Zalo's rule) for older replies.
 pub async fn confirm_sent(pool: &PgPool, channels: &[String], id: i64) -> Result<ReplyChange, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = query_messages!(
@@ -507,7 +648,8 @@ pub async fn confirm_sent(pool: &PgPool, channels: &[String], id: i64) -> Result
              provider_part_ids = m.provider_part_ids || ''::text,
              delivery_attempts = CASE WHEN p.last THEN m.delivery_attempts ELSE 0 END,
              delivery_error = NULL, delivery_dismissed = FALSE, delivery_version = m.delivery_version + 1
-         FROM (SELECT cardinality(provider_part_ids) + 1 >= reply_part_count(content, attachments) AS last
+         FROM (SELECT cardinality(provider_part_ids) + 1
+                          >= COALESCE(delivery_parts, reply_part_count(content, attachments)) AS last
                FROM messages WHERE id = $1) p
          WHERE m.id = $1 AND m.delivery_status = 'unknown' AND m.channel_id = ANY($2)
          RETURNING ",

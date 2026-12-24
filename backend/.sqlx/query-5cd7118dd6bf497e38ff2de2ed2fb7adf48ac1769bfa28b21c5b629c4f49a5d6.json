@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE messages SET send_started_at = now(), delivery_checks = 0, claimed_at = now(), delivery_parts = $3\n         WHERE id = $1 AND claimed_by = $2 AND delivery_status = 'sending' AND send_started_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5cd7118dd6bf497e38ff2de2ed2fb7adf48ac1769bfa28b21c5b629c4f49a5d6"
+}

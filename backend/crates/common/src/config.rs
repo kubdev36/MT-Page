@@ -3,6 +3,8 @@ use std::{collections::BTreeMap, fmt, str::FromStr, time::Duration};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
+use crate::secrets::SecretKey;
+
 /// How a worker learns that a new job was enqueued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -97,6 +99,14 @@ pub struct AppConfig {
     pub zalo_tokens: ChannelTokens,
     /// Requests per OA and minute: 100 ("Tăng trưởng" plan) or 2000 ("Toàn diện").
     pub zalo_rate_per_minute: usize,
+    /// `CHANNEL_SECRET_KEY`: seals the credentials of connected pages (ADR-030). Needed once a page is connected
+    /// from the app; the same key on the API and the worker.
+    #[serde(skip)]
+    pub channel_secret_key: Option<SecretKey>,
+    /// `ZALO_APP_ID` and `ZALO_OA_SECRET_KEY`: checks the signature of Zalo's webhooks (ADR-030). Not set: the
+    /// webhook of Zalo OAs is off (404).
+    #[serde(skip)]
+    pub zalo_webhook: Option<ZaloWebhook>,
 
     /// Images (ADR-011) on disk: the API and the worker must use the same directory. Not used with [`S3Settings`].
     pub media_dir: String,
@@ -137,6 +147,21 @@ impl ChannelTokens {
 impl fmt::Debug for ChannelTokens {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("ChannelTokens").field(&self.channels()).finish()
+    }
+}
+
+/// What Zalo signs its webhooks with: the app's id and the OA secret key of the app. Never printed.
+#[derive(Clone)]
+pub struct ZaloWebhook {
+    pub app_id: String,
+    pub oa_secret_key: String,
+}
+
+impl fmt::Debug for ZaloWebhook {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ZaloWebhook")
+            .field("app_id", &self.app_id)
+            .finish_non_exhaustive()
     }
 }
 
@@ -312,6 +337,18 @@ impl AppConfig {
             zalo_api_url: get("ZALO_API_URL", "http://127.0.0.1:3002"),
             zalo_tokens: ChannelTokens::parse(&get("ZALO_ACCESS_TOKENS", ""))?,
             zalo_rate_per_minute: num("ZALO_RATE_PER_MINUTE", get("ZALO_RATE_PER_MINUTE", "100"))?,
+            channel_secret_key: match get("CHANNEL_SECRET_KEY", "").trim() {
+                "" => None,
+                raw => Some(SecretKey::from_base64(raw)?),
+            },
+            zalo_webhook: match (get("ZALO_APP_ID", "").trim(), get("ZALO_OA_SECRET_KEY", "").trim()) {
+                ("", "") => None,
+                ("", _) | (_, "") => bail!("ZALO_APP_ID and ZALO_OA_SECRET_KEY go together: both or neither"),
+                (app_id, secret) => Some(ZaloWebhook {
+                    app_id: app_id.to_string(),
+                    oa_secret_key: secret.to_string(),
+                }),
+            },
             media_dir: get("MEDIA_DIR", "media"),
             s3: S3Settings::from_lookup(&get)?,
             media_allowed_hosts: list(get("MEDIA_ALLOWED_HOSTS", "127.0.0.1:3002")),
@@ -519,6 +556,15 @@ mod tests {
         ("WEB_ORIGINS", "https://chat.example.vn"),
         ("DATABASE_URL", "postgres://mtm:a-real-password@db/mtmpage"),
     ];
+
+    #[test]
+    fn the_zalo_webhook_needs_both_values_and_never_prints_the_secret() {
+        assert!(load_pairs(&[]).unwrap().zalo_webhook.is_none());
+        assert!(load_pairs(&[("ZALO_APP_ID", "app")]).is_err());
+        let cfg = load_pairs(&[("ZALO_APP_ID", "app"), ("ZALO_OA_SECRET_KEY", "s3cret")]).unwrap();
+        let printed = format!("{:?}", cfg.zalo_webhook);
+        assert!(printed.contains("app") && !printed.contains("s3cret"), "{printed}");
+    }
 
     #[test]
     fn the_mock_webhooks_are_on_in_development_and_off_in_production() {

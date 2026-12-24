@@ -422,8 +422,8 @@ fn signature(body: &str, timestamp: &str) -> String {
     format!("mac={hex}")
 }
 
-/// Returns the body and its timestamp.
-fn event_of(m: &Message) -> (String, String) {
+/// Returns the body and its timestamp. `base`: where the sticker pictures are, as on Zalo's own server.
+fn event_of(m: &Message, base: &str) -> (String, String) {
     let timestamp = Utc::now().timestamp_millis().to_string();
     let kind = match (&m.image_url, &m.file, &m.sticker_id) {
         (Some(_), ..) => "image",
@@ -445,7 +445,9 @@ fn event_of(m: &Message) -> (String, String) {
         }}]);
     }
     if let Some(id) = &m.sticker_id {
-        message["attachments"] = json!([{ "type": "sticker", "payload": { "id": id } }]);
+        // ASSUMPTION: Zalo sends the sticker's picture as on its own pages.
+        let url = format!("{base}/api/emoticon/oasticker?eid={id}&size=130");
+        message["attachments"] = json!([{ "type": "sticker", "payload": { "id": id, "url": url } }]);
     }
     if let Some(quoted) = &m.quote_message_id {
         message["quote_msg_id"] = json!(quoted);
@@ -466,10 +468,30 @@ fn event_of(m: &Message) -> (String, String) {
     (body.to_string(), timestamp)
 }
 
-/// Sends one event in the background, with Zalo's retry rule.
+/// Sends the event of a message in the background, with Zalo's retry rule.
 fn emit(state: &ZaloData, m: &Message, delay: Duration) {
+    let base = state.lock().unwrap().base_url.clone();
+    let (body, timestamp) = event_of(m, &base);
+    emit_body(state, body, timestamp, delay);
+}
+
+/// `user_received_message` or `user_seen_message`. ASSUMPTION: the ids are in `message.msg_ids`.
+fn receipt_of(oa: &str, user: &str, seen: bool, ids: &[String]) -> (String, String) {
+    let timestamp = Utc::now().timestamp_millis().to_string();
+    let name = if seen {
+        "user_seen_message"
+    } else {
+        "user_received_message"
+    };
+    let body = json!({
+        "app_id": APP_ID, "sender": { "id": user }, "recipient": { "id": oa }, "event_name": name,
+        "message": { "msg_ids": ids }, "timestamp": timestamp,
+    });
+    (body.to_string(), timestamp)
+}
+
+fn emit_body(state: &ZaloData, body: String, timestamp: String, delay: Duration) {
     let state = state.clone();
-    let (body, timestamp) = event_of(m);
     actix_web::rt::spawn(async move {
         tokio::time::sleep(delay).await;
         let client = reqwest::Client::builder()
@@ -528,6 +550,8 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
         .service(access_token)
         .service(uploaded)
         .service(admin_message)
+        .service(admin_replay)
+        .service(admin_receipt)
         .service(admin_config)
         .service(admin_state);
 }
@@ -827,6 +851,10 @@ struct AdminMessage {
     #[serde(default)]
     text: String,
     image_url: Option<String>,
+    /// One of Zalo's stickers.
+    sticker_id: Option<String>,
+    /// Zalo's id of the message this one answers.
+    quote_message_id: Option<String>,
     /// Set: an employee answers in Zalo's own OA page. Not set: the customer writes.
     admin_id: Option<String>,
     /// Backdates the message, to test the 48 h and 7 day windows.
@@ -851,13 +879,62 @@ async fn admin_message(state: ZaloData, body: web::Json<AdminMessage>) -> HttpRe
             text: b.text,
             image_url: b.image_url,
             file: None,
-            sticker_id: None,
-            quote_message_id: None,
+            sticker_id: b.sticker_id,
+            quote_message_id: b.quote_message_id,
             time: Utc::now() - chrono::Duration::hours(b.hours_ago),
         })
     };
     emit(&state, &message, Duration::ZERO);
     HttpResponse::Ok().json(message)
+}
+
+/// Zalo sending the event of a message again, as after a failed connection.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Replay {
+    message_id: String,
+}
+
+#[post("/admin/zalo/replay")]
+async fn admin_replay(state: ZaloData, body: web::Json<Replay>) -> HttpResponse {
+    let found = state
+        .lock()
+        .unwrap()
+        .messages
+        .iter()
+        .find(|m| m.message_id == body.message_id)
+        .cloned();
+    match found {
+        Some(m) => {
+            emit(&state, &m, Duration::ZERO);
+            HttpResponse::Ok().json(m)
+        }
+        None => HttpResponse::NotFound().json(json!({ "error": "unknown message" })),
+    }
+}
+
+/// The customer's phone got (or the customer read) messages of the OA.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminReceipt {
+    oa_id: String,
+    user_id: String,
+    /// `seen` or `received`.
+    event: String,
+    message_ids: Vec<String>,
+}
+
+#[post("/admin/zalo/receipt")]
+async fn admin_receipt(state: ZaloData, body: web::Json<AdminReceipt>) -> HttpResponse {
+    let b = body.into_inner();
+    let seen = match b.event.as_str() {
+        "seen" => true,
+        "received" => false,
+        _ => return HttpResponse::BadRequest().json(json!({ "error": "event must be seen or received" })),
+    };
+    let (body, timestamp) = receipt_of(&b.oa_id, &b.user_id, seen, &b.message_ids);
+    emit_body(&state, body, timestamp, Duration::ZERO);
+    HttpResponse::Ok().json(json!({ "sent": true }))
 }
 
 #[derive(Deserialize)]

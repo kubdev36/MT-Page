@@ -193,3 +193,77 @@ pub async fn update(
     tx.commit().await?;
     get(pool, channels, conversation_id).await
 }
+
+/// A customer whose name the platform has not been asked for yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unnamed {
+    pub id: i64,
+    pub channel_id: String,
+    pub external_customer_id: String,
+}
+
+/// Of the pages `channels`, customers without a name that the platform was never asked about, newest first: the
+/// ones staff are looking at.
+pub async fn unnamed(pool: &PgPool, channels: &[String], limit: i64) -> Result<Vec<Unnamed>, sqlx::Error> {
+    sqlx::query_as!(
+        Unnamed,
+        "SELECT id, channel_id, external_customer_id FROM customers
+         WHERE channel_id = ANY($1) AND name IS NULL AND profile_checked_at IS NULL
+         ORDER BY id DESC LIMIT $2",
+        channels,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// The platform was asked about the customer: `name` is what it said, `None` if it had none. The name is taken only
+/// while the customer still has none, so a name a staff member typed is never replaced; the customer is not asked
+/// about again. Returns whether the name was taken; its conversations then get a `customer.updated` event.
+pub async fn platform_name(pool: &PgPool, customer_id: i64, name: Option<&str>) -> Result<bool, sqlx::Error> {
+    let name = name
+        .map(|n| {
+            n.trim()
+                .chars()
+                .take(domain::contacts::MAX_CUSTOMER_NAME_CHARS)
+                .collect::<String>()
+        })
+        .filter(|n| !n.is_empty());
+    let mut tx = pool.begin().await?;
+    let named = sqlx::query_scalar!(
+        "UPDATE customers SET name = $2, profile_checked_at = now(), updated_at = now()
+         WHERE id = $1 AND name IS NULL AND $2::text IS NOT NULL
+         RETURNING updated_at",
+        customer_id,
+        name,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(updated_at) = named else {
+        sqlx::query!(
+            "UPDATE customers SET profile_checked_at = now() WHERE id = $1",
+            customer_id
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        return Ok(false);
+    };
+    let conversations = select_conversations!(" WHERE c.customer_id = $1", customer_id)
+        .fetch_all(&mut *tx)
+        .await?;
+    let stamp = updated_at.timestamp_micros();
+    for row in conversations {
+        let conversation = contracts::ConversationDto::from(row);
+        let id = conversation.id;
+        let event_id = format!("customer.updated:{id}:{stamp}");
+        let event = RealtimeEvent::CustomerUpdated {
+            event_id: event_id.clone(),
+            channel_id: conversation.channel_id.clone(),
+            conversation,
+        };
+        insert_event(&mut tx, &event_id, "customer.updated", id, &event).await?;
+    }
+    tx.commit().await?;
+    Ok(true)
+}

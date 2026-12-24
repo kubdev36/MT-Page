@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT channel_id FROM pages\n         WHERE (source = 'config' AND channel_id = ANY($1))\n            OR (source = 'connected' AND status <> 'disconnected')\n         ORDER BY lower(name), channel_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "channel_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pages",
+            "name": "channel_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "eb76d4b017d249e783ded2ab4cf51eec63ead6cb7342eeedaf78a5f88db642c1"
+}

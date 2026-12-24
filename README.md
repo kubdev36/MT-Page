@@ -132,6 +132,32 @@ Mọi API và WebSocket đều cần đăng nhập (ADR-027), trừ webhook và 
 
 Phiên đăng nhập hết khi không dùng 12 giờ, và dài nhất 7 ngày. API nhớ phiên 5 giây để không hỏi DB ở mọi request, nên khóa hay đổi mật khẩu có hiệu lực chậm nhất sau 5 giây. Yêu cầu POST, PUT, DELETE từ trang của site khác bị từ chối (403). Sai mật khẩu 10 lần trong 15 phút thì tên đó bị chặn 15 phút (50 lần với một địa chỉ IP). Tên trong ghi chú, lịch sử nhãn và từ khóa {STAFF_NAME} là tên hiển thị của người đăng nhập. Demo có sẵn tài khoản `lan` và `minh`, mật khẩu `demo-2026`. Test và `mtm-sim` dùng tài khoản `tester` (tạo tự động, xem `Connect-Api` trong `scripts/lib.ps1`).
 
+## Kết nối page
+
+Mỗi page gửi tin qua adapter của nền tảng nó (ADR-030, `worker/src/channels/`). Worker chọn adapter theo page, đọc lại danh sách page mỗi 5 giây:
+
+- page kết nối bằng lệnh dưới đây: gửi qua nền tảng của page, bằng token lưu trong DB;
+- page của `MOCK_CHANNELS` có token trong `ZALO_ACCESS_TOKENS`: gửi qua Zalo OA;
+- page khác của `MOCK_CHANNELS`: gửi qua nền tảng giả (`PLATFORM_URL`).
+
+Hiện chỉ gửi được qua Zalo OA.
+
+Tin đến từ nền tảng qua webhook của nền tảng đó (`api/src/inbound/`). Webhook Zalo `POST /webhooks/zalo_oa` bật khi có `ZALO_APP_ID` và `ZALO_OA_SECRET_KEY`; nó nhận sự kiện của mọi page Zalo đã kết nối:
+
+- tin của khách (chữ, ảnh, GIF, file, sticker, vị trí, link, âm thanh, video; loại khác hiện là "không hỗ trợ"), kể cả tin trả lời một tin khác. Zalo gửi lại một sự kiện thì vẫn chỉ có một tin;
+- tin OA gửi: tin của MTMPage quay về (không hiện lần hai), và tin nhân viên gõ ở trang OA của Zalo, hiện như tin đã gửi không có người gửi;
+- khách đã nhận, đã xem.
+
+Chữ ký sai thì 401. Sự kiện của OA chưa kết nối, hay loại không dùng, được trả 200 rồi bỏ. Tên khách lấy từ Zalo (worker hỏi mỗi khách một lần) khi khách chưa có tên; tên nhân viên đặt không bao giờ bị thay. `page list` cho biết lúc nhận sự kiện gần nhất của page.
+
+| Lệnh (trong `backend/`) | Việc |
+|---|---|
+| `mtm-api page list` | Các page, nguồn (cấu hình hay kết nối), trạng thái, có token hay không. Không bao giờ in token |
+| `mtm-api page connect <mã page> --platform zalo_oa --external-id <mã OA> [--name "<tên>"]` | Kết nối, hoặc kết nối lại với token mới. Token đọc từ `MTM_PAGE_TOKEN` hoặc gõ vào khi được hỏi, mã hóa bằng `CHANNEL_SECRET_KEY` rồi mới lưu. Một page của `MOCK_CHANNELS` kết nối theo cách này thì chuyển thành page kết nối |
+| `mtm-api page disconnect <mã page>` | Ngắt kết nối: xóa token, page không còn trong hộp thư, hội thoại cũ vẫn giữ |
+
+Nền tảng không nhận token nữa (Zalo -216, -220) thì tin đang gửi báo "Gửi lỗi" ngay kèm lý do, page chuyển sang `token_invalid` (xem bằng `page list`). Kết nối lại rồi bấm "Thử lại" ở tin đó. Page có token trong `ZALO_ACCESS_TOKENS` tự về `active` khi gửi được tin.
+
 ## API
 
 | Endpoint | Mô tả |
@@ -139,6 +165,7 @@ Phiên đăng nhập hết khi không dùng 12 giờ, và dài nhất 7 ngày. A
 | `POST /auth/login` | Body `{"username","password"}`. 200 kèm cookie `mtm_session` (HttpOnly, SameSite=Lax); 401 sai tên hoặc mật khẩu (cùng một câu trả lời); 403 tài khoản bị khóa; 429 sai quá nhiều lần |
 | `POST /auth/logout`, `GET /auth/me` | Đăng xuất (204); người đang đăng nhập `{"id","username","displayName"}` |
 | `POST /webhooks/mock` | Nhận tin giả. 200 = đã vào hàng đợi bền (`duplicate: true` nếu trùng); 400 sai dữ liệu; 403 kênh ngoài phạm vi; 503 PG lỗi, gửi lại. Ảnh: `"attachments":[{"type":"image","url":"…"}]`, khi đó `content` được để trống. File: `{"type":"file","url":"…","name":"bao-gia.pdf","size":12345}` (`name`, `size` không bắt buộc) |
+| `POST /webhooks/zalo_oa` | Sự kiện của Zalo OA (ADR-030), chữ ký `X-ZEvent-Signature`. 200 khi đã vào hàng đợi bền hoặc đã bỏ (page chưa kết nối, loại không dùng); 401 sai chữ ký; 503 PG lỗi. Tắt (404) khi thiếu `ZALO_APP_ID`, `ZALO_OA_SECRET_KEY` |
 | `POST /webhooks/mock/receipts` | Khách đã nhận hoặc đã xem tin của ta. Body `{"platform":"mock","channelId","conversationId","event":"received"\|"seen","messageIds":[...],"at"}`, `messageIds` là mã tin của nền tảng. Ghi DB ngay, báo lại nhiều lần không sao; 503 thì gửi lại |
 | `GET /conversations?channels=&before=&limit=&labels=&assignee=&phone=&unreplied=` | Danh sách hội thoại, mới nhất trước, phân trang bằng cursor (mặc định 50, tối đa 200 mỗi trang). Trang đầu có thêm hội thoại chưa ghi xong DB (id âm). `labels=1,2` kèm `match=any|all|only` (mặc định `any`), hoặc `labels=none`. `assignee=`: mã nhân viên, `me`, `team:<id>` và `none` (chưa được chia), cách nhau bằng dấu phẩy, khớp một trong số đó là được; `phone=1`: chỉ hội thoại có số điện thoại; `unreplied=1`: chỉ hội thoại có tin cuối là của khách; có lọc thì chỉ trả hội thoại đã ghi DB |
 | `GET /conversations/label-counts?channels=` | Số hội thoại người đang đăng nhập thấy được trên mỗi nhãn `{"items":[{"labelId","count"}]}`, cho khung lọc theo nhãn |
@@ -228,7 +255,7 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `DATABASE_URL` | `postgres://poc:poc@127.0.0.1:55432/mtmpage` | |
 | `REDIS_URL` | `redis://127.0.0.1:56379` | |
 | `API_BIND` | `127.0.0.1:3001` | |
-| `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các kênh API chấp nhận (phạm vi) |
+| `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các page từ cấu hình. Page kết nối từ app (ADR-030) nằm trong bảng `pages`, không cần liệt kê ở đây. API đọc lại danh sách page mỗi 5 giây. Xem các page và trạng thái: `mtm-api page list`; kết nối page: `mtm-api page connect` (xem [Kết nối page](#kết-nối-page)) |
 | `COOKIE_SECURE` | `false` | `true` khi giao diện chạy qua https: cookie đăng nhập chỉ đi qua https |
 | `TRUSTED_PROXIES` | (trống) | Địa chỉ IP các proxy được tin header X-Forwarded-For, để giới hạn đăng nhập theo IP đúng người. Trống = không tin ai, dùng IP của kết nối. Chỉ đặt cho proxy tự nối IP nó thấy (nginx với `$proxy_add_x_forwarded_for`); Next một mình thì không, vì nó chuyển nguyên header trình duyệt gửi |
 | `FAULT_SLEEP_AFTER_COMMIT_MS` | (trống) | **Chỉ để test T03**: worker ngủ sau commit, trước ack |
@@ -250,8 +277,10 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `OUTBOUND_MAX_ATTEMPTS` | `10` | Số lần gửi khi nền tảng lỗi tạm thời (5xx, 408, 429, timeout), cách nhau 1, 2, 4 … 30 s (tổng khoảng 3 phút). Hết lượt thì tin thành "Gửi lỗi". Lỗi 4xx khác: lỗi ngay, không thử lại |
 | `OUTBOUND_BATCH` | `64` | Số tin trả lời gửi song song mỗi lượt (mỗi hội thoại tối đa 1 tin, để giữ thứ tự) |
 | `OUTBOUND_POLL_MS` | `200` | Worker tìm tin cần gửi ít nhất mỗi khoảng này (API còn đánh thức qua Redis ngay khi có tin) |
-| `ZALO_ACCESS_TOKENS` | (trống) | `kênh=token,kênh=token`. Kênh có token thì gửi qua API Zalo OA, kênh khác vẫn gửi qua `PLATFORM_URL`. Không ghi ra log |
+| `ZALO_ACCESS_TOKENS` | (trống) | `kênh=token,kênh=token`. Kênh có token thì gửi qua API Zalo OA, kênh khác vẫn gửi qua `PLATFORM_URL`. Không ghi ra log. Page kết nối bằng `mtm-api page connect` dùng token lưu trong DB, không cần ở đây |
 | `ZALO_API_URL` | `http://127.0.0.1:3002` | Mặc định là API kiểu Zalo của nền tảng giả |
+| `CHANNEL_SECRET_KEY` | (trống) | Khóa mã hóa token của page kết nối từ app (ADR-030): 32 byte ngẫu nhiên dạng base64 (`openssl rand -base64 32`), giống nhau ở API và worker. Không ghi ra log. Mất hoặc đổi khóa thì token đã lưu không mở được nữa, phải kết nối lại mọi page: giữ một bản ngoài máy chủ cùng bản sao lưu |
+| `ZALO_APP_ID` / `ZALO_OA_SECRET_KEY` | (trống) | Mã ứng dụng Zalo và "OA secret key" của nó, để kiểm chữ ký webhook Zalo. Đặt cả hai thì có `POST /webhooks/zalo_oa`, không thì không. Khóa không ghi ra log |
 | `ZALO_RATE_PER_MINUTE` | `100` | Số lượt gọi Zalo mỗi phút của một OA, tính riêng trong từng worker |
 | `MEDIA_STORE` | `local` | Nơi lưu ảnh và file (ADR-029): `local` (thư mục `MEDIA_DIR`) hoặc `s3` (bucket riêng tư, xem các biến `S3_*`). Kiểm tra bằng `mtm-api media check`; chép file đang có trên ổ lên bucket bằng `mtm-api media upload-local` (chạy lại được) |
 | `MEDIA_DIR` | `media` | Thư mục chứa ảnh, sticker và file (tính từ thư mục chạy, tức `backend/media`). API và worker phải dùng **cùng một** thư mục |

@@ -1,37 +1,48 @@
-//! Outbound sender (ADR-009). Only the oldest unsent reply of each conversation is claimed (order).
-//! A crash loses nothing: the claim expires and another sender resends with the same
-//! `Idempotency-Key`, so the platform keeps one copy. Zalo has no such key: its channels go through `zalo.rs`.
+//! Outbound sender (ADR-009, ADR-030). Only the oldest unsent reply of each conversation is claimed (order). The
+//! page's adapter (`channels`) splits the reply into platform messages and sends them; this file does the rest the
+//! same way for every platform:
+//! - [`Delivery::Keyed`]: a crash or a lost answer loses nothing, the claim expires and the part is sent again with
+//!   the same idempotency key, so the platform keeps one copy;
+//! - [`Delivery::LookedUp`] (no such key, ADR-012): `send_started_at` is committed before each part; a part whose
+//!   answer was lost is looked up on the platform, never sent blindly again, and left to the agent when not found.
 
-mod zalo;
-
-use std::{sync::Arc, time::Duration};
-
-use common::AppConfig;
-use contracts::{
-    AttachmentKind, PlatformAttachment, PlatformSendRequest, PlatformSendResponse, PlatformUploadResponse,
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
 };
+
+use chrono::{DateTime, Utc};
+use common::AppConfig;
 use database::outbound::{self, OutboundJob};
-use media::MediaStore;
-use serde::de::DeserializeOwned;
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
 
-use crate::zalo::ZaloApi;
+use crate::channels::{Adapter, Channel, Delivery, Found, Registry, SendError};
 
 const ERROR_BACKOFF: Duration = Duration::from_secs(1);
 const RETRY_BASE: Duration = Duration::from_secs(1);
 const RETRY_MAX: Duration = Duration::from_secs(30);
 const MAX_ERROR_CHARS: usize = 300;
+/// When to look: after the answer was lost, then after each lookup that did not find it. About 14 s in all.
+const CHECK_DELAYS: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(3),
+    Duration::from_secs(4),
+    Duration::from_secs(5),
+];
+/// The platform cannot be asked: try again after this, but do not hold the conversation back forever.
+const CHECK_RETRY: Duration = Duration::from_secs(5);
+const CHECK_GIVE_UP: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
+/// Our clock may be ahead of the platform's.
+const CLOCK_SKEW: chrono::TimeDelta = chrono::TimeDelta::seconds(5);
+
+type Recorded = Result<bool, sqlx::Error>;
 
 pub struct Sender {
     pool: PgPool,
-    http: reqwest::Client,
-    zalo: ZaloApi,
-    media: MediaStore,
-    /// Uploads plus send. Keeps the whole attempt below the claim timeout.
+    registry: Arc<Registry>,
+    /// A keyed part: uploads plus send. Keeps the whole attempt below the claim timeout.
     timeout: Duration,
-    upload_url: String,
-    send_url: String,
     claimer: String,
     max_attempts: i32,
     batch: i64,
@@ -44,36 +55,36 @@ impl Sender {
     pub fn new(
         pool: PgPool,
         cfg: &AppConfig,
+        registry: Arc<Registry>,
         outbox_notify: Arc<Notify>,
         fault_sleep_after_send: Option<Duration>,
-    ) -> anyhow::Result<Self> {
-        let http = reqwest::Client::builder().timeout(cfg.platform_timeout).build()?;
-        Ok(Self {
+    ) -> Self {
+        Self {
             pool,
-            http,
-            zalo: ZaloApi::new(cfg)?,
-            media: MediaStore::configured(cfg)?,
+            registry,
             timeout: cfg.platform_timeout,
-            upload_url: format!("{}/media", cfg.platform_url.trim_end_matches('/')),
-            send_url: format!("{}/send", cfg.platform_url.trim_end_matches('/')),
             claimer: queue::unique_worker_name("sender"),
             max_attempts: cfg.outbound_max_attempts,
             batch: cfg.outbound_batch,
             fault_sleep_after_send,
             outbox_notify,
-        })
+        }
     }
 
     pub async fn run(self, wake: Arc<Notify>, poll: Duration, mut shutdown: watch::Receiver<bool>) {
+        if !self.registry.load(&mut shutdown).await {
+            return;
+        }
         tracing::info!(
             stage = "outbound.start",
             claimer = %self.claimer,
-            url = %self.send_url,
-            zalo_oas = ?self.zalo.oa_ids(),
+            url = %self.registry.mock_url(),
+            pages = ?self.registry.describe(),
             max_attempts = self.max_attempts,
             batch = self.batch,
             "sender started"
         );
+        tokio::spawn(self.registry.clone().keep_fresh(shutdown.clone()));
         loop {
             tokio::select! {
                 _ = wake.notified() => {}
@@ -113,10 +124,14 @@ impl Sender {
 
     async fn deliver(&self, job: OutboundJob) {
         let key = job.message_key();
-        let recorded = if self.zalo.serves(&job.channel_id) {
-            self.deliver_zalo(&job).await
-        } else {
-            self.deliver_mock(&job, &key).await
+        let recorded = match self.registry.adapter(&job.channel_id) {
+            Ok(Adapter::Mock(channel)) => self.deliver_with(&*channel, &job).await,
+            Ok(Adapter::ZaloOa(channel)) => self.deliver_with(&channel, &job).await,
+            Err(reason) => {
+                tracing::warn!(stage = "outbound.failed", message_key = %key, trace_id = %job.trace_id,
+                    channel_id = %job.channel_id, error = %reason, "the page cannot send");
+                outbound::mark_failed(&self.pool, job.id, &self.claimer, &reason).await
+            }
         };
         match recorded {
             Ok(true) => {}
@@ -128,6 +143,84 @@ impl Sender {
         }
     }
 
+    /// One claim does one step: send the next part, or, when its answer was lost, look it up.
+    async fn deliver_with<C: Channel>(&self, channel: &C, job: &OutboundJob) -> Recorded {
+        // Kept from the first part on, so a reply is not split again another way halfway.
+        let parts = match job.delivery_parts {
+            Some(n) => n.max(1) as usize,
+            None => channel.parts(&job.content, &job.attachments),
+        };
+        let part = job.provider_part_ids.len();
+        match (channel.delivery(), job.send_started_at) {
+            (Delivery::Keyed, _) => self.send_keyed(channel, job, part, parts).await,
+            (Delivery::LookedUp, None) => self.send_part(channel, job, part, parts).await,
+            (Delivery::LookedUp, Some(started)) => self.check_part(channel, job, part, parts, started).await,
+        }
+    }
+
+    async fn send_keyed<C: Channel>(&self, channel: &C, job: &OutboundJob, part: usize, parts: usize) -> Recorded {
+        let key = match parts {
+            1 => job.message_key(),
+            _ => format!("{}:{part}", job.message_key()),
+        };
+        let started = Instant::now();
+        let attempt = async {
+            let ready = channel.prepare(job, part).await?;
+            channel.send(job, part, ready, &key).await
+        };
+        let result = tokio::time::timeout(self.timeout, attempt)
+            .await
+            .unwrap_or_else(|_| Err(SendError::NotSent("timed out".to_string())));
+        let duration_ms = started.elapsed().as_millis() as u64;
+        match result {
+            Ok(id) if parts == 1 => {
+                self.sent(job, part, &id, duration_ms).await;
+                outbound::mark_sent(&self.pool, job.id, &self.claimer, &id).await
+            }
+            Ok(id) => {
+                self.sent(job, part, &id, duration_ms).await;
+                outbound::mark_part_sent(&self.pool, job.id, &self.claimer, &id, parts as i32).await
+            }
+            // The same key again cannot make a second copy.
+            Err(SendError::Unknown(e)) => self.not_sent(channel, job, SendError::NotSent(e)).await,
+            Err(e) => self.not_sent(channel, job, e).await,
+        }
+    }
+
+    async fn send_part<C: Channel>(&self, channel: &C, job: &OutboundJob, part: usize, parts: usize) -> Recorded {
+        let ready = match channel.prepare(job, part).await {
+            Ok(ready) => ready,
+            Err(e) => return self.not_sent(channel, job, e).await,
+        };
+        if !outbound::begin_send(&self.pool, job.id, &self.claimer, parts as i32).await? {
+            return Ok(false);
+        }
+        let started = Instant::now();
+        let result = channel.send(job, part, ready, &job.message_key()).await;
+        let duration_ms = started.elapsed().as_millis() as u64;
+        match result {
+            Ok(id) => {
+                self.sent(job, part, &id, duration_ms).await;
+                outbound::mark_part_sent(&self.pool, job.id, &self.claimer, &id, parts as i32).await
+            }
+            Err(SendError::Unknown(e)) => {
+                tracing::warn!(stage = "outbound.unknown", message_key = %job.message_key(), trace_id = %job.trace_id,
+                    error = %e, "outcome unknown, looking for it on the platform before anything else");
+                let error = format!("{e}; đang kiểm tra trong lịch sử {}", channel.name());
+                outbound::schedule_check(&self.pool, job.id, &self.claimer, 0, &error, CHECK_DELAYS[0]).await
+            }
+            Err(e) => self.not_sent(channel, job, e).await,
+        }
+    }
+
+    /// The platform accepted the part.
+    async fn sent(&self, job: &OutboundJob, part: usize, provider_id: &str, duration_ms: u64) {
+        self.fault_after_send(&job.message_key()).await;
+        tracing::info!(stage = "outbound.sent", message_key = %job.message_key(), trace_id = %job.trace_id,
+            attempt = job.delivery_attempts, part = part + 1, provider_message_id = %provider_id, duration_ms);
+        self.registry.working(&job.channel_id).await;
+    }
+
     async fn fault_after_send(&self, key: &str) {
         if let Some(pause) = self.fault_sleep_after_send {
             tracing::warn!(stage = "fault.after_send", message_key = %key, pause_ms = pause.as_millis() as u64,
@@ -136,116 +229,98 @@ impl Sender {
         }
     }
 
-    async fn deliver_mock(&self, job: &OutboundJob, key: &str) -> Result<bool, sqlx::Error> {
-        let started = std::time::Instant::now();
-        let result = tokio::time::timeout(self.timeout, self.send(job, key))
-            .await
-            .unwrap_or_else(|_| Err(SendError::Transient("timed out".to_string())));
-        let duration_ms = started.elapsed().as_millis() as u64;
-        match &result {
-            Ok(provider_id) => {
-                self.fault_after_send(key).await;
-                tracing::info!(stage = "outbound.sent", message_key = %key, trace_id = %job.trace_id,
-                    attempt = job.delivery_attempts, provider_message_id = %provider_id, duration_ms);
-                outbound::mark_sent(&self.pool, job.id, &self.claimer, provider_id).await
+    /// The customer surely did not get the part.
+    async fn not_sent<C: Channel>(&self, channel: &C, job: &OutboundJob, error: SendError) -> Recorded {
+        let key = job.message_key();
+        let (retry, reason) = match error {
+            SendError::Limited(wait) => {
+                tracing::info!(stage = "outbound.rate_limited", message_key = %key, channel_id = %job.channel_id,
+                    wait_ms = wait.as_millis() as u64);
+                return outbound::postpone(&self.pool, job.id, &self.claimer, false, wait).await;
             }
-            Err(SendError::Permanent(e)) => {
-                tracing::warn!(stage = "outbound.failed", message_key = %key, trace_id = %job.trace_id,
-                    attempt = job.delivery_attempts, error = %e, duration_ms, "platform refused the reply");
-                outbound::mark_failed(&self.pool, job.id, &self.claimer, e).await
+            SendError::TokenInvalid(reason) => {
+                // Choice (a) of ADR-030: the agent sees it at once and retries once the page is connected again.
+                self.registry.token_invalid(&job.channel_id, &reason).await;
+                (false, format!("page mất kết nối: {reason}"))
             }
-            Err(SendError::Transient(e)) if job.delivery_attempts >= self.max_attempts => {
-                tracing::warn!(stage = "outbound.failed", message_key = %key, trace_id = %job.trace_id,
-                    attempt = job.delivery_attempts, error = %e, duration_ms, "attempts exhausted");
-                let msg = format!("gave up after {} attempts: {e}", job.delivery_attempts);
-                outbound::mark_failed(&self.pool, job.id, &self.claimer, &msg).await
-            }
-            Err(SendError::Transient(e)) => {
-                let delay = backoff(job.delivery_attempts);
-                tracing::info!(stage = "outbound.retry", message_key = %key, trace_id = %job.trace_id,
-                    attempt = job.delivery_attempts, retry_in_ms = delay.as_millis() as u64, error = %e, duration_ms);
-                outbound::mark_retry(&self.pool, job.id, &self.claimer, e, delay).await
-            }
-        }
-    }
-
-    async fn send(&self, job: &OutboundJob, key: &str) -> Result<String, SendError> {
-        // Uploaded again on every attempt: only the message itself is deduplicated by the platform.
-        let mut attachments = Vec::with_capacity(job.attachments.len());
-        for a in job.attachments.iter() {
-            let media_id = if a.kind == AttachmentKind::Sticker {
-                a.id.clone()
-            } else {
-                self.upload(&a.id).await?
-            };
-            attachments.push(PlatformAttachment {
-                kind: a.kind,
-                media_id,
-                name: a.name.clone(),
-            });
-        }
-        let body = PlatformSendRequest {
-            channel_id: job.channel_id.clone(),
-            conversation_id: job.external_conversation_id.clone(),
-            recipient_id: job.recipient_id.clone(),
-            content: job.content.clone(),
-            attachments,
-            quote_message_id: job.quoted_id.clone(),
+            SendError::NotSent(e) | SendError::Unknown(e) => (true, e),
+            SendError::Refused(e) => (false, e),
         };
-        let request = self
-            .http
-            .post(&self.send_url)
-            .header("Idempotency-Key", key)
-            .header("X-Trace-Id", &job.trace_id)
-            .json(&body);
-        Ok(call::<PlatformSendResponse>(request).await?.provider_message_id)
+        if retry && job.delivery_attempts < self.max_attempts {
+            let delay = backoff(job.delivery_attempts);
+            tracing::info!(stage = "outbound.retry", message_key = %key, trace_id = %job.trace_id,
+                attempt = job.delivery_attempts, retry_in_ms = delay.as_millis() as u64, error = %reason);
+            return outbound::mark_retry(&self.pool, job.id, &self.claimer, &reason, delay).await;
+        }
+        tracing::warn!(stage = "outbound.failed", message_key = %key, trace_id = %job.trace_id,
+            attempt = job.delivery_attempts, error = %reason);
+        let reason = if retry {
+            channel.gave_up(job.delivery_attempts, &reason)
+        } else {
+            reason
+        };
+        outbound::mark_failed(&self.pool, job.id, &self.claimer, &reason).await
     }
 
-    async fn upload(&self, media_id: &str) -> Result<String, SendError> {
-        let bytes = self.media.read(media_id).await.map_err(|e| {
-            let msg = short(format!("cannot read attachment {media_id}: {e}"));
-            if e.kind() == std::io::ErrorKind::NotFound {
-                SendError::Permanent(msg)
-            } else {
-                SendError::Transient(msg)
+    async fn check_part<C: Channel>(
+        &self,
+        channel: &C,
+        job: &OutboundJob,
+        part: usize,
+        parts: usize,
+        started: DateTime<Utc>,
+    ) -> Recorded {
+        let name = channel.name();
+        // The whole lookup stays below the claim timeout.
+        let found = tokio::time::timeout(self.timeout, channel.find_sent(job, part, started - CLOCK_SKEW)).await;
+        let found = match found {
+            Ok(Ok(found)) => found,
+            failed => {
+                if Utc::now() - started > CHECK_GIVE_UP {
+                    return self
+                        .unknown(job, &format!("không xem được lịch sử {name} để kiểm tra"))
+                        .await;
+                }
+                let wait = match failed {
+                    Ok(Err(SendError::Limited(wait))) => wait,
+                    _ => CHECK_RETRY,
+                };
+                tracing::info!(stage = "outbound.check_retry", message_key = %job.message_key(), "history not available");
+                return outbound::postpone(&self.pool, job.id, &self.claimer, true, wait).await;
             }
-        })?;
-        let content_type = media::image_content_type(&bytes).unwrap_or("application/octet-stream");
-        let request = self
-            .http
-            .post(&self.upload_url)
-            .header("Content-Type", content_type)
-            .body(bytes);
-        Ok(call::<PlatformUploadResponse>(request).await?.media_id)
+        };
+        match found {
+            Found::Yes(id) => {
+                tracing::info!(stage = "outbound.found", message_key = %job.message_key(), trace_id = %job.trace_id,
+                    provider_message_id = %id, "found on the platform, not sent again");
+                self.registry.working(&job.channel_id).await;
+                outbound::mark_part_sent(&self.pool, job.id, &self.claimer, &id, parts as i32).await
+            }
+            Found::Ambiguous => {
+                self.unknown(job, &format!("có nhiều tin giống nhau trong lịch sử {name}"))
+                    .await
+            }
+            Found::No => {
+                let checks = job.delivery_checks + 1;
+                match CHECK_DELAYS.get(checks as usize) {
+                    Some(delay) => {
+                        let error = format!("chưa rõ kết quả gửi; đang kiểm tra trong lịch sử {name}");
+                        outbound::schedule_check(&self.pool, job.id, &self.claimer, checks, &error, *delay).await
+                    }
+                    None => {
+                        let reason = format!("chưa rõ kết quả gửi và chưa thấy tin trong lịch sử {name}");
+                        self.unknown(job, &reason).await
+                    }
+                }
+            }
+        }
     }
-}
 
-async fn call<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, SendError> {
-    let resp = request
-        .send()
-        .await
-        .map_err(|e| SendError::Transient(short(format!("request failed: {e}"))))?;
-    let status = resp.status();
-    if status.is_success() {
-        return resp
-            .json()
-            .await
-            .map_err(|e| SendError::Transient(short(format!("invalid platform answer: {e}"))));
+    async fn unknown(&self, job: &OutboundJob, reason: &str) -> Recorded {
+        tracing::warn!(stage = "outbound.undecided", message_key = %job.message_key(), trace_id = %job.trace_id,
+            reason, "left to the agent");
+        outbound::mark_unknown(&self.pool, job.id, &self.claimer, reason).await
     }
-    let text = resp.text().await.unwrap_or_default();
-    let msg = short(format!("HTTP {}: {}", status.as_u16(), text.trim()));
-    if status.is_server_error() || status.as_u16() == 408 || status.as_u16() == 429 {
-        Err(SendError::Transient(msg))
-    } else {
-        Err(SendError::Permanent(msg))
-    }
-}
-
-enum SendError {
-    /// 408, 429, 5xx, timeout, connection error: retry with backoff.
-    Transient(String),
-    /// Other 4xx: the platform refused this reply; retrying cannot help.
-    Permanent(String),
 }
 
 fn backoff(attempts: i32) -> Duration {
@@ -253,7 +328,7 @@ fn backoff(attempts: i32) -> Duration {
     (RETRY_BASE * 2u32.pow(exp)).min(RETRY_MAX)
 }
 
-fn short(s: String) -> String {
+pub(crate) fn short(s: String) -> String {
     if s.chars().count() <= MAX_ERROR_CHARS {
         s
     } else {

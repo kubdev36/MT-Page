@@ -25,6 +25,11 @@ pub fn validate_inbound(input: &MockWebhookRequest, now: DateTime<Utc>) -> Resul
     if input.platform != "mock" {
         return Err(format!("platform must be 'mock', got '{}'", input.platform));
     }
+    validate_message(input, now)
+}
+
+/// The same rules for a message of any platform, once its webhook was read into this shape (ADR-030).
+pub fn validate_message(input: &MockWebhookRequest, now: DateTime<Utc>) -> Result<(), String> {
     let ids = [
         ("channelId", &input.channel_id),
         ("messageId", &input.message_id),
@@ -55,6 +60,11 @@ pub fn validate_receipt(input: &MockReceiptRequest, now: DateTime<Utc>) -> Resul
     if input.platform != "mock" {
         return Err(format!("platform must be 'mock', got '{}'", input.platform));
     }
+    validate_receipt_ids(input, now)
+}
+
+/// The same rules for a receipt of any platform (ADR-030).
+pub fn validate_receipt_ids(input: &MockReceiptRequest, now: DateTime<Utc>) -> Result<(), String> {
     validate_id("channelId", &input.channel_id)?;
     validate_id("conversationId", &input.conversation_id)?;
     if input.message_ids.is_empty() || input.message_ids.len() > MAX_RECEIPT_IDS {
