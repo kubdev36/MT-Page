@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE pages SET credentials = $2, credentials_expires_at = $3, refresh_at = $4, status = 'active',\n             status_detail = NULL, status_checked_at = now()\n         WHERE channel_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8193feed1da90a13567f6d9c2a9a5696139d1c0fb94aeb2a2181fbb20d1fcd92"
+}

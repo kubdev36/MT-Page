@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Utc};
 use contracts::{PageDto, PagesDto};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 
 /// The connected pages, by name (ADR-030): the pages of the configuration that MOCK_CHANNELS (`configured`) still
 /// names, and the pages connected from the app that are not disconnected. A configured page without a row yet
@@ -44,6 +44,8 @@ pub struct PageRow {
     pub credentials_expires_at: Option<DateTime<Utc>>,
     /// The last webhook event of the page, noted at most once a minute.
     pub last_event_at: Option<DateTime<Utc>>,
+    /// When the worker renews its token next; `None`: it cannot.
+    pub refresh_at: Option<DateTime<Utc>>,
 }
 
 /// Every page that has a row, connected or not, by name.
@@ -51,7 +53,8 @@ pub async fn all(pool: &PgPool) -> Result<Vec<PageRow>, sqlx::Error> {
     sqlx::query_as!(
         PageRow,
         r#"SELECT channel_id, platform, name, source, external_id, status, status_detail, status_checked_at,
-                  credentials IS NOT NULL AS "has_credentials!", credentials_expires_at, last_event_at
+                  credentials IS NOT NULL AS "has_credentials!", credentials_expires_at, last_event_at,
+                  refresh_at
            FROM pages
            ORDER BY lower(name), channel_id"#
     )
@@ -145,7 +148,9 @@ pub async fn set_status(
     detail: Option<&str>,
 ) -> Result<bool, sqlx::Error> {
     let updated = sqlx::query!(
-        "UPDATE pages SET status = $2, status_detail = $3, status_checked_at = now()
+        // A token the platform no longer takes is renewed at once, if it can be.
+        "UPDATE pages SET status = $2, status_detail = $3, status_checked_at = now(),
+             refresh_at = CASE WHEN $2 = 'token_invalid' AND refresh_at IS NOT NULL THEN now() ELSE refresh_at END
          WHERE channel_id = $1 AND status <> 'disconnected' AND status <> $2",
         channel_id,
         status,
@@ -164,6 +169,8 @@ pub struct ConnectPage<'a> {
     pub name: Option<&'a str>,
     /// Sealed with CHANNEL_SECRET_KEY for `channel_id`.
     pub credentials: &'a [u8],
+    /// With a refresh token: the worker renews the access token at once, which also tells when it expires.
+    pub renewable: bool,
 }
 
 pub enum Connect {
@@ -189,17 +196,19 @@ pub async fn connect(pool: &PgPool, page: &ConnectPage<'_>) -> Result<Connect, s
     }
     sqlx::query!(
         "INSERT INTO pages (channel_id, platform, name, source, external_id, status, status_detail, status_checked_at,
-                            credentials, credentials_expires_at)
-         VALUES ($1, $2, COALESCE($3, $1), 'connected', $4, 'active', NULL, now(), $5, NULL)
+                            credentials, credentials_expires_at, refresh_at)
+         VALUES ($1, $2, COALESCE($3, $1), 'connected', $4, 'active', NULL, now(), $5, NULL,
+                 CASE WHEN $6 THEN now() END)
          ON CONFLICT (channel_id) DO UPDATE SET
              platform = EXCLUDED.platform, name = COALESCE($3, pages.name), source = 'connected',
              external_id = EXCLUDED.external_id, status = 'active', status_detail = NULL, status_checked_at = now(),
-             credentials = EXCLUDED.credentials, credentials_expires_at = NULL",
+             credentials = EXCLUDED.credentials, credentials_expires_at = NULL, refresh_at = EXCLUDED.refresh_at",
         page.channel_id,
         page.platform,
         page.name,
         page.external_id,
         page.credentials,
+        page.renewable,
     )
     .execute(&mut *tx)
     .await?;
@@ -211,13 +220,92 @@ pub async fn connect(pool: &PgPool, page: &ConnectPage<'_>) -> Result<Connect, s
 pub async fn disconnect(pool: &PgPool, channel_id: &str) -> Result<bool, sqlx::Error> {
     let updated = sqlx::query!(
         "UPDATE pages SET status = 'disconnected', status_detail = NULL, status_checked_at = now(), credentials = NULL,
-             credentials_expires_at = NULL
+             credentials_expires_at = NULL, refresh_at = NULL
          WHERE channel_id = $1 AND source = 'connected' AND status <> 'disconnected'",
         channel_id,
     )
     .execute(pool)
     .await?;
     Ok(updated.rows_affected() == 1)
+}
+
+/// A page whose access token is due for renewal, locked for the transaction: a refresh token works once, so two
+/// workers must never renew the same page.
+pub struct DueRenewal {
+    pub channel_id: String,
+    pub platform: String,
+    pub credentials: Vec<u8>,
+}
+
+/// The next page due, of a platform, skipping those another worker is renewing. Keep the transaction open while
+/// renewing, then end it with [`renewed`], [`renew_later`] or [`renewal_refused`].
+pub async fn next_renewal(
+    tx: &mut Transaction<'_, Postgres>,
+    platform: &str,
+) -> Result<Option<DueRenewal>, sqlx::Error> {
+    sqlx::query_as!(
+        DueRenewal,
+        r#"SELECT channel_id, platform, credentials AS "credentials!" FROM pages
+           WHERE platform = $1 AND refresh_at <= now() AND source = 'connected' AND status <> 'disconnected'
+             AND credentials IS NOT NULL
+           ORDER BY refresh_at
+           LIMIT 1
+           FOR UPDATE SKIP LOCKED"#,
+        platform,
+    )
+    .fetch_optional(&mut **tx)
+    .await
+}
+
+/// New credentials, sealed: the page works again, and is renewed next at `next`.
+pub async fn renewed(
+    tx: &mut Transaction<'_, Postgres>,
+    channel_id: &str,
+    credentials: &[u8],
+    expires_at: DateTime<Utc>,
+    next: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE pages SET credentials = $2, credentials_expires_at = $3, refresh_at = $4, status = 'active',
+             status_detail = NULL, status_checked_at = now()
+         WHERE channel_id = $1",
+        channel_id,
+        credentials,
+        expires_at,
+        next,
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Not renewed this time (the platform did not answer): tried again at `at`.
+pub async fn renew_later(
+    tx: &mut Transaction<'_, Postgres>,
+    channel_id: &str,
+    at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("UPDATE pages SET refresh_at = $2 WHERE channel_id = $1", channel_id, at)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// The platform refused the refresh token: the page must be connected again. `reason` is for the agent.
+pub async fn renewal_refused(
+    tx: &mut Transaction<'_, Postgres>,
+    channel_id: &str,
+    reason: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE pages SET refresh_at = NULL, status = 'token_invalid', status_detail = $2, status_checked_at = now()
+         WHERE channel_id = $1",
+        channel_id,
+        reason,
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// A connected page as the webhooks find it: by the platform's id of it.

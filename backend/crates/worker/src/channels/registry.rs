@@ -62,6 +62,11 @@ impl Registry {
         })
     }
 
+    /// For what is not a page's reply: renewing tokens.
+    pub fn zalo_api(&self) -> &ZaloApi {
+        &self.zalo.api
+    }
+
     pub fn mock_url(&self) -> &str {
         self.mock.send_url()
     }

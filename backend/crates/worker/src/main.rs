@@ -10,6 +10,7 @@ mod dispatcher;
 mod ingest;
 mod media;
 mod profiles;
+mod renewal;
 mod sender;
 mod voice;
 mod wakeup;
@@ -125,7 +126,9 @@ async fn main() -> Result<()> {
     let outbound_wake = wakeup::spawn_redis_source(redis_for_sender, contracts::OUTBOUND_WAKE_CHANNEL);
     tokio::spawn(sender.run(outbound_wake, cfg.outbound_poll, shutdown_rx.clone()));
     // The names of Zalo customers, which webhooks do not carry.
-    tokio::spawn(profiles::run(registry, pool.clone(), shutdown_rx.clone()));
+    tokio::spawn(profiles::run(registry.clone(), pool.clone(), shutdown_rx.clone()));
+    // Access tokens of connected pages, renewed before they expire.
+    tokio::spawn(renewal::run(registry, pool.clone(), cfg.clone(), shutdown_rx.clone()));
 
     let mut backoff = BACKOFF_START;
     loop {

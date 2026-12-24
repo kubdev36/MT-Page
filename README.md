@@ -153,10 +153,12 @@ Chữ ký sai thì 401. Sự kiện của OA chưa kết nối, hay loại khôn
 | Lệnh (trong `backend/`) | Việc |
 |---|---|
 | `mtm-api page list` | Các page, nguồn (cấu hình hay kết nối), trạng thái, có token hay không. Không bao giờ in token |
-| `mtm-api page connect <mã page> --platform zalo_oa --external-id <mã OA> [--name "<tên>"]` | Kết nối, hoặc kết nối lại với token mới. Token đọc từ `MTM_PAGE_TOKEN` hoặc gõ vào khi được hỏi, mã hóa bằng `CHANNEL_SECRET_KEY` rồi mới lưu. Một page của `MOCK_CHANNELS` kết nối theo cách này thì chuyển thành page kết nối |
+| `mtm-api page connect <mã page> --platform zalo_oa --external-id <mã OA> [--name "<tên>"]` | Kết nối, hoặc kết nối lại với token mới. Access token đọc từ `MTM_PAGE_TOKEN`, refresh token từ `MTM_PAGE_REFRESH_TOKEN` (hoặc gõ vào 2 dòng khi được hỏi), mã hóa bằng `CHANNEL_SECRET_KEY` rồi mới lưu. Một page của `MOCK_CHANNELS` kết nối theo cách này thì chuyển thành page kết nối |
 | `mtm-api page disconnect <mã page>` | Ngắt kết nối: xóa token, page không còn trong hộp thư, hội thoại cũ vẫn giữ |
 
-Nền tảng không nhận token nữa (Zalo -216, -220) thì tin đang gửi báo "Gửi lỗi" ngay kèm lý do, page chuyển sang `token_invalid` (xem bằng `page list`). Kết nối lại rồi bấm "Thử lại" ở tin đó. Page có token trong `ZALO_ACCESS_TOKENS` tự về `active` khi gửi được tin.
+Access token Zalo sống khoảng 25 giờ. Page kết nối kèm refresh token được worker gia hạn (cần `ZALO_APP_ID`, `ZALO_APP_SECRET`): ngay sau khi kết nối, rồi 1 giờ trước khi hết hạn. Mỗi refresh token chỉ dùng được một lần, nên mỗi lần gia hạn chỉ một worker làm. `page list` cho biết lần gia hạn tới. Không có refresh token thì page ngừng gửi được khi token hết hạn.
+
+Nền tảng không nhận token nữa (Zalo -216, -220) thì tin đang gửi báo "Gửi lỗi" ngay kèm lý do, page chuyển sang `token_invalid` (xem bằng `page list`) và được gia hạn ngay nếu có refresh token; gia hạn được thì page về `active`, bấm "Thử lại" ở tin đó. Zalo từ chối refresh token thì page giữ `token_invalid` kèm lý do: kết nối lại rồi bấm "Thử lại". Page có token trong `ZALO_ACCESS_TOKENS` tự về `active` khi gửi được tin.
 
 ## API
 
@@ -281,6 +283,8 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `ZALO_API_URL` | `http://127.0.0.1:3002` | Mặc định là API kiểu Zalo của nền tảng giả |
 | `CHANNEL_SECRET_KEY` | (trống) | Khóa mã hóa token của page kết nối từ app (ADR-030): 32 byte ngẫu nhiên dạng base64 (`openssl rand -base64 32`), giống nhau ở API và worker. Không ghi ra log. Mất hoặc đổi khóa thì token đã lưu không mở được nữa, phải kết nối lại mọi page: giữ một bản ngoài máy chủ cùng bản sao lưu |
 | `ZALO_APP_ID` / `ZALO_OA_SECRET_KEY` | (trống) | Mã ứng dụng Zalo và "OA secret key" của nó, để kiểm chữ ký webhook Zalo. Đặt cả hai thì có `POST /webhooks/zalo_oa`, không thì không. Khóa không ghi ra log |
+| `ZALO_APP_SECRET` | (trống) | "App Secret Key" của ứng dụng Zalo, đi cùng `ZALO_APP_ID`: worker gia hạn token của page kết nối. Không ghi ra log |
+| `ZALO_OAUTH_URL` | `http://127.0.0.1:3002` | Nơi Zalo gia hạn token (`https://oauth.zaloapp.com` khi chạy thật). Mặc định là nền tảng giả |
 | `ZALO_RATE_PER_MINUTE` | `100` | Số lượt gọi Zalo mỗi phút của một OA, tính riêng trong từng worker |
 | `MEDIA_STORE` | `local` | Nơi lưu ảnh và file (ADR-029): `local` (thư mục `MEDIA_DIR`) hoặc `s3` (bucket riêng tư, xem các biến `S3_*`). Kiểm tra bằng `mtm-api media check`; chép file đang có trên ổ lên bucket bằng `mtm-api media upload-local` (chạy lại được) |
 | `MEDIA_DIR` | `media` | Thư mục chứa ảnh, sticker và file (tính từ thư mục chạy, tức `backend/media`). API và worker phải dùng **cùng một** thư mục |

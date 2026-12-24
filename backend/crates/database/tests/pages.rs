@@ -212,6 +212,7 @@ async fn a_page_is_connected_again_disconnected_and_marked_by_the_sender() {
                 external_id: &external,
                 name: Some("Shop A"),
                 credentials: sealed,
+                renewable: false,
             };
             pages::connect(&pool, &page).await.unwrap()
         }
@@ -264,4 +265,100 @@ async fn a_page_is_connected_again_disconnected_and_marked_by_the_sender() {
     assert_eq!((off.status.as_str(), off.credentials), ("disconnected", None));
     let listed = pages::connected(&pool, &[]).await.unwrap();
     assert!(!listed.contains(&page));
+}
+
+/// ADR-030: a page with a refresh token is renewed by one worker at a time, at once after it is connected and when
+/// its token is refused; a refused refresh token ends the renewals.
+#[tokio::test]
+#[ignore = "needs postgres"]
+async fn a_token_is_renewed_by_one_worker_at_a_time() {
+    let pool = database::testing::pool().await.expect("test database");
+    // A platform no other test connects; pages left by an interrupted run are not due.
+    let platform = "facebook".to_string();
+    sqlx::query!("UPDATE pages SET refresh_at = NULL WHERE platform = 'facebook' AND channel_id LIKE 'it-%'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (page, plain) = (unique("rn"), unique("pl"));
+    for (channel, renewable) in [(&page, true), (&plain, false)] {
+        let row = pages::ConnectPage {
+            channel_id: channel,
+            platform: &platform,
+            external_id: channel,
+            name: None,
+            credentials: b"sealed-1",
+            renewable,
+        };
+        pages::connect(&pool, &row).await.unwrap();
+    }
+    let state =
+        || async {
+            sqlx::query!(
+            r#"SELECT status, refresh_at IS NOT NULL AS "renews!", refresh_at <= now() AS due, credentials_expires_at
+               FROM pages WHERE channel_id = $1"#,
+            page
+        )
+        .fetch_one(&pool)
+        .await
+        .map(|r| (r.status, r.renews, r.due.unwrap_or(false), r.credentials_expires_at.is_some()))
+        .unwrap()
+        };
+    assert_eq!(state().await, ("active".into(), true, true, false), "due at once");
+
+    // Two workers: the second one skips the page the first one holds.
+    let mut first = pool.begin().await.unwrap();
+    let due = pages::next_renewal(&mut first, &platform).await.unwrap().expect("due");
+    assert_eq!(
+        (due.channel_id.as_str(), due.credentials.as_slice()),
+        (page.as_str(), &b"sealed-1"[..])
+    );
+    let mut second = pool.begin().await.unwrap();
+    assert!(
+        pages::next_renewal(&mut second, &platform).await.unwrap().is_none(),
+        "held, and the other never due"
+    );
+    second.rollback().await.unwrap();
+    let in_a_day = Utc::now() + chrono::Duration::hours(24);
+    pages::renewed(&mut first, &page, b"sealed-2", in_a_day, in_a_day)
+        .await
+        .unwrap();
+    first.commit().await.unwrap();
+    assert_eq!(state().await, ("active".into(), true, false, true));
+
+    // The sender finds the token refused: renewed at once.
+    assert!(
+        pages::set_status(&pool, &page, "token_invalid", Some("-216"))
+            .await
+            .unwrap()
+    );
+    assert_eq!(state().await, ("token_invalid".into(), true, true, true));
+    let mut tx = pool.begin().await.unwrap();
+    assert!(pages::next_renewal(&mut tx, &platform).await.unwrap().is_some());
+    pages::renew_later(&mut tx, &page, Utc::now() + chrono::Duration::minutes(1))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        state().await,
+        ("token_invalid".into(), true, false, true),
+        "no answer: in a minute"
+    );
+
+    // The platform refuses the refresh token: never renewed again, until connected again.
+    sqlx::query!("UPDATE pages SET refresh_at = now() WHERE channel_id = $1", page)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    pages::next_renewal(&mut tx, &platform).await.unwrap().expect("due");
+    pages::renewal_refused(&mut tx, &page, "refused").await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(state().await, ("token_invalid".into(), false, false, true));
+    let mut tx = pool.begin().await.unwrap();
+    assert!(
+        pages::next_renewal(&mut tx, &platform).await.unwrap().is_none(),
+        "nothing left to renew"
+    );
+    tx.rollback().await.unwrap();
+    assert!(pages::disconnect(&pool, &page).await.unwrap());
 }

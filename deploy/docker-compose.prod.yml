@@ -30,6 +30,8 @@ x-backend: &backend
     CHANNEL_SECRET_KEY: ${CHANNEL_SECRET_KEY:-}
     ZALO_APP_ID: ${ZALO_APP_ID:-}
     ZALO_OA_SECRET_KEY: ${ZALO_OA_SECRET_KEY:-}
+    ZALO_APP_SECRET: ${ZALO_APP_SECRET:-}
+    ZALO_OAUTH_URL: ${ZALO_OAUTH_URL:-https://oauth.zaloapp.com}
     RUST_LOG: ${RUST_LOG:-info}
   logging: &logging
     driver: json-file

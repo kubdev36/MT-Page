@@ -107,6 +107,12 @@ pub struct AppConfig {
     /// webhook of Zalo OAs is off (404).
     #[serde(skip)]
     pub zalo_webhook: Option<ZaloWebhook>,
+    /// Where Zalo renews access tokens (`POST /v4/oa/access_token`): another host than `zalo_api_url` on Zalo.
+    pub zalo_oauth_url: String,
+    /// `ZALO_APP_ID` and `ZALO_APP_SECRET`: the worker renews the access tokens of connected Zalo pages (ADR-030).
+    /// Not set: they are not renewed, and stop working within about a day.
+    #[serde(skip)]
+    pub zalo_app: Option<ZaloApp>,
 
     /// Images (ADR-011) on disk: the API and the worker must use the same directory. Not used with [`S3Settings`].
     pub media_dir: String,
@@ -160,6 +166,21 @@ pub struct ZaloWebhook {
 impl fmt::Debug for ZaloWebhook {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ZaloWebhook")
+            .field("app_id", &self.app_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What the worker renews Zalo access tokens with: the app's id and its secret key. Never printed.
+#[derive(Clone)]
+pub struct ZaloApp {
+    pub app_id: String,
+    pub app_secret: String,
+}
+
+impl fmt::Debug for ZaloApp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ZaloApp")
             .field("app_id", &self.app_id)
             .finish_non_exhaustive()
     }
@@ -277,6 +298,13 @@ impl AppConfig {
             Some(other) => bail!("MOCK_WEBHOOKS must be true | false, got '{other}'"),
         };
 
+        let app_id = get("ZALO_APP_ID", "").trim().to_string();
+        if !app_id.is_empty()
+            && get("ZALO_OA_SECRET_KEY", "").trim().is_empty()
+            && get("ZALO_APP_SECRET", "").trim().is_empty()
+        {
+            bail!("ZALO_APP_ID is set without ZALO_OA_SECRET_KEY (webhook) or ZALO_APP_SECRET (token renewal)");
+        }
         let cfg = Self {
             production,
             mock_webhooks,
@@ -341,12 +369,21 @@ impl AppConfig {
                 "" => None,
                 raw => Some(SecretKey::from_base64(raw)?),
             },
-            zalo_webhook: match (get("ZALO_APP_ID", "").trim(), get("ZALO_OA_SECRET_KEY", "").trim()) {
-                ("", "") => None,
-                ("", _) | (_, "") => bail!("ZALO_APP_ID and ZALO_OA_SECRET_KEY go together: both or neither"),
+            zalo_webhook: match (app_id.as_str(), get("ZALO_OA_SECRET_KEY", "").trim()) {
+                (_, "") => None,
+                ("", _) => bail!("ZALO_OA_SECRET_KEY needs ZALO_APP_ID"),
                 (app_id, secret) => Some(ZaloWebhook {
                     app_id: app_id.to_string(),
                     oa_secret_key: secret.to_string(),
+                }),
+            },
+            zalo_oauth_url: get("ZALO_OAUTH_URL", "http://127.0.0.1:3002"),
+            zalo_app: match (app_id.as_str(), get("ZALO_APP_SECRET", "").trim()) {
+                (_, "") => None,
+                ("", _) => bail!("ZALO_APP_SECRET needs ZALO_APP_ID"),
+                (app_id, secret) => Some(ZaloApp {
+                    app_id: app_id.to_string(),
+                    app_secret: secret.to_string(),
                 }),
             },
             media_dir: get("MEDIA_DIR", "media"),
@@ -556,6 +593,16 @@ mod tests {
         ("WEB_ORIGINS", "https://chat.example.vn"),
         ("DATABASE_URL", "postgres://mtm:a-real-password@db/mtmpage"),
     ];
+
+    #[test]
+    fn the_zalo_app_secret_renews_tokens_and_is_never_printed() {
+        assert!(load_pairs(&[]).unwrap().zalo_app.is_none());
+        assert!(load_pairs(&[("ZALO_APP_SECRET", "s3cret")]).is_err(), "no app id");
+        let cfg = load_pairs(&[("ZALO_APP_ID", "app"), ("ZALO_APP_SECRET", "s3cret")]).unwrap();
+        assert!(cfg.zalo_webhook.is_none(), "the webhook has its own key");
+        let printed = format!("{:?}", cfg.zalo_app);
+        assert!(printed.contains("app") && !printed.contains("s3cret"), "{printed}");
+    }
 
     #[test]
     fn the_zalo_webhook_needs_both_values_and_never_prints_the_secret() {
