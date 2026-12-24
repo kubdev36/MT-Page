@@ -1,6 +1,6 @@
 # Run the POC tests in order. Assumes .\scripts\start-all.ps1 was run (API + worker up).
 #   .\tests\run-all.ps1              every test (about 25 min)
-#   .\tests\run-all.ps1 -Only core   the core set, run by CI on every push (about 8 min)
+#   .\tests\run-all.ps1 -Only core   the core set, run by CI on every push (about 9 min)
 param([ValidateSet("all", "core")][string]$Only = "all")
 . "$PSScriptRoot\..\scripts\lib.ps1"
 
@@ -36,6 +36,7 @@ $tests = @(
     "failure/t37-connected-page.ps1",
     "failure/t38-zalo-webhook.ps1",
     "failure/t39-token-renewal.ps1",
+    "failure/t40-messenger.ps1",
     # Last: they stop Redis or cut its connections.
     "failure/t12-read-merge-pending.ps1",
     "failure/t13-redis-subscriber-drop.ps1",
@@ -45,8 +46,8 @@ $tests = @(
 # One test per main promise, in the order above: nothing lost or doubled when receiving (T01, T07), when the worker
 # dies (T02), when PostgreSQL or Redis goes down (T04, T14); replies through a flaky, crashing or absent platform
 # (T18, T19, T20); files and voice both ways (T24, T28: T22 and T23 cover the same paths but take 4-5 min each);
-# receipts (T30), labels (T32), login and permissions (T35), conversation assignment (T36), Zalo's webhook (T38).
-$core = "t01", "t07", "t02", "t04", "t18", "t19", "t20", "t24", "t28", "t30", "t32", "t35", "t36", "t38", "t14"
+# receipts (T30), labels (T32), login and permissions (T35), conversation assignment (T36), Zalo's webhook (T38), Messenger (T40).
+$core = "t01", "t07", "t02", "t04", "t18", "t19", "t20", "t24", "t28", "t30", "t32", "t35", "t36", "t38", "t40", "t14"
 if ($Only -eq "core") {
     $tests = @($tests | Where-Object { $core -contains (Split-Path $_ -Leaf).Substring(0, 3) })
 }

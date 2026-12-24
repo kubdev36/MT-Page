@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE messages SET sent_at = $2, delivered_at = $3, provider_part_ids = $4,\n                    delivery_status = CASE WHEN $3::timestamptz IS NULL THEN 'sending' ELSE 'sent' END\n             WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz",
+        "Timestamptz",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4de072e4a213801a81b26f0ca46051fb3879b7696a9e733b21377225f8392ccc"
+}

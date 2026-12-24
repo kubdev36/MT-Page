@@ -2,6 +2,7 @@
 //! got HTTP 200); verification compares SETS of IDs, not just row counts.
 
 mod listen;
+mod messenger;
 mod platform;
 mod png;
 mod replies;

@@ -20,6 +20,7 @@ use tokio::sync::watch;
 
 use super::{
     Adapter, Token,
+    facebook::{FacebookChannel, FacebookShared, GraphApi},
     mock::MockChannel,
     zalo_oa::{ZaloApi, ZaloChannel, ZaloShared},
 };
@@ -33,6 +34,7 @@ pub struct Registry {
     env_tokens: ChannelTokens,
     mock: Arc<MockChannel>,
     zalo: Arc<ZaloShared>,
+    facebook: Arc<FacebookShared>,
     pages: RwLock<Arc<HashMap<String, Page>>>,
 }
 
@@ -54,6 +56,11 @@ impl Registry {
             mock: Arc::new(MockChannel::new(cfg, media.clone())?),
             zalo: Arc::new(ZaloShared {
                 api: ZaloApi::new(cfg)?,
+                pool: pool.clone(),
+                media: media.clone(),
+            }),
+            facebook: Arc::new(FacebookShared {
+                api: GraphApi::new(cfg)?,
                 pool: pool.clone(),
                 media,
             }),
@@ -83,6 +90,12 @@ impl Registry {
                     ("zalo_oa", Ok(Some(token))) => Ok(self.zalo(channel_id, token.clone())),
                     ("zalo_oa", Ok(None)) => Err("page chưa có mã truy cập: cần kết nối lại page".into()),
                     ("zalo_oa", Err(e)) => Err(e.clone()),
+                    ("facebook", Ok(Some(token))) => Ok(Adapter::Facebook(FacebookChannel::new(
+                        self.facebook.clone(),
+                        token.clone(),
+                    ))),
+                    ("facebook", Ok(None)) => Err("page chưa có mã truy cập: cần kết nối lại page".into()),
+                    ("facebook", Err(e)) => Err(e.clone()),
                     (other, _) => Err(format!("MTMPage chưa gửi được tin qua nền tảng {other}")),
                 }
             }
@@ -191,15 +204,15 @@ impl Registry {
             .collect()
     }
 
-    /// The pages whose replies go to Zalo, with a token.
-    pub fn zalo_pages(&self) -> Vec<String> {
+    /// The pages whose customers' names can be asked: Zalo and Facebook pages with a token.
+    pub fn named_pages(&self) -> Vec<String> {
         let pages = self.pages.read().unwrap().clone();
         let mut ids: Vec<&str> = pages.keys().map(String::as_str).collect();
         ids.extend(self.env_tokens.channels());
         ids.sort_unstable();
         ids.dedup();
         ids.into_iter()
-            .filter(|id| matches!(self.adapter(id), Ok(Adapter::ZaloOa(_))))
+            .filter(|id| matches!(self.adapter(id), Ok(Adapter::ZaloOa(_) | Adapter::Facebook(_))))
             .map(str::to_string)
             .collect()
     }
@@ -313,6 +326,7 @@ mod tests {
                 row("oa-bad", "zalo_oa", "connected", "token_invalid", sealed("oa-db")),
                 row("oa-off", "zalo_oa", "connected", "disconnected", None),
                 row("fb-1", "facebook", "connected", "active", sealed("fb-1")),
+                row("zp-1", "zalo_personal", "connected", "active", sealed("zp-1")),
             ],
         );
         assert_eq!(chosen(&r, "oa-env"), "zalo_oa");
@@ -324,7 +338,16 @@ mod tests {
             "sealed for another page"
         );
         assert!(chosen(&r, "oa-off").contains("ngắt kết nối"));
-        assert!(chosen(&r, "fb-1").contains("facebook"));
+        assert_eq!(chosen(&r, "fb-1"), "facebook");
+        assert!(
+            chosen(&r, "zp-1").contains("chưa gửi được tin qua nền tảng zalo_personal"),
+            "a platform without an adapter"
+        );
+        match r.adapter("fb-1") {
+            Ok(Adapter::Facebook(f)) => assert_eq!(f.token(), "at-fb-1"),
+            _ => panic!("fb-1"),
+        }
+        assert_eq!(r.named_pages(), ["fb-1", "oa-db", "oa-env"]);
         match r.adapter("oa-db") {
             Ok(Adapter::ZaloOa(z)) => assert_eq!(z.token(), "at-oa-db"),
             _ => panic!("oa-db"),

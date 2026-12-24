@@ -2,6 +2,7 @@
 //! has no idempotency key, how a message whose answer was lost is found again. The sender (`sender.rs`) does the rest
 //! the same way for every platform: claims, retries, checks, and what the agent reads.
 
+pub mod facebook;
 pub mod mock;
 mod registry;
 pub mod zalo_oa;
@@ -93,6 +94,7 @@ pub trait Channel: Sync {
 pub enum Adapter {
     Mock(Arc<mock::MockChannel>),
     ZaloOa(zalo_oa::ZaloChannel),
+    Facebook(facebook::FacebookChannel),
 }
 
 impl Adapter {
@@ -100,6 +102,7 @@ impl Adapter {
         match self {
             Adapter::Mock(_) => "mock",
             Adapter::ZaloOa(_) => "zalo_oa",
+            Adapter::Facebook(_) => "facebook",
         }
     }
 }

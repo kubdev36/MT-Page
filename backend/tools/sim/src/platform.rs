@@ -16,7 +16,7 @@ use contracts::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::zalo;
+use crate::{messenger, zalo};
 
 #[derive(Args)]
 pub struct PlatformArgs {
@@ -40,6 +40,12 @@ pub struct PlatformArgs {
     /// Where the Zalo-style API sends its events.
     #[arg(long)]
     pub zalo_webhook: Option<String>,
+    /// Pages of the Messenger-style API. Their first tokens are `pt-<page>-1`.
+    #[arg(long, value_delimiter = ',', default_value = "fb-page-001,fb-page-002,fb-page-003")]
+    pub messenger_pages: Vec<String>,
+    /// Where the Messenger-style API sends its events.
+    #[arg(long)]
+    pub messenger_webhook: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -196,6 +202,14 @@ pub async fn run(args: PlatformArgs) -> anyhow::Result<()> {
         settings,
         format!("http://{}", args.bind),
     )));
+    let messenger = web::Data::new(Mutex::new(messenger::Messenger::new(
+        &args.messenger_pages,
+        messenger::Settings {
+            webhook_url: args.messenger_webhook.clone(),
+            ..Default::default()
+        },
+        format!("http://{}", args.bind),
+    )));
     println!(
         "mock platform on http://{} fail_rate={} lost_response_rate={} latency_ms={}",
         args.bind, args.fail_rate, args.lost_response_rate, args.latency_ms
@@ -209,8 +223,10 @@ pub async fn run(args: PlatformArgs) -> anyhow::Result<()> {
                     .app_data(state.clone())
                     .app_data(web::PayloadConfig::new(20 * 1024 * 1024))
                     .app_data(zalo.clone())
+                    .app_data(messenger.clone())
                     .configure(routes)
                     .configure(zalo::routes)
+                    .configure(messenger::routes)
             })
             .workers(2)
             .bind(&bind)?
@@ -521,8 +537,13 @@ async fn config(state: Shared, patch: web::Json<BehaviourPatch>) -> HttpResponse
 }
 
 #[post("/admin/reset")]
-async fn reset(state: Shared, zalo: web::Data<Mutex<zalo::Zalo>>) -> HttpResponse {
+async fn reset(
+    state: Shared,
+    zalo: web::Data<Mutex<zalo::Zalo>>,
+    messenger: web::Data<Mutex<messenger::Messenger>>,
+) -> HttpResponse {
     zalo.lock().unwrap().reset();
+    messenger.lock().unwrap().reset();
     let mut s = state.lock().unwrap();
     s.counters = Counters::default();
     s.by_key.clear();

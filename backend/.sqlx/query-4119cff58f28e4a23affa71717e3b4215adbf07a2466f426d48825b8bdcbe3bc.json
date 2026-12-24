@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id AS \"id!\" FROM messages m\n           JOIN conversations c ON c.id = m.conversation_id\n           CROSS JOIN LATERAL unnest(m.provider_part_ids) WITH ORDINALITY AS p(id, n)\n           LEFT JOIN message_receipts r ON r.channel_id = $1 AND r.provider_message_id = p.id\n           WHERE c.channel_id = $1 AND c.external_conversation_id = $2 AND m.direction = 'outbound'\n             AND m.sent_at <= $3 AND m.delivered_at <= $3 AND p.id <> ''\n             AND (r.provider_message_id IS NULL\n                  OR (r.seen_at IS NULL AND ($4 OR r.received_at IS NULL)))\n           ORDER BY m.sent_at, m.id, p.n\n           LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Bool",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4119cff58f28e4a23affa71717e3b4215adbf07a2466f426d48825b8bdcbe3bc"
+}
