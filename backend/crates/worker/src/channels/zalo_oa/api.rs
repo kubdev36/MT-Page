@@ -9,7 +9,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use common::AppConfig;
+use common::{AppConfig, ZaloApp};
 use serde_json::{Value, json};
 
 pub const MAX_TEXT_CHARS: usize = 2000;
@@ -79,6 +79,8 @@ pub struct OutMessage<'a> {
 pub struct ZaloApi {
     http: reqwest::Client,
     base: String,
+    /// Where access tokens are renewed: another host on Zalo.
+    oauth: String,
     limiter: RateLimiter,
 }
 
@@ -92,6 +94,7 @@ impl ZaloApi {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?,
             base: cfg.zalo_api_url.trim_end_matches('/').to_string(),
+            oauth: cfg.zalo_oauth_url.trim_end_matches('/').to_string(),
             limiter: RateLimiter::new(cfg.zalo_rate_per_minute),
         })
     }
@@ -194,6 +197,36 @@ impl ZaloApi {
             .map(str::to_string))
     }
 
+    /// A new access token, and the refresh token to use next time: the one given works once. `Unknown`: it may be
+    /// used up, so trying it again can be refused.
+    pub async fn renew(&self, app: &ZaloApp, refresh_token: &str) -> Result<Renewed, ZaloError> {
+        let form = [
+            ("app_id", app.app_id.as_str()),
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+        ];
+        let answer = self
+            .http
+            .post(format!("{}/v4/oa/access_token", self.oauth))
+            .header("secret_key", &app.app_secret)
+            .form(&form)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_connect() {
+                    ZaloError::NotSent("không kết nối được tới Zalo".into())
+                } else {
+                    ZaloError::Unknown("mất kết nối khi chờ Zalo gia hạn mã truy cập".into())
+                }
+            })?;
+        let status = answer.status().as_u16();
+        let body: Value = answer
+            .json()
+            .await
+            .map_err(|_| ZaloError::Unknown(format!("không đọc được trả lời của Zalo (HTTP {status})")))?;
+        renewed(&body)
+    }
+
     async fn call(&self, oa: &str, token: &str, request: reqwest::RequestBuilder) -> Result<Value, ZaloError> {
         let answer = request.header("access_token", token).send().await.map_err(|e| {
             if e.is_connect() {
@@ -277,6 +310,48 @@ fn classify(code: i64, message: &str) -> ZaloError {
         _ => return ZaloError::Refused(format!("Zalo từ chối: {message} ({code})")),
     };
     ZaloError::Refused(format!("{reason} ({code})"))
+}
+
+/// What Zalo gave for a refresh token.
+#[derive(PartialEq)]
+pub struct Renewed {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_in: Duration,
+}
+
+impl std::fmt::Debug for Renewed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Renewed")
+            .field("expires_in", &self.expires_in)
+            .finish_non_exhaustive()
+    }
+}
+
+/// ASSUMPTION: the docs show only the answer that works; an error is taken to come as `error` with a code, as
+/// elsewhere, and to mean the refresh token is refused.
+fn renewed(body: &Value) -> Result<Renewed, ZaloError> {
+    if let Some(code) = body["error"].as_i64().filter(|c| *c != 0) {
+        let name = body["error_name"]
+            .as_str()
+            .or(body["message"].as_str())
+            .unwrap_or_default();
+        return Err(ZaloError::Refused(format!("{name} ({code})")));
+    }
+    let field = |name: &str| string(&body[name]);
+    match (
+        field("access_token"),
+        field("refresh_token"),
+        field("expires_in").and_then(|s| s.parse::<u64>().ok()),
+    ) {
+        (Some(access_token), Some(refresh_token), Some(secs)) if secs > 0 => Ok(Renewed {
+            access_token,
+            refresh_token,
+            expires_in: Duration::from_secs(secs),
+        }),
+        // The refresh token may be used up already: not tried again blindly.
+        _ => Err(ZaloError::Unknown("Zalo trả lời thiếu mã truy cập mới".into())),
+    }
 }
 
 /// Zalo's own examples show the same field both as a string and as a number.
@@ -364,6 +439,22 @@ impl RateLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_renewal_answer_is_read_or_refused_never_guessed() {
+        let ok = renewed(&json!({ "access_token": "a2", "refresh_token": "r2", "expires_in": "90000" })).unwrap();
+        assert_eq!((ok.access_token.as_str(), ok.refresh_token.as_str()), ("a2", "r2"));
+        assert_eq!(ok.expires_in, Duration::from_secs(90000));
+        assert!(!format!("{ok:?}").contains("a2"), "never printed");
+        assert!(matches!(
+            renewed(&json!({ "error": -14014, "error_name": "Invalid refresh token" })),
+            Err(ZaloError::Refused(r)) if r.contains("-14014")
+        ));
+        assert!(matches!(
+            renewed(&json!({ "access_token": "a2" })),
+            Err(ZaloError::Unknown(_))
+        ));
+    }
 
     #[test]
     fn what_can_wait_takes_only_a_quarter_of_the_limit() {

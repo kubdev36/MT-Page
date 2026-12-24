@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE pages SET status = 'disconnected', status_detail = NULL, status_checked_at = now(), credentials = NULL,\n             credentials_expires_at = NULL, refresh_at = NULL\n         WHERE channel_id = $1 AND source = 'connected' AND status <> 'disconnected'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "81acb3d60cac56320a0fa659a26d16bd803aa26a1ea31219abe873ef22a2e9b6"
+}

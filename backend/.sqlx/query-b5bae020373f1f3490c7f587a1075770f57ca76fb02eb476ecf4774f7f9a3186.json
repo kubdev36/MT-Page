@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE pages SET refresh_at = NULL WHERE platform = 'facebook' AND channel_id LIKE 'it-%'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b5bae020373f1f3490c7f587a1075770f57ca76fb02eb476ecf4774f7f9a3186"
+}

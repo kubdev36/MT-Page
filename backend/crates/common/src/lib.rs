@@ -3,5 +3,5 @@ pub mod secrets;
 pub mod telemetry;
 pub mod timing;
 
-pub use config::{AppConfig, ChannelTokens, QueueWakeup, S3Settings, ZaloWebhook};
+pub use config::{AppConfig, ChannelTokens, QueueWakeup, S3Settings, ZaloApp, ZaloWebhook};
 pub use secrets::{PageCredentials, SecretKey};

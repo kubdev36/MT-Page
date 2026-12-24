@@ -1,8 +1,10 @@
 //! `mtm-api page ...` (ADR-030): the pages, where they come from and whether they work, and connecting a page for real
 //! until the app does it with the platform's login. Never prints the credentials: only whether a page has some.
 //!
-//! `page connect` reads the access token from MTM_PAGE_TOKEN, or else from the first line of standard input, so that it
-//! is not seen in the process list. It is sealed with CHANNEL_SECRET_KEY before it reaches the database. The API and
+//! `page connect` reads the access token from MTM_PAGE_TOKEN and the refresh token from MTM_PAGE_REFRESH_TOKEN, or
+//! else from the first two lines of standard input, so that they are not seen in the process list. They are sealed
+//! with CHANNEL_SECRET_KEY before they reach the database. With a refresh token the worker renews the access token at
+//! once and then before it expires (ZALO_APP_ID, ZALO_APP_SECRET); without one the page stops working when it expires. The API and
 //! the worker see the change within a few seconds.
 
 use anyhow::{Context, Result, bail};
@@ -60,9 +62,16 @@ async fn connect(cfg: &AppConfig, channel: &str, options: &[String]) -> Result<(
     let Some(key) = &cfg.channel_secret_key else {
         bail!("CHANNEL_SECRET_KEY is not set: tokens are only stored sealed (openssl rand -base64 32)");
     };
+    let (access_token, refresh_token) = read_tokens()?;
+    if refresh_token.is_none() {
+        eprintln!("no refresh token: the access token is not renewed, the page stops working when it expires");
+    } else if cfg.zalo_app.is_none() {
+        eprintln!("ZALO_APP_ID and ZALO_APP_SECRET must be set for the worker, or it cannot renew the token");
+    }
+    let renewable = refresh_token.is_some();
     let credentials = PageCredentials {
-        access_token: read_token()?,
-        refresh_token: None,
+        access_token,
+        refresh_token,
     };
     let sealed = credentials.seal(key, &channel)?;
     let pool = database::connect(cfg).await?;
@@ -72,6 +81,7 @@ async fn connect(cfg: &AppConfig, channel: &str, options: &[String]) -> Result<(
         external_id,
         name,
         credentials: &sealed,
+        renewable,
     };
     match pages::connect(&pool, &page).await? {
         Connect::Done => {
@@ -117,6 +127,12 @@ async fn list(cfg: &AppConfig) -> Result<()> {
             println!("    checked: {}", at.format("%Y-%m-%d %H:%M UTC"));
         }
         println!("    credentials: {credentials}");
+        if p.source == "connected" && p.has_credentials {
+            match p.refresh_at {
+                Some(at) => println!("    token renewed next: {}", at.format("%Y-%m-%d %H:%M UTC")),
+                None => println!("    token renewed: never (no refresh token, or the platform refused it)"),
+            }
+        }
         match p.last_event_at {
             Some(at) => println!("    last webhook event: {}", at.format("%Y-%m-%d %H:%M UTC")),
             None if p.source == "connected" => println!("    last webhook event: none yet"),
@@ -136,21 +152,34 @@ fn clean_channel(raw: &str) -> Result<String> {
     Ok(c.to_string())
 }
 
-fn read_token() -> Result<String> {
-    let token = match std::env::var("MTM_PAGE_TOKEN") {
-        Ok(t) => t,
-        Err(_) => {
-            eprintln!("access token (one line):");
-            let mut line = String::new();
-            std::io::stdin().read_line(&mut line).context("cannot read the token")?;
-            line
-        }
+/// The access token, and the refresh token if there is one.
+fn read_tokens() -> Result<(String, Option<String>)> {
+    let line = |prompt: &str| -> Result<String> {
+        eprintln!("{prompt}");
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).context("cannot read the token")?;
+        Ok(line)
     };
-    let token = token.trim().to_string();
-    if token.is_empty() || token.len() > 4096 || token.chars().any(char::is_whitespace) {
-        bail!("the access token must be one word of 1 to 4096 characters");
+    let (access, refresh) = match std::env::var("MTM_PAGE_TOKEN") {
+        Ok(access) => (access, std::env::var("MTM_PAGE_REFRESH_TOKEN").unwrap_or_default()),
+        Err(_) => (
+            line("access token (one line):")?,
+            line("refresh token (one line, empty if none):")?,
+        ),
+    };
+    let access = word(&access, "access")?.context("the access token is needed")?;
+    Ok((access, word(&refresh, "refresh")?))
+}
+
+fn word(token: &str, what: &str) -> Result<Option<String>> {
+    let token = token.trim();
+    if token.is_empty() {
+        return Ok(None);
     }
-    Ok(token)
+    if token.len() > 4096 || token.chars().any(char::is_whitespace) {
+        bail!("the {what} token must be one word of 1 to 4096 characters");
+    }
+    Ok(Some(token.to_string()))
 }
 
 #[cfg(test)]
