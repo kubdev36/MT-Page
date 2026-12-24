@@ -6,6 +6,9 @@
 # D: Bắt đầu / Ngừng nhận hội thoại and the presence report show in /assignment/people.
 # The setup found at the start is put back at the end.
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
+# The API answers UTF-8; PowerShell 5.1 would read curl in the console code page and put the names of the
+# configurations back garbled.
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 Wait-Ready
 $run = New-RunId "t36"
 $Password = "t36-password-1"
@@ -115,9 +118,17 @@ try {
     $presenceOk = $start -eq "204" -and $alive -eq "204" -and $p1.online -and $p1.receiving -and $stop -eq "204" -and -not $p2.receiving -and
         $me.enabled -and $me.mode -eq "manual" -and -not $me.canAssign
 } finally {
+    # The setups saved above replaced the configurations found, so their ids are gone: they go back as new ones
+    # (as restoreAssignment of the e2e tests does), or the save is refused as "deleted by someone else".
+    foreach ($c in @($saved.configs)) {
+        $c.id = $null
+        foreach ($t in @($c.teams)) { if ($t) { $t.id = $null } }
+        foreach ($s in @($c.shifts)) { if ($s) { $s.id = $null } }
+    }
     $back = @{ settings = $saved.settings; configs = @($saved.configs) } | ConvertTo-Json -Depth 10 -Compress
-    $restored = (Invoke-Api "PUT" "/assignment" $back).Code
-    Write-Host "setup put back: $restored"
+    $put = Invoke-Api "PUT" "/assignment" $back
+    $restored = $put.Code
+    Write-Host "setup put back: $restored $(if ($restored -ne '200') { $put.Body })"
     $null = Invoke-Psql "UPDATE conversations SET assignee_id = NULL, team_id = NULL, assigned_at = NULL WHERE id IN ($given, $other); DELETE FROM assignment_events WHERE conversation_id IN ($given, $other); DELETE FROM staff WHERE username LIKE '$run-%'"
 }
 
