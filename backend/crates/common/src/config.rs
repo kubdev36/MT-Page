@@ -3,6 +3,8 @@ use std::{collections::BTreeMap, fmt, str::FromStr, time::Duration};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
+use crate::secrets::SecretKey;
+
 /// How a worker learns that a new job was enqueued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -97,6 +99,10 @@ pub struct AppConfig {
     pub zalo_tokens: ChannelTokens,
     /// Requests per OA and minute: 100 ("Tăng trưởng" plan) or 2000 ("Toàn diện").
     pub zalo_rate_per_minute: usize,
+    /// `CHANNEL_SECRET_KEY`: seals the credentials of connected pages (ADR-030). Needed once a page is connected
+    /// from the app; the same key on the API and the worker.
+    #[serde(skip)]
+    pub channel_secret_key: Option<SecretKey>,
 
     /// Images (ADR-011) on disk: the API and the worker must use the same directory. Not used with [`S3Settings`].
     pub media_dir: String,
@@ -312,6 +318,10 @@ impl AppConfig {
             zalo_api_url: get("ZALO_API_URL", "http://127.0.0.1:3002"),
             zalo_tokens: ChannelTokens::parse(&get("ZALO_ACCESS_TOKENS", ""))?,
             zalo_rate_per_minute: num("ZALO_RATE_PER_MINUTE", get("ZALO_RATE_PER_MINUTE", "100"))?,
+            channel_secret_key: match get("CHANNEL_SECRET_KEY", "").trim() {
+                "" => None,
+                raw => Some(SecretKey::from_base64(raw)?),
+            },
             media_dir: get("MEDIA_DIR", "media"),
             s3: S3Settings::from_lookup(&get)?,
             media_allowed_hosts: list(get("MEDIA_ALLOWED_HOSTS", "127.0.0.1:3002")),

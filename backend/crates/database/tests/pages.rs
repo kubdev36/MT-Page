@@ -56,6 +56,61 @@ async fn a_person_chooses_among_the_connected_pages() {
     assert_eq!(selected, vec![a.as_str()]);
 }
 
+/// ADR-030: the pages of the configuration while it names them, the connected ones until disconnected.
+#[tokio::test]
+#[ignore = "needs postgres"]
+async fn the_connected_pages_are_the_configured_ones_and_those_connected_from_the_app() {
+    let pool = database::testing::pool().await.expect("test database");
+    let (named, dropped) = (unique("cfg"), unique("cfg-dropped"));
+    let (live, broken, off) = (unique("live"), unique("broken"), unique("off"));
+    // The configuration once named `dropped`, and names `named` now.
+    pages::connected(&pool, std::slice::from_ref(&dropped)).await.unwrap();
+    for (id, status) in [(&live, "active"), (&broken, "token_invalid"), (&off, "disconnected")] {
+        sqlx::query(
+            "INSERT INTO pages (channel_id, platform, name, source, external_id, status, credentials)
+             VALUES ($1, 'facebook', $1, 'connected', $1, $2, '\\x01'::bytea)",
+        )
+        .bind(id)
+        .bind(status)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let ids = pages::connected(&pool, std::slice::from_ref(&named)).await.unwrap();
+    assert!(ids.contains(&named), "configured, and given its row");
+    assert!(!ids.contains(&dropped), "no longer configured");
+    assert!(ids.contains(&live));
+    assert!(ids.contains(&broken), "still connected, waiting for a person to fix it");
+    assert!(!ids.contains(&off), "disconnected");
+
+    let rows = pages::all(&pool).await.unwrap();
+    let row = |id: &str| rows.iter().find(|r| r.channel_id == id).unwrap().clone();
+    assert_eq!(
+        (row(&named).source.as_str(), row(&named).has_credentials),
+        ("config", false)
+    );
+    assert_eq!(row(&named).platform, "zalo_oa");
+    assert!(row(&live).has_credentials && row(&live).external_id.as_deref() == Some(live.as_str()));
+
+    // A connected page names its page on the platform, and a page of a platform is there once.
+    let no_external =
+        sqlx::query("INSERT INTO pages (channel_id, platform, name, source) VALUES ($1, 'facebook', $1, 'connected')")
+            .bind(unique("bad"))
+            .execute(&pool)
+            .await;
+    assert!(no_external.is_err());
+    let twice = sqlx::query(
+        "INSERT INTO pages (channel_id, platform, name, source, external_id)
+         VALUES ($1, 'facebook', $1, 'connected', $2)",
+    )
+    .bind(unique("again"))
+    .bind(&live)
+    .execute(&pool)
+    .await;
+    assert!(twice.is_err());
+}
+
 /// Phân quyền page: what a session carries, what the staff list shows.
 #[tokio::test]
 #[ignore = "needs postgres"]

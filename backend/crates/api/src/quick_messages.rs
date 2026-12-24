@@ -69,7 +69,8 @@ async fn update_group(state: web::Data<AppState>, path: web::Path<i64>, body: we
         Ok(v) => v,
         Err(e) => return bad_request(e),
     };
-    if let Some(unknown) = body.channels.iter().find(|c| !state.cfg.mock_channels.contains(c)) {
+    let connected = state.channels.ids();
+    if let Some(unknown) = body.channels.iter().find(|c| !connected.contains(c)) {
         return forbidden(format!("channel '{unknown}' is not allowed"));
     }
     done(

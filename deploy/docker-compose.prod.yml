@@ -27,6 +27,7 @@ x-backend: &backend
     MOCK_CHANNELS: ${CHANNELS:?set CHANNELS in deploy/.env}
     ZALO_API_URL: ${ZALO_API_URL:-https://openapi.zalo.me}
     ZALO_ACCESS_TOKENS: ${ZALO_ACCESS_TOKENS:-}
+    CHANNEL_SECRET_KEY: ${CHANNEL_SECRET_KEY:-}
     RUST_LOG: ${RUST_LOG:-info}
   logging: &logging
     driver: json-file

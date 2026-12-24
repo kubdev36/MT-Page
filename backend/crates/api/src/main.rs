@@ -5,6 +5,7 @@
 mod appointments;
 mod assignment;
 mod auth;
+mod channels;
 mod conversations;
 mod customers;
 mod health;
@@ -15,6 +16,7 @@ mod marks;
 mod media;
 mod media_cli;
 mod notes;
+mod page_cli;
 mod pages;
 mod quick_messages;
 mod read_merge;
@@ -45,7 +47,8 @@ async fn main() -> Result<()> {
         Some("migrate") => migrate(&cfg).await,
         Some("staff") => staff_cli::run(&cfg, &std::env::args().skip(2).collect::<Vec<_>>()).await,
         Some("media") => media_cli::run(&cfg, &std::env::args().skip(2).collect::<Vec<_>>()).await,
-        Some(other) => bail!("unknown command '{other}'. Use: serve | migrate | staff | media"),
+        Some("page") => page_cli::run(&cfg, &std::env::args().skip(2).collect::<Vec<_>>()).await,
+        Some(other) => bail!("unknown command '{other}'. Use: serve | migrate | staff | media | page"),
     }
 }
 
@@ -89,7 +92,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
         bind = %bind,
         production = cfg.production,
         mock_webhooks,
-        channels = ?cfg.mock_channels,
+        configured_channels = ?cfg.mock_channels,
         database = %cfg.database_url_redacted(),
         "api starting"
     );
@@ -112,6 +115,8 @@ async fn serve(cfg: AppConfig) -> Result<()> {
             tracing::error!(stage = "media.unreachable", media = %media.describe(), error = %e, "images and files cannot be stored or shown")
         }
     }
+    let channels = Arc::new(channels::Channels::new(cfg.mock_channels.clone()));
+    tokio::spawn(channels.clone().keep_fresh(pg.clone()));
     let state = web::Data::new(AppState {
         pg,
         redis,
@@ -124,6 +129,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
         media,
         sessions: auth::SessionCache::default(),
         visibility: state::VisibilityCache::default(),
+        channels,
     });
 
     HttpServer::new(move || {

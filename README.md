@@ -228,7 +228,7 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `DATABASE_URL` | `postgres://poc:poc@127.0.0.1:55432/mtmpage` | |
 | `REDIS_URL` | `redis://127.0.0.1:56379` | |
 | `API_BIND` | `127.0.0.1:3001` | |
-| `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các kênh API chấp nhận (phạm vi) |
+| `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các page từ cấu hình. Page kết nối từ app (ADR-030) nằm trong bảng `pages`, không cần liệt kê ở đây. API đọc lại danh sách page mỗi 5 giây. Xem các page và trạng thái: `mtm-api page list` |
 | `COOKIE_SECURE` | `false` | `true` khi giao diện chạy qua https: cookie đăng nhập chỉ đi qua https |
 | `TRUSTED_PROXIES` | (trống) | Địa chỉ IP các proxy được tin header X-Forwarded-For, để giới hạn đăng nhập theo IP đúng người. Trống = không tin ai, dùng IP của kết nối. Chỉ đặt cho proxy tự nối IP nó thấy (nginx với `$proxy_add_x_forwarded_for`); Next một mình thì không, vì nó chuyển nguyên header trình duyệt gửi |
 | `FAULT_SLEEP_AFTER_COMMIT_MS` | (trống) | **Chỉ để test T03**: worker ngủ sau commit, trước ack |
@@ -252,6 +252,7 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `OUTBOUND_POLL_MS` | `200` | Worker tìm tin cần gửi ít nhất mỗi khoảng này (API còn đánh thức qua Redis ngay khi có tin) |
 | `ZALO_ACCESS_TOKENS` | (trống) | `kênh=token,kênh=token`. Kênh có token thì gửi qua API Zalo OA, kênh khác vẫn gửi qua `PLATFORM_URL`. Không ghi ra log |
 | `ZALO_API_URL` | `http://127.0.0.1:3002` | Mặc định là API kiểu Zalo của nền tảng giả |
+| `CHANNEL_SECRET_KEY` | (trống) | Khóa mã hóa token của page kết nối từ app (ADR-030): 32 byte ngẫu nhiên dạng base64 (`openssl rand -base64 32`), giống nhau ở API và worker. Không ghi ra log. Mất hoặc đổi khóa thì token đã lưu không mở được nữa, phải kết nối lại mọi page: giữ một bản ngoài máy chủ cùng bản sao lưu |
 | `ZALO_RATE_PER_MINUTE` | `100` | Số lượt gọi Zalo mỗi phút của một OA, tính riêng trong từng worker |
 | `MEDIA_STORE` | `local` | Nơi lưu ảnh và file (ADR-029): `local` (thư mục `MEDIA_DIR`) hoặc `s3` (bucket riêng tư, xem các biến `S3_*`). Kiểm tra bằng `mtm-api media check`; chép file đang có trên ổ lên bucket bằng `mtm-api media upload-local` (chạy lại được) |
 | `MEDIA_DIR` | `media` | Thư mục chứa ảnh, sticker và file (tính từ thư mục chạy, tức `backend/media`). API và worker phải dùng **cùng một** thư mục |

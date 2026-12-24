@@ -37,6 +37,9 @@ apalis-postgres = "=1.2.0"
 chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 actix-ws = "0.4"
+# Credentials of connected pages (common::secrets, ADR-030).
+aes-gcm = "0.10"
+base64 = "0.22"
 futures = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "query", "rustls"] }
 object_store = { version = "0.14", default-features = false, features = ["aws"] }

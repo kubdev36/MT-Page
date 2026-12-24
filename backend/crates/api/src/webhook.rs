@@ -57,6 +57,7 @@ async fn mock_receipts(body: web::Bytes, state: web::Data<AppState>) -> HttpResp
     if let Err(e) = domain::validate_receipt(&input, Utc::now()) {
         return reject(actix_web::http::StatusCode::BAD_REQUEST, e);
     }
+    // Pages of the configuration only: a page connected for real takes events from its platform alone.
     if !state.cfg.mock_channels.contains(&input.channel_id) {
         return reject(
             actix_web::http::StatusCode::FORBIDDEN,
@@ -118,6 +119,7 @@ async fn mock_webhook(req: HttpRequest, body: web::Bytes, state: web::Data<AppSt
     if let Err(e) = domain::validate_inbound(&input, received_at) {
         return reject(actix_web::http::StatusCode::BAD_REQUEST, e);
     }
+    // Pages of the configuration only: a page connected for real takes messages from its platform alone.
     if !state.cfg.mock_channels.iter().any(|c| c == &input.channel_id) {
         return reject(
             actix_web::http::StatusCode::FORBIDDEN,

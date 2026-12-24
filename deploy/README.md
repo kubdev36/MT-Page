@@ -58,6 +58,7 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --
 | Xem log | `docker compose logs -f api worker` (log JSON, mỗi file tối đa 20 MB × 5) |
 | Đổi mật khẩu nhân viên | `docker compose run --rm api mtm-api staff password <tên>` |
 | Kiểm tra kho ảnh, file | `docker compose run --rm api mtm-api media check` |
+| Xem các page và trạng thái kết nối | `docker compose run --rm api mtm-api page list` |
 | Sao lưu DB ngay | `docker compose exec backup /bin/sh /backup.sh now` |
 | Xem các bản sao lưu | `docker compose exec backup /bin/sh /backup.sh list` |
 | Tắt | `docker compose down` (dữ liệu nằm trong volume `pg_data`, `minio_data`, không mất) |
