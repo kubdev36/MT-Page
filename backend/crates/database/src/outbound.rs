@@ -184,6 +184,8 @@ pub struct OutboundJob {
     pub send_started_at: Option<DateTime<Utc>>,
     pub delivery_checks: i32,
     pub provider_part_ids: Vec<String>,
+    /// Platform messages the reply takes, once a part was started (ADR-030).
+    pub delivery_parts: Option<i32>,
     pub trace_id: String,
     pub external_conversation_id: String,
     pub recipient_id: String,
@@ -222,7 +224,7 @@ pub async fn claim_due(pool: &PgPool, claimer: &str, limit: i64) -> Result<Vec<O
            AND (m.claimed_at IS NULL OR m.claimed_at < now() - make_interval(secs => $3))
          RETURNING m.id, m.conversation_id, m.channel_id, m.external_message_id, m.content, m.delivery_attempts,
                    m.trace_id, m.quoted_id, m.send_started_at, m.delivery_checks, m.provider_part_ids,
-                   m.attachments AS "attachments: Json<Vec<AttachmentDto>>",
+                   m.delivery_parts, m.attachments AS "attachments: Json<Vec<AttachmentDto>>",
                    (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)
                        AS "external_conversation_id!",
                    (SELECT cu.external_customer_id FROM conversations c JOIN customers cu ON cu.id = c.customer_id
@@ -255,25 +257,29 @@ pub async fn mark_sent(pool: &PgPool, id: i64, claimer: &str, provider_message_i
 }
 
 /// Call right before a request that may reach the customer. `false` = the claim was lost: do not send.
-/// Renews the claim, so the request has the whole claim timeout for itself.
-pub async fn begin_send(pool: &PgPool, id: i64, claimer: &str) -> Result<bool, sqlx::Error> {
+/// Renews the claim, so the request has the whole claim timeout for itself. `parts`: platform messages the whole
+/// reply takes, kept for [`confirm_sent`], which does not know the platform.
+pub async fn begin_send(pool: &PgPool, id: i64, claimer: &str, parts: i32) -> Result<bool, sqlx::Error> {
     let updated = sqlx::query!(
-        "UPDATE messages SET send_started_at = now(), delivery_checks = 0, claimed_at = now()
+        "UPDATE messages SET send_started_at = now(), delivery_checks = 0, claimed_at = now(), delivery_parts = $3
          WHERE id = $1 AND claimed_by = $2 AND delivery_status = 'sending' AND send_started_at IS NULL",
         id,
         claimer,
+        parts,
     )
     .execute(pool)
     .await?;
     Ok(updated.rows_affected() == 1)
 }
 
-/// The customer has the next part. The last one makes the reply `sent`; otherwise the next part is due at once.
+/// The customer has the next part of `parts`. The last one makes the reply `sent`; otherwise the next part is due
+/// at once.
 pub async fn mark_part_sent(
     pool: &PgPool,
     id: i64,
     claimer: &str,
     provider_message_id: &str,
+    parts: i32,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = query_messages!(
@@ -284,16 +290,16 @@ pub async fn mark_part_sent(
              provider_message_id = COALESCE(m.provider_message_id, NULLIF($3, '')),
              provider_part_ids = m.provider_part_ids || $3::text,
              delivery_attempts = CASE WHEN p.last THEN m.delivery_attempts ELSE 0 END,
-             send_started_at = NULL, delivery_checks = 0, delivery_error = NULL,
+             send_started_at = NULL, delivery_checks = 0, delivery_error = NULL, delivery_parts = $4,
              claimed_by = NULL, claimed_at = NULL, delivery_version = m.delivery_version + 1
-         FROM (SELECT cardinality(provider_part_ids) + 1 >= reply_part_count(content, attachments) AS last
-               FROM messages WHERE id = $1) p
+         FROM (SELECT cardinality(provider_part_ids) + 1 >= $4 AS last FROM messages WHERE id = $1) p
          WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'
          RETURNING ",
         "",
         id,
         claimer,
         provider_message_id,
+        parts,
     )
     .fetch_optional(&mut *tx)
     .await?;
@@ -496,7 +502,8 @@ pub async fn retry_failed(pool: &PgPool, channels: &[String], id: i64) -> Result
     finish_change(tx, row, channels, id).await
 }
 
-/// An agent saw in Zalo that an `unknown` part did arrive. Parts after it are still to be sent.
+/// An agent saw on the platform that an `unknown` part did arrive. Parts after it are still to be sent. The number of
+/// parts is the one the worker stored when it started the part; `reply_part_count` (Zalo's rule) for older replies.
 pub async fn confirm_sent(pool: &PgPool, channels: &[String], id: i64) -> Result<ReplyChange, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = query_messages!(
@@ -507,7 +514,8 @@ pub async fn confirm_sent(pool: &PgPool, channels: &[String], id: i64) -> Result
              provider_part_ids = m.provider_part_ids || ''::text,
              delivery_attempts = CASE WHEN p.last THEN m.delivery_attempts ELSE 0 END,
              delivery_error = NULL, delivery_dismissed = FALSE, delivery_version = m.delivery_version + 1
-         FROM (SELECT cardinality(provider_part_ids) + 1 >= reply_part_count(content, attachments) AS last
+         FROM (SELECT cardinality(provider_part_ids) + 1
+                          >= COALESCE(delivery_parts, reply_part_count(content, attachments)) AS last
                FROM messages WHERE id = $1) p
          WHERE m.id = $1 AND m.delivery_status = 'unknown' AND m.channel_id = ANY($2)
          RETURNING ",

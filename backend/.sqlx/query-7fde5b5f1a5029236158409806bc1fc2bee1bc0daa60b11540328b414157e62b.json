@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT delivery_status, delivery_parts, cardinality(provider_part_ids) AS \"sent!\" FROM messages WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "delivery_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivery_status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "delivery_parts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "delivery_parts"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sent!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "7fde5b5f1a5029236158409806bc1fc2bee1bc0daa60b11540328b414157e62b"
+}

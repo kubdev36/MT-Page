@@ -114,3 +114,106 @@ pub async fn select(pool: &PgPool, staff_id: i64, channels: &[String]) -> Result
     .await?;
     tx.commit().await
 }
+
+/// A page as the worker's sender needs it (ADR-030). `credentials` are still sealed.
+#[derive(Clone, PartialEq)]
+pub struct SendingPage {
+    pub channel_id: String,
+    pub platform: String,
+    pub source: String,
+    pub status: String,
+    pub credentials: Option<Vec<u8>>,
+}
+
+/// Every page that has a row, for the sender to choose how each page's replies go out.
+pub async fn for_sending(pool: &PgPool) -> Result<Vec<SendingPage>, sqlx::Error> {
+    sqlx::query_as!(
+        SendingPage,
+        "SELECT channel_id, platform, source, status, credentials FROM pages ORDER BY channel_id"
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// `active` or `token_invalid`, with what the platform said. `false` = no such page, or already in that status.
+pub async fn set_status(
+    pool: &PgPool,
+    channel_id: &str,
+    status: &str,
+    detail: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    let updated = sqlx::query!(
+        "UPDATE pages SET status = $2, status_detail = $3, status_checked_at = now()
+         WHERE channel_id = $1 AND status <> 'disconnected' AND status <> $2",
+        channel_id,
+        status,
+        detail,
+    )
+    .execute(pool)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+pub struct ConnectPage<'a> {
+    pub channel_id: &'a str,
+    pub platform: &'a str,
+    pub external_id: &'a str,
+    /// `None`: the page keeps its name; a new one is named by its channel id.
+    pub name: Option<&'a str>,
+    /// Sealed with CHANNEL_SECRET_KEY for `channel_id`.
+    pub credentials: &'a [u8],
+}
+
+pub enum Connect {
+    Done,
+    /// The platform's page is already connected under another channel id.
+    TakenBy(String),
+}
+
+/// Connects a page, or connects it again with new credentials: a page of the configuration becomes a connected one.
+/// The page is `active` again until the platform says otherwise.
+pub async fn connect(pool: &PgPool, page: &ConnectPage<'_>) -> Result<Connect, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let other = sqlx::query_scalar!(
+        "SELECT channel_id FROM pages WHERE platform = $1 AND external_id = $2 AND channel_id <> $3",
+        page.platform,
+        page.external_id,
+        page.channel_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(other) = other {
+        return Ok(Connect::TakenBy(other));
+    }
+    sqlx::query!(
+        "INSERT INTO pages (channel_id, platform, name, source, external_id, status, status_detail, status_checked_at,
+                            credentials, credentials_expires_at)
+         VALUES ($1, $2, COALESCE($3, $1), 'connected', $4, 'active', NULL, now(), $5, NULL)
+         ON CONFLICT (channel_id) DO UPDATE SET
+             platform = EXCLUDED.platform, name = COALESCE($3, pages.name), source = 'connected',
+             external_id = EXCLUDED.external_id, status = 'active', status_detail = NULL, status_checked_at = now(),
+             credentials = EXCLUDED.credentials, credentials_expires_at = NULL",
+        page.channel_id,
+        page.platform,
+        page.name,
+        page.external_id,
+        page.credentials,
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Connect::Done)
+}
+
+/// A connected page is taken off: its credentials are dropped, its conversations stay. `false` = no connected page.
+pub async fn disconnect(pool: &PgPool, channel_id: &str) -> Result<bool, sqlx::Error> {
+    let updated = sqlx::query!(
+        "UPDATE pages SET status = 'disconnected', status_detail = NULL, status_checked_at = now(), credentials = NULL,
+             credentials_expires_at = NULL
+         WHERE channel_id = $1 AND source = 'connected' AND status <> 'disconnected'",
+        channel_id,
+    )
+    .execute(pool)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}

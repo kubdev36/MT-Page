@@ -132,6 +132,24 @@ Mọi API và WebSocket đều cần đăng nhập (ADR-027), trừ webhook và 
 
 Phiên đăng nhập hết khi không dùng 12 giờ, và dài nhất 7 ngày. API nhớ phiên 5 giây để không hỏi DB ở mọi request, nên khóa hay đổi mật khẩu có hiệu lực chậm nhất sau 5 giây. Yêu cầu POST, PUT, DELETE từ trang của site khác bị từ chối (403). Sai mật khẩu 10 lần trong 15 phút thì tên đó bị chặn 15 phút (50 lần với một địa chỉ IP). Tên trong ghi chú, lịch sử nhãn và từ khóa {STAFF_NAME} là tên hiển thị của người đăng nhập. Demo có sẵn tài khoản `lan` và `minh`, mật khẩu `demo-2026`. Test và `mtm-sim` dùng tài khoản `tester` (tạo tự động, xem `Connect-Api` trong `scripts/lib.ps1`).
 
+## Kết nối page
+
+Mỗi page gửi tin qua adapter của nền tảng nó (ADR-030, `worker/src/channels/`). Worker chọn adapter theo page, đọc lại danh sách page mỗi 5 giây:
+
+- page kết nối bằng lệnh dưới đây: gửi qua nền tảng của page, bằng token lưu trong DB;
+- page của `MOCK_CHANNELS` có token trong `ZALO_ACCESS_TOKENS`: gửi qua Zalo OA;
+- page khác của `MOCK_CHANNELS`: gửi qua nền tảng giả (`PLATFORM_URL`).
+
+Hiện chỉ gửi được qua Zalo OA. Phía nhận tin (webhook) của page kết nối chưa làm.
+
+| Lệnh (trong `backend/`) | Việc |
+|---|---|
+| `mtm-api page list` | Các page, nguồn (cấu hình hay kết nối), trạng thái, có token hay không. Không bao giờ in token |
+| `mtm-api page connect <mã page> --platform zalo_oa --external-id <mã OA> [--name "<tên>"]` | Kết nối, hoặc kết nối lại với token mới. Token đọc từ `MTM_PAGE_TOKEN` hoặc gõ vào khi được hỏi, mã hóa bằng `CHANNEL_SECRET_KEY` rồi mới lưu. Một page của `MOCK_CHANNELS` kết nối theo cách này thì chuyển thành page kết nối |
+| `mtm-api page disconnect <mã page>` | Ngắt kết nối: xóa token, page không còn trong hộp thư, hội thoại cũ vẫn giữ |
+
+Nền tảng không nhận token nữa (Zalo -216, -220) thì tin đang gửi báo "Gửi lỗi" ngay kèm lý do, page chuyển sang `token_invalid` (xem bằng `page list`). Kết nối lại rồi bấm "Thử lại" ở tin đó. Page có token trong `ZALO_ACCESS_TOKENS` tự về `active` khi gửi được tin.
+
 ## API
 
 | Endpoint | Mô tả |
@@ -228,7 +246,7 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `DATABASE_URL` | `postgres://poc:poc@127.0.0.1:55432/mtmpage` | |
 | `REDIS_URL` | `redis://127.0.0.1:56379` | |
 | `API_BIND` | `127.0.0.1:3001` | |
-| `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các page từ cấu hình. Page kết nối từ app (ADR-030) nằm trong bảng `pages`, không cần liệt kê ở đây. API đọc lại danh sách page mỗi 5 giây. Xem các page và trạng thái: `mtm-api page list` |
+| `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các page từ cấu hình. Page kết nối từ app (ADR-030) nằm trong bảng `pages`, không cần liệt kê ở đây. API đọc lại danh sách page mỗi 5 giây. Xem các page và trạng thái: `mtm-api page list`; kết nối page: `mtm-api page connect` (xem [Kết nối page](#kết-nối-page)) |
 | `COOKIE_SECURE` | `false` | `true` khi giao diện chạy qua https: cookie đăng nhập chỉ đi qua https |
 | `TRUSTED_PROXIES` | (trống) | Địa chỉ IP các proxy được tin header X-Forwarded-For, để giới hạn đăng nhập theo IP đúng người. Trống = không tin ai, dùng IP của kết nối. Chỉ đặt cho proxy tự nối IP nó thấy (nginx với `$proxy_add_x_forwarded_for`); Next một mình thì không, vì nó chuyển nguyên header trình duyệt gửi |
 | `FAULT_SLEEP_AFTER_COMMIT_MS` | (trống) | **Chỉ để test T03**: worker ngủ sau commit, trước ack |
@@ -250,7 +268,7 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `OUTBOUND_MAX_ATTEMPTS` | `10` | Số lần gửi khi nền tảng lỗi tạm thời (5xx, 408, 429, timeout), cách nhau 1, 2, 4 … 30 s (tổng khoảng 3 phút). Hết lượt thì tin thành "Gửi lỗi". Lỗi 4xx khác: lỗi ngay, không thử lại |
 | `OUTBOUND_BATCH` | `64` | Số tin trả lời gửi song song mỗi lượt (mỗi hội thoại tối đa 1 tin, để giữ thứ tự) |
 | `OUTBOUND_POLL_MS` | `200` | Worker tìm tin cần gửi ít nhất mỗi khoảng này (API còn đánh thức qua Redis ngay khi có tin) |
-| `ZALO_ACCESS_TOKENS` | (trống) | `kênh=token,kênh=token`. Kênh có token thì gửi qua API Zalo OA, kênh khác vẫn gửi qua `PLATFORM_URL`. Không ghi ra log |
+| `ZALO_ACCESS_TOKENS` | (trống) | `kênh=token,kênh=token`. Kênh có token thì gửi qua API Zalo OA, kênh khác vẫn gửi qua `PLATFORM_URL`. Không ghi ra log. Page kết nối bằng `mtm-api page connect` dùng token lưu trong DB, không cần ở đây |
 | `ZALO_API_URL` | `http://127.0.0.1:3002` | Mặc định là API kiểu Zalo của nền tảng giả |
 | `CHANNEL_SECRET_KEY` | (trống) | Khóa mã hóa token của page kết nối từ app (ADR-030): 32 byte ngẫu nhiên dạng base64 (`openssl rand -base64 32`), giống nhau ở API và worker. Không ghi ra log. Mất hoặc đổi khóa thì token đã lưu không mở được nữa, phải kết nối lại mọi page: giữ một bản ngoài máy chủ cùng bản sao lưu |
 | `ZALO_RATE_PER_MINUTE` | `100` | Số lượt gọi Zalo mỗi phút của một OA, tính riêng trong từng worker |

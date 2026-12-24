@@ -12,6 +12,7 @@ use aes_gcm::{
 };
 use anyhow::{Result, anyhow, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
 
 const VERSION: u8 = 1;
 const NONCE_LEN: usize = 12;
@@ -82,6 +83,33 @@ impl fmt::Debug for SecretKey {
     }
 }
 
+/// What a connected page signs in with, sealed as JSON in `pages.credentials`. Never printed.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct PageCredentials {
+    pub access_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+}
+
+impl PageCredentials {
+    pub fn seal(&self, key: &SecretKey, channel_id: &str) -> Result<Vec<u8>> {
+        let json = serde_json::to_vec(self).map_err(|_| anyhow!("could not write the credentials"))?;
+        key.seal(channel_id, &json)
+    }
+
+    pub fn open(key: &SecretKey, channel_id: &str, sealed: &[u8]) -> Result<Self> {
+        // The parser's message could quote the token: never pass it on.
+        serde_json::from_slice(&key.open(channel_id, sealed)?)
+            .map_err(|_| anyhow!("credentials of page '{channel_id}' are not in the expected form"))
+    }
+}
+
+impl fmt::Debug for PageCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PageCredentials(..)")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +144,22 @@ mod tests {
         assert!(k.open("p", &sealed[..5]).is_err());
         assert!(k.open("p", &[]).is_err());
         assert!(k.open("p", &[9, 0, 0]).is_err(), "unknown version");
+    }
+
+    #[test]
+    fn page_credentials_round_trip_and_never_print() {
+        let k = key(5);
+        let c = PageCredentials {
+            access_token: "at-1".into(),
+            refresh_token: None,
+        };
+        let sealed = c.seal(&k, "oa-1").unwrap();
+        assert!(PageCredentials::open(&k, "oa-1", &sealed).unwrap() == c);
+        assert!(PageCredentials::open(&k, "oa-2", &sealed).is_err());
+        let not_json = k.seal("oa-1", b"at-1").unwrap();
+        let e = PageCredentials::open(&k, "oa-1", &not_json).unwrap_err().to_string();
+        assert!(!e.contains("at-1"), "{e}");
+        assert_eq!(format!("{c:?}"), "PageCredentials(..)");
     }
 
     #[test]

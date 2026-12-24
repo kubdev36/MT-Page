@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE messages m SET\n             delivery_status = CASE WHEN p.last THEN 'sent' ELSE 'sending' END,\n             delivered_at = CASE WHEN p.last THEN now() END,\n             next_attempt_at = CASE WHEN p.last THEN NULL ELSE now() END,\n             provider_part_ids = m.provider_part_ids || ''::text,\n             delivery_attempts = CASE WHEN p.last THEN m.delivery_attempts ELSE 0 END,\n             delivery_error = NULL, delivery_dismissed = FALSE, delivery_version = m.delivery_version + 1\n         FROM (SELECT cardinality(provider_part_ids) + 1 >= reply_part_count(content, attachments) AS last\n               FROM messages WHERE id = $1) p\n         WHERE m.id = $1 AND m.delivery_status = 'unknown' AND m.channel_id = ANY($2)\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.staff_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivery_dismissed, m.delivered_at, m.provider_message_id,\n                   CASE WHEN m.delivery_status = 'sent'\n                        THEN message_receipts_of(m.channel_id, m.provider_message_id, m.provider_part_ids)\n                   END AS \"receipts?: sqlx::types::Json<contracts::Receipts>\"",
+  "query": "UPDATE messages m SET\n             delivery_status = CASE WHEN p.last THEN 'sent' ELSE 'sending' END,\n             delivered_at = CASE WHEN p.last THEN now() END,\n             next_attempt_at = CASE WHEN p.last THEN NULL ELSE now() END,\n             provider_message_id = COALESCE(m.provider_message_id, NULLIF($3, '')),\n             provider_part_ids = m.provider_part_ids || $3::text,\n             delivery_attempts = CASE WHEN p.last THEN m.delivery_attempts ELSE 0 END,\n             send_started_at = NULL, delivery_checks = 0, delivery_error = NULL, delivery_parts = $4,\n             claimed_by = NULL, claimed_at = NULL, delivery_version = m.delivery_version + 1\n         FROM (SELECT cardinality(provider_part_ids) + 1 >= $4 AS last FROM messages WHERE id = $1) p\n         WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'\n         RETURNING m.id, m.channel_id, m.conversation_id,\n                   (SELECT c.external_conversation_id FROM conversations c WHERE c.id = m.conversation_id)\n                       AS \"external_conversation_id!\",\n                   m.external_message_id, m.sender_id, m.staff_id, m.direction, m.content,\n                   m.attachments AS \"attachments: sqlx::types::Json<Vec<contracts::AttachmentDto>>\",\n                   message_quote(m.conversation_id, m.quoted_id) AS \"quote?: sqlx::types::Json<contracts::Quote>\",\n                   m.sent_at, m.received_at,\n                   m.persisted_at, m.trace_id, m.delivery_status, m.delivery_attempts, m.delivery_version,\n                   m.delivery_error, m.delivery_dismissed, m.delivered_at, m.provider_message_id,\n                   CASE WHEN m.delivery_status = 'sent'\n                        THEN message_receipts_of(m.channel_id, m.provider_message_id, m.provider_part_ids)\n                   END AS \"receipts?: sqlx::types::Json<contracts::Receipts>\"",
   "describe": {
     "columns": [
       {
@@ -245,7 +245,9 @@
     "parameters": {
       "Left": [
         "Int8",
-        "TextArray"
+        "Text",
+        "Text",
+        "Int4"
       ]
     },
     "nullable": [
@@ -274,5 +276,5 @@
       null
     ]
   },
-  "hash": "c418149f674f1bd5bc7e77a67690b104323eb46f9d05a615a90405490f0c13d7"
+  "hash": "3114211db0914b940695d3035f4cec36a4272d6d7f8e9ed45f17b5fbcb39c1ec"
 }

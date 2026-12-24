@@ -4,6 +4,7 @@
 mod appointments;
 mod assigner;
 mod batch;
+mod channels;
 mod cleanup;
 mod dispatcher;
 mod ingest;
@@ -12,7 +13,6 @@ mod sender;
 mod voice;
 mod wakeup;
 mod watchdog;
-mod zalo;
 
 use std::{sync::Arc, time::Duration};
 
@@ -111,7 +111,15 @@ async fn main() -> Result<()> {
             "FAULT INJECTION ENABLED: sleep after send (test only)"
         );
     }
-    let sender = sender::Sender::new(pool.clone(), &cfg, outbox_notify_for_sender, fault_sleep_after_send)?;
+    // Which platform each page's replies go to (ADR-030), read from the pages again every few seconds.
+    let registry = Arc::new(channels::Registry::new(pool.clone(), &cfg, store.clone())?);
+    let sender = sender::Sender::new(
+        pool.clone(),
+        &cfg,
+        registry,
+        outbox_notify_for_sender,
+        fault_sleep_after_send,
+    );
     let outbound_wake = wakeup::spawn_redis_source(redis_for_sender, contracts::OUTBOUND_WAKE_CHANNEL);
     tokio::spawn(sender.run(outbound_wake, cfg.outbound_poll, shutdown_rx.clone()));
 

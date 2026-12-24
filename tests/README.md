@@ -4,7 +4,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 
 ```powershell
 .\scripts\start-all.ps1           # build, migrate, chạy API + worker + nền tảng giả
-.\tests\run-all.ps1               # chạy toàn bộ T01–T36 (khoảng 25 phút), in bảng PASS/FAIL
+.\tests\run-all.ps1               # chạy toàn bộ T01–T37 (khoảng 25 phút), in bảng PASS/FAIL
 .\tests\run-all.ps1 -Only core   # chỉ bộ chính (khoảng 8 phút), như CI chạy ở mỗi lần push
 # Chỉ còn một chế độ xử lý: write-behind (ADR-010)
 .\tests\failure\t02-kill-worker.ps1 -Count 5000   # chạy 1 bài, đổi tham số
@@ -39,6 +39,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 | `failure/` | T30 `t30-receipts.ps1` | Khách đã nhận, đã xem tin trả lời, mỗi sự kiện báo 2 lần: hiện đúng, mỗi thay đổi chỉ một event. Sự kiện tới trước khi worker kịp ghi mã tin: không mất. 40 tin cùng lúc, nền tảng tự báo: tất cả thành đã xem |
 | `failure/` | T31 `t31-unsupported.ps1` | Khách gửi loại tin chưa biết, mỗi tin gửi 2 lần: vẫn lưu 1 lần, hiện "[Tin chưa hỗ trợ]", giữ nguyên dữ liệu gốc, chữ đi kèm không mất. GIF hiện như ảnh. Loại đã biết mà sai dữ liệu vẫn bị từ chối |
 | `failure/` | T32 `t32-labels.ps1` | 5 yêu cầu gắn cùng một nhãn cùng lúc: chỉ gắn 1 lần, 1 dòng lịch sử, 1 sự kiện. Tắt nhãn thì hội thoại cũ vẫn giữ; xóa nhãn thì mất. Lọc theo nhãn và "chưa gắn nhãn". Phím tắt trùng, dữ liệu sai bị từ chối |
+| `failure/` | T37 `t37-connected-page.ps1` | Page kết nối bằng `mtm-api page connect` (ADR-030), worker không có `ZALO_ACCESS_TOKENS`. (A) Token lưu trong DB đã mã hóa, không có bản rõ; mọi trả lời đi qua API kiểu Zalo. (B) Zalo không nhận token (-216): tin "Gửi lỗi" ngay ở lần thử đầu kèm lý do, page thành `token_invalid`. (C) Kết nối lại: page `active`, nhân viên gửi lại tin đó, khách nhận đúng 1 lần. (D) Ngắt kết nối: token bị xóa, hộp thư không nhận trả lời cho page nữa. Cuối bài page trở lại như cũ |
 | `load/` | `bench-stages.ps1 [-Rate 100] [-Repeat 1]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
 | `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
 | `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): `notify` (cách cũ), `commit_delay`, `redis_wakeup` (mặc định hiện tại), `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG. Nên dọn `apalis.jobs` trước khi đo |
@@ -50,7 +51,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 Khi `-Repeat` lớn hơn 1, bảng tổng kết lấy trung vị (median) của các lần chạy. Kết quả đầy đủ lưu CSV ở `backend/runs/`.
 | `integration/` | | Test Rust nằm cạnh crate: `cargo test --workspace -- --include-ignored` (cần Docker) |
 
-Nền tảng giả (`mtm-sim platform`) còn có **API kiểu Zalo OA**, viết theo tài liệu của Zalo: gửi tin, tải ảnh và file lên, lịch sử, thông tin khách, token và sự kiện webhook có chữ ký. Khác với `/send`, phần này không chống trùng, báo lỗi bằng trường `error` trong HTTP 200, và chỉ gửi lại webhook khi không mở được kết nối. Điều khiển qua `POST /admin/zalo/message` (giả khách nhắn), `POST /admin/zalo/config` và `GET /admin/zalo/state`. Worker dùng API này cho các kênh có trong `ZALO_ACCESS_TOKENS`.
+Nền tảng giả (`mtm-sim platform`) còn có **API kiểu Zalo OA**, viết theo tài liệu của Zalo: gửi tin, tải ảnh và file lên, lịch sử, thông tin khách, token và sự kiện webhook có chữ ký. Khác với `/send`, phần này không chống trùng, báo lỗi bằng trường `error` trong HTTP 200, và chỉ gửi lại webhook khi không mở được kết nối. Điều khiển qua `POST /admin/zalo/message` (giả khách nhắn), `POST /admin/zalo/config` và `GET /admin/zalo/state`. Worker dùng API này cho các kênh có trong `ZALO_ACCESS_TOKENS` và cho page kết nối bằng `mtm-api page connect`.
 
 Chạy test trên một bộ riêng: đặt `MTM_BIN` (thư mục chứa file chạy riêng), `MTM_API`, `MTM_PLATFORM`, `MTM_DB`, `MTM_LOGS` cùng các biến của backend (`DATABASE_URL`, `REDIS_URL`, `API_BIND`, `PLATFORM_URL`). Các bài chỉ tắt API và worker chạy từ `MTM_BIN`, nên có `MTM_BIN` riêng thì bộ chính không bị ảnh hưởng.
 

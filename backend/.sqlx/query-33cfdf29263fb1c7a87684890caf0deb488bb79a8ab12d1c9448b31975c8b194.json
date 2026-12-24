@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO pages (channel_id, platform, name, source, external_id, status, status_detail, status_checked_at,\n                            credentials, credentials_expires_at)\n         VALUES ($1, $2, COALESCE($3, $1), 'connected', $4, 'active', NULL, now(), $5, NULL)\n         ON CONFLICT (channel_id) DO UPDATE SET\n             platform = EXCLUDED.platform, name = COALESCE($3, pages.name), source = 'connected',\n             external_id = EXCLUDED.external_id, status = 'active', status_detail = NULL, status_checked_at = now(),\n             credentials = EXCLUDED.credentials, credentials_expires_at = NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "33cfdf29263fb1c7a87684890caf0deb488bb79a8ab12d1c9448b31975c8b194"
+}

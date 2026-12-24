@@ -9,7 +9,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use common::{AppConfig, ChannelTokens};
+use common::AppConfig;
 use serde_json::{Value, json};
 
 pub const MAX_TEXT_CHARS: usize = 2000;
@@ -35,6 +35,8 @@ pub enum ZaloError {
     Refused(String),
     /// No readable answer, or one that does not tell: it may or may not have been executed.
     Unknown(String),
+    /// Surely not executed: Zalo no longer takes the OA's access token. Fixed by connecting the OA again.
+    TokenInvalid(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -73,10 +75,10 @@ pub struct OutMessage<'a> {
     pub quote: Option<&'a str>,
 }
 
+/// One client for every OA: the request limit is counted per OA, each request carries the OA's own token.
 pub struct ZaloApi {
     http: reqwest::Client,
     base: String,
-    tokens: ChannelTokens,
     limiter: RateLimiter,
 }
 
@@ -90,18 +92,8 @@ impl ZaloApi {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?,
             base: cfg.zalo_api_url.trim_end_matches('/').to_string(),
-            tokens: cfg.zalo_tokens.clone(),
             limiter: RateLimiter::new(cfg.zalo_rate_per_minute),
         })
-    }
-
-    /// The channel is a Zalo OA.
-    pub fn serves(&self, oa: &str) -> bool {
-        self.tokens.get(oa).is_some()
-    }
-
-    pub fn oa_ids(&self) -> Vec<&str> {
-        self.tokens.channels()
     }
 
     /// Takes one request from the OA's limit, or returns how long to wait. Call before every request.
@@ -110,11 +102,12 @@ impl ZaloApi {
     }
 
     /// Returns Zalo's message id.
-    pub async fn send(&self, oa: &str, user: &str, message: &OutMessage<'_>) -> Result<String, ZaloError> {
+    pub async fn send(&self, oa: &str, token: &str, user: &str, message: &OutMessage<'_>) -> Result<String, ZaloError> {
         let body = message_body(user, message);
         let data = self
             .call(
                 oa,
+                token,
                 self.http.post(format!("{}/v3.0/oa/message/cs", self.base)).json(&body),
             )
             .await?;
@@ -127,6 +120,7 @@ impl ZaloApi {
     pub async fn upload(
         &self,
         oa: &str,
+        token: &str,
         bytes: Vec<u8>,
         content_type: &str,
         file_name: Option<&str>,
@@ -146,7 +140,7 @@ impl ZaloApi {
             .http
             .post(format!("{}/v2.0/oa/upload/{path}", self.base))
             .multipart(form);
-        let data = self.call(oa, request).await.map_err(|e| match e {
+        let data = self.call(oa, token, request).await.map_err(|e| match e {
             ZaloError::Unknown(e) => ZaloError::NotSent(e),
             e => e,
         })?;
@@ -154,7 +148,13 @@ impl ZaloApi {
     }
 
     /// Messages between the OA and the user since `since`, newest first.
-    pub async fn history(&self, oa: &str, user: &str, since: DateTime<Utc>) -> Result<Vec<HistoryItem>, ZaloError> {
+    pub async fn history(
+        &self,
+        oa: &str,
+        token: &str,
+        user: &str,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<HistoryItem>, ZaloError> {
         let mut items = Vec::new();
         for page in 0..HISTORY_PAGES {
             self.acquire(oa)?;
@@ -163,7 +163,7 @@ impl ZaloApi {
                 .http
                 .get(format!("{}/v2.0/oa/conversation", self.base))
                 .query(&[("data", data)]);
-            let answer = self.call(oa, request).await?;
+            let answer = self.call(oa, token, request).await?;
             let batch: Option<Vec<HistoryItem>> = answer.as_array().and_then(|a| a.iter().map(history_item).collect());
             let batch = batch.ok_or_else(|| ZaloError::Unknown("không đọc được lịch sử của Zalo".into()))?;
             let last = batch.len() < HISTORY_PAGE || batch.iter().any(|i| i.time < since);
@@ -175,11 +175,7 @@ impl ZaloApi {
         Ok(items)
     }
 
-    async fn call(&self, oa: &str, request: reqwest::RequestBuilder) -> Result<Value, ZaloError> {
-        let token = self
-            .tokens
-            .get(oa)
-            .ok_or_else(|| ZaloError::NotSent("OA chưa có mã truy cập".into()))?;
+    async fn call(&self, oa: &str, token: &str, request: reqwest::RequestBuilder) -> Result<Value, ZaloError> {
         let answer = request.header("access_token", token).send().await.map_err(|e| {
             if e.is_connect() {
                 ZaloError::NotSent("không kết nối được tới Zalo".into())
@@ -243,7 +239,7 @@ fn classify(code: i64, message: &str) -> ZaloError {
         -200 => return ZaloError::Unknown("Zalo báo gửi không thành công (-200)".into()),
         // Fixed by connecting the OA again, not by changing the message.
         -216 | -220 => {
-            return ZaloError::NotSent(format!("mã truy cập của OA đã hết hạn, cần kết nối lại OA ({code})"));
+            return ZaloError::TokenInvalid(format!("mã truy cập của OA đã hết hạn, cần kết nối lại OA ({code})"));
         }
         -201 => "Zalo báo nội dung tin không hợp lệ",
         -204 | -205 => "OA đã bị xóa hoặc không tồn tại",
@@ -364,7 +360,8 @@ mod tests {
     fn codes_are_retried_only_when_retrying_can_help() {
         assert_eq!(classify(-32, ""), ZaloError::Limited(LIMITED_PAUSE));
         assert_eq!(classify(-100, ""), ZaloError::UploadExpired);
-        assert!(matches!(classify(-220, ""), ZaloError::NotSent(_)));
+        assert!(matches!(classify(-220, ""), ZaloError::TokenInvalid(_)));
+        assert!(matches!(classify(-216, ""), ZaloError::TokenInvalid(_)));
         assert!(matches!(classify(-200, ""), ZaloError::Unknown(_)));
         assert!(matches!(classify(-230, ""), ZaloError::Refused(r) if r.contains("7 ngày")));
         assert!(matches!(classify(-999, "new rule"), ZaloError::Refused(r) if r.contains("new rule")));

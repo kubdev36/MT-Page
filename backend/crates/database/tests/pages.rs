@@ -196,3 +196,72 @@ async fn a_session_carries_the_pages_its_account_may_work_on() {
 
     assert!(!staff::set_pages(&pool, &unique("nobody"), true, &[]).await.unwrap());
 }
+
+/// ADR-030: `mtm-api page connect` and `disconnect`, and the status the worker keeps.
+#[tokio::test]
+#[ignore = "needs postgres"]
+async fn a_page_is_connected_again_disconnected_and_marked_by_the_sender() {
+    let pool = database::testing::pool().await.expect("test database");
+    let (page, other, oa) = (unique("cn"), unique("co"), unique("oa"));
+    let connect = |channel: String, external: String, sealed: &'static [u8]| {
+        let pool = pool.clone();
+        async move {
+            let page = pages::ConnectPage {
+                channel_id: &channel,
+                platform: "zalo_oa",
+                external_id: &external,
+                name: Some("Shop A"),
+                credentials: sealed,
+            };
+            pages::connect(&pool, &page).await.unwrap()
+        }
+    };
+    let row = |channel: String| {
+        let pool = pool.clone();
+        async move {
+            pages::for_sending(&pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|p| p.channel_id == channel)
+                .unwrap()
+        }
+    };
+
+    assert!(matches!(
+        connect(page.clone(), oa.clone(), b"s1").await,
+        pages::Connect::Done
+    ));
+    let first = row(page.clone()).await;
+    assert_eq!((first.source.as_str(), first.status.as_str()), ("connected", "active"));
+    assert_eq!(first.credentials.as_deref(), Some(&b"s1"[..]));
+    // The same OA under another channel id is refused.
+    assert!(matches!(connect(other.clone(), oa.clone(), b"s2").await, pages::Connect::TakenBy(c) if c == page));
+
+    // The sender marks a bad token once, then the page works again.
+    assert!(
+        pages::set_status(&pool, &page, "token_invalid", Some("-216"))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !pages::set_status(&pool, &page, "token_invalid", Some("-216"))
+            .await
+            .unwrap()
+    );
+    assert_eq!(row(page.clone()).await.status, "token_invalid");
+    // Connecting again brings it back with the new token.
+    connect(page.clone(), oa.clone(), b"s3").await;
+    let again = row(page.clone()).await;
+    assert_eq!(again.status, "active");
+    assert_eq!(again.credentials.as_deref(), Some(&b"s3"[..]));
+
+    // Disconnected: the token is gone and the sender's marks no longer change it.
+    assert!(pages::disconnect(&pool, &page).await.unwrap());
+    assert!(!pages::disconnect(&pool, &page).await.unwrap());
+    assert!(!pages::set_status(&pool, &page, "active", None).await.unwrap());
+    let off = row(page.clone()).await;
+    assert_eq!((off.status.as_str(), off.credentials), ("disconnected", None));
+    let listed = pages::connected(&pool, &[]).await.unwrap();
+    assert!(!listed.contains(&page));
+}

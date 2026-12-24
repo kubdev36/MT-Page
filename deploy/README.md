@@ -59,6 +59,8 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --
 | Đổi mật khẩu nhân viên | `docker compose run --rm api mtm-api staff password <tên>` |
 | Kiểm tra kho ảnh, file | `docker compose run --rm api mtm-api media check` |
 | Xem các page và trạng thái kết nối | `docker compose run --rm api mtm-api page list` |
+| Kết nối một Zalo OA (token gõ vào khi được hỏi) | `docker compose run --rm api mtm-api page connect <mã page> --platform zalo_oa --external-id <mã OA>` |
+| Ngắt kết nối một page | `docker compose run --rm api mtm-api page disconnect <mã page>` |
 | Sao lưu DB ngay | `docker compose exec backup /bin/sh /backup.sh now` |
 | Xem các bản sao lưu | `docker compose exec backup /bin/sh /backup.sh list` |
 | Tắt | `docker compose down` (dữ liệu nằm trong volume `pg_data`, `minio_data`, không mất) |
