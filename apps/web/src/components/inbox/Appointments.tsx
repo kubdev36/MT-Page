@@ -111,7 +111,7 @@ export function AppointmentDialog({
       >
         {conversation && (
           <div className="flex items-center gap-3">
-            <Avatar id={conversation.externalCustomerId} size={36} badge={false} />
+            <Avatar id={conversation.externalCustomerId} size={36} />
             <span className="font-medium text-zinc-900">{customer(conversation)}</span>
           </div>
         )}

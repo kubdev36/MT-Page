@@ -32,6 +32,9 @@ export const allPages = () => connected.map((p) => p.id);
 /** What a page is called; its id while it is not known. */
 export const pageName = (id: string) => connected.find((p) => p.id === id)?.name ?? id;
 
+/** The platform of a page; `null` while it is not known. */
+export const pagePlatform = (id: string): Platform | null => connected.find((p) => p.id === id)?.platform ?? null;
+
 /** Pages of one platform, or all (`null`). */
 export const ofPlatform = (pages: PageDto[], platform: Platform | null) =>
   platform === null ? pages : pages.filter((p) => p.platform === platform);

@@ -18,12 +18,12 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 **Ảnh (cả hai chiều):** JPEG, PNG, GIF, WebP, tối đa 10 MB mỗi ảnh, 10 ảnh mỗi tin.
 
 - Nhận: webhook mang URL ảnh. Việc tải ảnh được ghi cùng transaction với tin, rồi worker chép ảnh về `MEDIA_DIR` (link của nền tảng thường hết hạn). Nền tảng lỗi tạm thời thì tải lại, tối đa khoảng 20 phút. Không tải được ảnh thì tin vẫn còn, UI báo "Không tải được ảnh".
-- Gửi: UI tải ảnh lên API, rồi gửi tin kèm mã ảnh. Worker đẩy ảnh sang nền tảng trước, sau đó mới gửi tin.
+- Gửi: UI tải ảnh lên API, rồi gửi tin kèm mã ảnh. Worker đẩy ảnh sang nền tảng trước, sau đó mới gửi tin. Ô soạn tin kiểm ảnh theo nền tảng của hội thoại ngay lúc chọn: Zalo chỉ JPG, PNG tới 1 MB; Messenger JPG, PNG, GIF tới 8 MB. Sticker là sticker Zalo, nên nút sticker tắt ở hội thoại Messenger. Tin nhắn nhanh có ảnh, file vượt luật của nền tảng thì bị chặn lúc bấm gửi.
 
 **File (cả hai chiều):**
 
 - Nhận: khách gửi loại file nào cũng được, tối đa 50 MB. Tải về giống ảnh. UI hiện tên, dung lượng và nút tải; file chỉ tải về, không bao giờ mở trên trang của ta. **Không quét virus.**
-- Gửi: chỉ PDF, DOC, DOCX, CSV, tối đa 5 MB, đúng giới hạn của Zalo. Nội dung phải khớp với đuôi file. Qua API Zalo, chữ và file là hai tin riêng, chữ đi trước.
+- Gửi: chỉ PDF, DOC, DOCX, CSV, tối đa 5 MB, đúng giới hạn của Zalo, cũng dùng cho Messenger. Nội dung phải khớp với đuôi file. Qua API Zalo, chữ và file là hai tin riêng, chữ đi trước.
 
 **Tin thoại (chỉ chiều nhận):** Zalo gửi file AMR, trình duyệt không phát được, nên worker đổi sang MP3 bằng ffmpeg khi tải về. Không đổi được thì giữ file gốc để tải. Tối đa 5 MB. Zalo không cho OA gửi tin thoại.
 

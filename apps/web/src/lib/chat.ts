@@ -123,7 +123,7 @@ export type Compose = {
  */
 export function planSend({ text, picked, following, quoting, textFirst }: Compose): Outgoing[] | { error: string } | null {
   if (!text.trim() && picked.length === 0 && following.length === 0) return null;
-  if (quoting && !text.trim()) return { error: "Zalo chỉ cho trích dẫn kèm tin chữ. Hãy nhập nội dung, hoặc bỏ trích dẫn." };
+  if (quoting && !text.trim()) return { error: "Chỉ gửi được trích dẫn kèm tin chữ. Hãy nhập nội dung, hoặc bỏ trích dẫn." };
   const content = text.trim();
   const reply = (content: string, files: PickedFile[], textFirst: boolean): Outgoing[] => {
     if (textFirst && content && files.length > 0) return [{ content }, { files }];
