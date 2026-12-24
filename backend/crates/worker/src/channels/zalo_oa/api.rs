@@ -178,7 +178,9 @@ impl ZaloApi {
     /// The name the user shows on Zalo, if any. `Refused`: Zalo will not tell (the user never wrote to the OA).
     /// Only from the spare part of the OA's limit: `Limited` when replies may need it.
     pub async fn user_name(&self, oa: &str, token: &str, user: &str) -> Result<Option<String>, ZaloError> {
-        self.limiter.acquire_spare(oa, Instant::now()).map_err(ZaloError::Limited)?;
+        self.limiter
+            .acquire_spare(oa, Instant::now())
+            .map_err(ZaloError::Limited)?;
         let data = json!({ "user_id": user }).to_string();
         let request = self
             .http
