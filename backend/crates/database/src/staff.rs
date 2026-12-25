@@ -284,13 +284,27 @@ pub async fn add(
     password_hash: &str,
     group: GroupRef,
 ) -> Result<AddStaff, sqlx::Error> {
+    add_on_pages(pool, username, display_name, password_hash, group, None).await
+}
+
+/// [`add`], working only on `pages` when given (instead of every page): both or neither, so an account never
+/// exists for a moment with more pages than asked.
+pub async fn add_on_pages(
+    pool: &PgPool,
+    username: &str,
+    display_name: &str,
+    password_hash: &str,
+    group: GroupRef,
+    pages: Option<&[String]>,
+) -> Result<AddStaff, sqlx::Error> {
+    let mut tx = pool.begin().await?;
     let (gid, kind) = group.parts();
     let Some(group_id) = sqlx::query_scalar!(
         "SELECT id FROM permission_groups WHERE active AND (id = $1 OR kind = $2)",
         gid,
         kind,
     )
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?
     else {
         return Ok(AddStaff::NoGroup);
@@ -303,9 +317,16 @@ pub async fn add(
         password_hash,
         group_id,
     )
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
-    Ok(id.map_or(AddStaff::UsernameTaken, AddStaff::Added))
+    let Some(id) = id else {
+        return Ok(AddStaff::UsernameTaken);
+    };
+    if let Some(pages) = pages {
+        write_pages(&mut tx, id, false, pages).await?;
+    }
+    tx.commit().await?;
+    Ok(AddStaff::Added(id))
 }
 
 /// Signs the person out everywhere. `false` = no such account.
@@ -461,6 +482,21 @@ pub async fn set_pages(pool: &PgPool, username: &str, all: bool, channels: &[Str
     else {
         return Ok(false);
     };
+    write_pages(&mut tx, id, all, channels).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// The pages of account `id`: every one (`all`), or `channels` and no other.
+async fn write_pages(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: i64,
+    all: bool,
+    channels: &[String],
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("UPDATE staff SET all_pages = $2 WHERE id = $1", id, all)
+        .execute(&mut **tx)
+        .await?;
     let kept: &[String] = if all { &[] } else { channels };
     sqlx::query!(
         "INSERT INTO pages (channel_id, platform, name)
@@ -468,24 +504,23 @@ pub async fn set_pages(pool: &PgPool, username: &str, all: bool, channels: &[Str
          ON CONFLICT (channel_id) DO NOTHING",
         kept,
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     sqlx::query!(
         "DELETE FROM staff_page_access WHERE staff_id = $1 AND NOT (channel_id = ANY($2))",
         id,
         kept
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     sqlx::query!(
         "INSERT INTO staff_page_access (staff_id, channel_id) SELECT $1, c FROM UNNEST($2::text[]) AS c ON CONFLICT DO NOTHING",
         id,
         kept,
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
-    Ok(true)
+    Ok(())
 }
 
 /// Its sessions go with it; its login attempts stay, without the link. `false` = no such account.
