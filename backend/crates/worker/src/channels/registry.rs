@@ -2,7 +2,8 @@
 //! - a page connected from the app (`mtm-api page connect`): its platform, with its token opened with
 //!   CHANNEL_SECRET_KEY; a disconnected one, or one of a platform without an adapter, sends nothing;
 //! - a page of the configuration with a token in ZALO_ACCESS_TOKENS: Zalo, with that token;
-//! - any other page: the mock platform.
+//! - any other page: the mock platform, only while the mock webhooks are on (development). Otherwise a page
+//!   with no row yet is not known: the sender reads the pages again and retries later, never a fake send.
 //!
 //! The tokens are opened here once per read and kept in memory only; they are never logged.
 
@@ -28,6 +29,9 @@ use super::{
 /// Same pace as the API's list of pages.
 pub const REFRESH_EVERY: Duration = Duration::from_secs(5);
 
+/// Shown to the agent if the page is still not known once the retries run out.
+const UNKNOWN_PAGE: &str = "page chưa có trong danh sách page của MTMPage: kiểm tra page đã được kết nối chưa";
+
 pub struct Registry {
     pool: PgPool,
     key: Option<SecretKey>,
@@ -36,6 +40,8 @@ pub struct Registry {
     zalo: Arc<ZaloShared>,
     facebook: Arc<FacebookShared>,
     pages: RwLock<Arc<HashMap<String, Page>>>,
+    /// The mock webhooks are on (development): a page without a token of its own replies through the mock platform.
+    mock_allowed: bool,
 }
 
 /// A page row with its credentials opened.
@@ -66,6 +72,7 @@ impl Registry {
             }),
             pool,
             pages: RwLock::default(),
+            mock_allowed: cfg.mock_webhooks,
         })
     }
 
@@ -76,6 +83,14 @@ impl Registry {
 
     pub fn mock_url(&self) -> &str {
         self.mock.send_url()
+    }
+
+    /// No row and no token for the page yet, the mock platform off: maybe connected a moment ago, so it is
+    /// worth reading the pages again and retrying, unlike the other reasons.
+    pub fn unknown(&self, channel_id: &str) -> bool {
+        !self.mock_allowed
+            && self.env_tokens.get(channel_id).is_none()
+            && !self.pages.read().unwrap().contains_key(channel_id)
     }
 
     /// The adapter of the page, or why its replies cannot be sent (for the agent: it is stored as the error).
@@ -99,10 +114,12 @@ impl Registry {
                     (other, _) => Err(format!("MTMPage chưa gửi được tin qua nền tảng {other}")),
                 }
             }
-            _ => Ok(match self.env_tokens.get(channel_id) {
-                Some(token) => self.zalo(channel_id, Token::new(token)),
-                None => Adapter::Mock(self.mock.clone()),
-            }),
+            known => match self.env_tokens.get(channel_id) {
+                Some(token) => Ok(self.zalo(channel_id, Token::new(token))),
+                None if self.mock_allowed => Ok(Adapter::Mock(self.mock.clone())),
+                None if known.is_some() => Err("page chưa có mã truy cập: cần kết nối lại page".into()),
+                None => Err(UNKNOWN_PAGE.into()),
+            },
         }
     }
 
@@ -281,6 +298,27 @@ mod tests {
         Registry::new(pool, &cfg, MediaStore::configured(&cfg).unwrap()).unwrap()
     }
 
+    #[tokio::test]
+    async fn without_the_mock_platform_a_page_with_no_row_is_unknown_not_faked() {
+        let cfg = AppConfig::from_lookup(|name| match name {
+            "ZALO_ACCESS_TOKENS" => Some("oa-env=at-env".to_string()),
+            "MOCK_WEBHOOKS" => Some("false".to_string()),
+            _ => None,
+        })
+        .unwrap();
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://x@127.0.0.1:1/x")
+            .unwrap();
+        let r = Registry::new(pool, &cfg, MediaStore::configured(&cfg).unwrap()).unwrap();
+        set(&r, vec![row("oa-config", "zalo_oa", "config", "active", None)]);
+        assert!(r.unknown("no-row-yet"));
+        assert!(chosen(&r, "no-row-yet").contains("chưa có trong danh sách"));
+        assert!(!r.unknown("oa-config"), "a row without a token is not retried");
+        assert!(chosen(&r, "oa-config").contains("chưa có mã truy cập"));
+        assert!(!r.unknown("oa-env"));
+        assert_eq!(chosen(&r, "oa-env"), "zalo_oa");
+    }
+
     fn row(channel: &str, platform: &str, source: &str, status: &str, credentials: Option<Vec<u8>>) -> SendingPage {
         SendingPage {
             channel_id: channel.into(),
@@ -332,6 +370,7 @@ mod tests {
         assert_eq!(chosen(&r, "oa-env"), "zalo_oa");
         assert_eq!(chosen(&r, "oa-mock"), "mock");
         assert_eq!(chosen(&r, "no-row-yet"), "mock");
+        assert!(!r.unknown("no-row-yet"), "the mock platform is on in development");
         assert_eq!(chosen(&r, "oa-db"), "zalo_oa");
         assert!(
             chosen(&r, "oa-bad").contains("CHANNEL_SECRET_KEY"),

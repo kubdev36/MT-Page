@@ -86,6 +86,7 @@ pub mod login_history;
 pub mod marks;
 pub mod media;
 pub mod notes;
+pub mod operations;
 pub mod outbound;
 pub mod outbox;
 pub mod pages;
@@ -96,6 +97,7 @@ pub mod receipts;
 mod rows;
 pub mod search;
 pub mod shifts;
+pub mod shop_review;
 pub mod staff;
 pub mod staff_report;
 pub mod testing;
@@ -163,9 +165,25 @@ pub async fn report_tx(pool: &PgPool) -> Result<sqlx::Transaction<'static, sqlx:
 /// a process (parallel tests); never start two `mtm-api migrate` at once either.
 static MIGRATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Going back to an older release (its `TAG`) runs its `migrate` against a database the newer one already migrated:
+/// the migrations it does not know are left in place, said loudly, instead of failing and keeping the API and the
+/// worker from starting. Safe only while those migrations add (columns, tables, indexes), which is the rule here.
 pub async fn run_migrations(pool: &PgPool) -> Result<()> {
     let _guard = MIGRATE_LOCK.lock().await;
-    MIGRATOR.run(pool).await.context("business migrations failed")?;
+    let known: Vec<i64> = MIGRATOR.iter().map(|m| m.version).collect();
+    // No table yet on a new database: nothing newer than this release.
+    let applied: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+    let newer: Vec<i64> = applied.into_iter().filter(|v| !known.contains(v)).collect();
+    if !newer.is_empty() {
+        tracing::warn!(stage = "migrate.newer", versions = ?newer,
+            "the database has migrations of a newer release: kept, this release runs on them");
+    }
+    let mut migrator = sqlx::migrate!("../../migrations");
+    migrator.set_ignore_missing(true);
+    migrator.run(pool).await.context("business migrations failed")?;
     tracing::info!(stage = "migrate", "business migrations applied");
     Ok(())
 }

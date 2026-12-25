@@ -1,5 +1,6 @@
 # T38: Zalo's webhook (ADR-030), with the Zalo simulator of mtm-sim sending its events, signed as Zalo signs them.
-# A: what a customer sends (text, image, sticker, a quote) is shown once, even when Zalo sends the event again.
+# A: what a customer sends (text, image, sticker, a quote) is shown once, even when Zalo sends the event again, and
+#    even sent the moment the page is connected (before the API reads its pages again).
 # B: a wrong signature is refused with 401 and stores nothing.
 # C: a reply from MTMPage comes back as Zalo's echo: still one message.
 # D: a message an employee writes in Zalo's own OA page is shown, as sent by nobody, once.
@@ -55,9 +56,9 @@ try {
         & $ApiExe page connect $oa --platform zalo_oa --external-id $oa | Out-Host
         $connected = $LASTEXITCODE -eq 0
     } finally { Remove-Item env:CHANNEL_SECRET_KEY, env:MTM_PAGE_TOKEN -ErrorAction SilentlyContinue; Pop-Location }
-    Start-Sleep $refresh
 
-    Write-Step "A. text, image, sticker and a quote, each sent twice by Zalo"
+    # At once, before the API reads its pages again: the events of a page connected a moment ago are not dropped.
+    Write-Step "A. text, image, sticker and a quote, each sent twice by Zalo, right after connecting"
     $text = From-Customer @{ text = $hello }
     $image = From-Customer @{ imageUrl = "$PlatformUrl/images/$run.png" }
     $sticker = From-Customer @{ stickerId = "st-$run" }
@@ -84,6 +85,8 @@ try {
     $forgedStored = Count "SELECT count(*) FROM messages WHERE external_message_id = '$run-forged'"
     Write-Host "status=$status stored=$forgedStored"
 
+    # The worker sends through the page once it has read it.
+    Start-Sleep $refresh
     Write-Step "C. a reply from MTMPage and its echo"
     $conv = Invoke-Psql "SELECT id FROM conversations WHERE channel_id = '$oa' AND external_conversation_id = '$user'"
     Send-Json "$ApiUrl/conversations/$conv/messages" @{ clientMessageId = "$run-c"; content = "Da con a $run" } | Out-Null
@@ -118,6 +121,27 @@ try {
     $strayStored = Count "SELECT count(*) FROM messages WHERE external_message_id = '$($stray.messageId)'"
     $lost = (Invoke-RestMethod "$PlatformUrl/admin/zalo/state").counters.webhooksLost
     Write-Host "stored=$strayStored events Zalo lost=$lost"
+    Write-Step "H. identical text from outside is retained for review, not mistaken for an echo"
+    Invoke-Psql "UPDATE messages SET delivery_status = 'unknown', provider_message_id = NULL, provider_part_ids = '{}', delivery_dismissed = false WHERE external_message_id = 'out-$run-c'" | Out-Null
+    $ambiguous = From-Customer @{ text = "Da con a $run"; adminId = "admin-1" }
+    $reviewed = Wait-For { (Count "SELECT count(*) FROM shop_message_review WHERE channel_id = '$oa' AND external_message_id = '$($ambiguous.messageId)' AND resolved_at IS NULL") -eq 1 } 20
+    Send-Again $ambiguous.messageId
+    $reviewId = Invoke-Psql "SELECT id FROM shop_message_review WHERE channel_id = '$oa' AND external_message_id = '$($ambiguous.messageId)'"
+    $retained = $false
+    if ($reviewed) {
+        Push-Location $Backend
+        try { & $ApiExe review store $reviewId --yes | Out-Host; $retained = $LASTEXITCODE -eq 0 } finally { Pop-Location }
+    }
+    $retained = $retained -and (Count "SELECT count(*) $inConversation AND m.external_message_id = '$($ambiguous.messageId)'") -eq 1
+
+    Write-Step "I. an event waiting longer than 20 seconds survives worker restart"
+    Invoke-Psql "UPDATE messages SET delivery_status = 'sending', send_started_at = now(), next_attempt_at = now() + interval '1 day' WHERE external_message_id = 'out-$run-c'" | Out-Null
+    $parallel = From-Customer @{ text = "Outside during slow send $run"; adminId = "admin-1" }
+    $deferred = Wait-For { (Count "SELECT count(*) FROM shop_message_review WHERE channel_id = '$oa' AND external_message_id = '$($parallel.messageId)' AND resolved_at IS NULL") -eq 1 } 35
+    Stop-Worker
+    Invoke-Psql "UPDATE messages SET delivery_status = 'sent', send_started_at = NULL, next_attempt_at = NULL, provider_message_id = '$replyId', provider_part_ids = ARRAY['$replyId'] WHERE external_message_id = 'out-$run-c'" | Out-Null
+    Start-Worker "t38-reconcile" $workerEnv | Out-Null
+    $reconciled = Wait-For { (Count "SELECT count(*) $inConversation AND m.external_message_id = '$($parallel.messageId)'") -eq 1 } 45
 } finally {
     Invoke-Psql "UPDATE pages SET source = 'config', external_id = NULL, status = 'active', status_detail = NULL, status_checked_at = NULL, credentials = NULL, credentials_expires_at = NULL, last_event_at = NULL WHERE channel_id = '$oa'" | Out-Null
     Start-Platform @("--receipts-url", "$ApiUrl/webhooks/mock/receipts")
@@ -137,6 +161,8 @@ $checks = [ordered]@{
     "E seen from Zalo"                                                 = $seen
     "F the name from Zalo, the last event noted"                       = ($named -and $noted -eq 1)
     "G an OA not connected: answered, nothing stored"                  = ($strayStored -eq 0 -and $lost -eq 0)
+    "H ambiguous identical text is durable and can be stored once"     = ($reviewed -and $retained)
+    "I deferred event survives restart and is reconciled"              = ($deferred -and $reconciled)
     "back as before: page of the configuration, webhook off"           = ($after -eq $before -and $closed -eq "404")
 }
 $pass = $true

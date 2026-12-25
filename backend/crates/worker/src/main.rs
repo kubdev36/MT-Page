@@ -12,6 +12,7 @@ mod media;
 mod profiles;
 mod renewal;
 mod sender;
+mod shop_review;
 mod voice;
 mod wakeup;
 mod watchdog;
@@ -91,6 +92,7 @@ async fn main() -> Result<()> {
     let redis_for_sender = redis.clone();
     tokio::spawn(dispatcher::run(pool.clone(), redis, outbox_notify, shutdown_rx.clone()));
     tokio::spawn(cleanup::run(pool.clone(), cfg.clone(), shutdown_rx.clone()));
+    tokio::spawn(shop_review::run(pool.clone(), shutdown_rx.clone()));
     // Not fatal: downloads fail and are retried until it is fixed; the log says what is wrong.
     let store = ::media::MediaStore::configured(&cfg)?;
     match store.check().await {

@@ -173,22 +173,43 @@ pub async fn create_reply(
 /// What became of a message the page sent, as the platform reported it (ADR-030).
 #[derive(Debug, PartialEq, Eq)]
 pub enum ShopMessage {
-    /// The platform's echo of a reply sent from MTMPage: it is that reply, nothing to store. Also the echo of a
-    /// reply whose outcome is unknown, when it looks like it (same text, or both with attachments): the agent
-    /// confirms that reply, and it must not show twice.
+    /// Confirmed by the platform's message id, never by matching words or attachment kinds.
     Ours,
     /// Stored before.
     Known,
     /// A reply of the conversation is being sent and its platform id is not recorded yet: this may be its echo.
     /// Ask again shortly.
     Wait,
+    /// The complete event is kept durably for reconciliation; it has not been discarded.
+    Deferred,
     /// Sent from outside MTMPage (the platform's own inbox, a phone): stored as a sent reply of nobody.
     Stored(i64),
+}
+
+/// Our key of a reply and its part (from 0) in an echo, as the Messenger sender writes it in `metadata`:
+/// `{channel}:{external message id}#{part}`. Only for a key of the echo's own channel.
+fn our_part(env: &MessageEnvelope) -> Option<(String, usize)> {
+    let metadata = env.raw_payload.get("message")?.get("metadata")?.as_str()?;
+    let (key, part) = metadata.rsplit_once('#')?;
+    let reply = key.strip_prefix(env.channel_id.as_str())?.strip_prefix(':')?;
+    if reply.is_empty() {
+        return None;
+    }
+    Some((reply.to_string(), part.parse().ok()?))
 }
 
 /// A message the page itself sent, from a webhook. Our own replies come back this way too: they are recognised by
 /// the platform's id the sender recorded, and while a reply of the conversation is on its way the caller waits.
 pub async fn persist_shop_message(pool: &PgPool, env: &MessageEnvelope) -> Result<ShopMessage, sqlx::Error> {
+    persist_shop_message_checked(pool, env, false).await
+}
+
+/// `separate` is an operator's explicit decision that an ambiguous event is a separate message.
+pub async fn persist_shop_message_checked(
+    pool: &PgPool,
+    env: &MessageEnvelope,
+    separate: bool,
+) -> Result<ShopMessage, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let customer = sqlx::query_scalar!(
         "INSERT INTO customers (channel_id, external_customer_id) VALUES ($1, $2)
@@ -213,6 +234,39 @@ pub async fn persist_shop_message(pool: &PgPool, env: &MessageEnvelope) -> Resul
     sqlx::query!("SELECT id FROM conversations WHERE id = $1 FOR UPDATE", conversation_id)
         .fetch_one(&mut *tx)
         .await?;
+    // Messenger: the echo of a part we sent carries our key of it (`metadata`), an exact match. Ours, whatever its
+    // words; and when that part was left "Chưa rõ đã gửi", this echo is the proof it arrived.
+    if let Some((reply_key, part)) = our_part(env) {
+        let reply: Option<(i64, String, i32)> = sqlx::query_as(
+            "SELECT id, delivery_status, cardinality(provider_part_ids) FROM messages
+             WHERE channel_id = $1 AND external_message_id = $2 AND conversation_id = $3 AND direction = 'outbound'",
+        )
+        .bind(&env.channel_id)
+        .bind(&reply_key)
+        .bind(conversation_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((reply_id, status, recorded)) = reply {
+            tx.rollback().await?;
+            if status == "unknown"
+                && usize::try_from(recorded) == Ok(part)
+                && matches!(
+                    confirm_sent(pool, std::slice::from_ref(&env.channel_id), reply_id).await?,
+                    ReplyChange::Changed(_)
+                )
+            {
+                sqlx::query(
+                    "UPDATE messages SET provider_part_ids[cardinality(provider_part_ids)] = $2
+                     WHERE id = $1 AND provider_part_ids[cardinality(provider_part_ids)] = ''",
+                )
+                .bind(reply_id)
+                .bind(&env.external_message_id)
+                .execute(pool)
+                .await?;
+            }
+            return Ok(ShopMessage::Ours);
+        }
+    }
     // One statement, one snapshot: a reply the sender marks sent in between is seen either sending or with its id.
     let seen = sqlx::query!(
         r#"SELECT
@@ -220,7 +274,7 @@ pub async fn persist_shop_message(pool: &PgPool, env: &MessageEnvelope) -> Resul
                        AND external_message_id <> $2
                        AND (provider_message_id = $2 OR $2 = ANY(provider_part_ids))) AS "ours!",
                EXISTS (SELECT 1 FROM messages WHERE conversation_id = $1 AND direction = 'outbound'
-                       AND delivery_status = 'unknown' AND NOT delivery_dismissed
+                       AND delivery_status = 'unknown'
                        AND ((content <> '' AND content = $3)
                             OR ($4 AND jsonb_array_length(COALESCE(attachments, '[]'::jsonb)) > 0))) AS "unsure!",
                EXISTS (SELECT 1 FROM messages WHERE conversation_id = $1 AND direction = 'outbound'
@@ -232,11 +286,29 @@ pub async fn persist_shop_message(pool: &PgPool, env: &MessageEnvelope) -> Resul
     )
     .fetch_one(&mut *tx)
     .await?;
-    if seen.ours || seen.unsure {
+    if seen.ours {
         tx.rollback().await?;
         return Ok(ShopMessage::Ours);
     }
-    if seen.in_flight {
+    if seen.unsure && !separate {
+        // The reply it looks like (the same test as `unsure`), so that confirming that reply takes this as its echo.
+        let suspected: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM messages WHERE conversation_id = $1 AND direction = 'outbound'
+               AND delivery_status = 'unknown'
+               AND ((content <> '' AND content = $2)
+                    OR ($3 AND jsonb_array_length(COALESCE(attachments, '[]'::jsonb)) > 0))
+             ORDER BY id DESC LIMIT 1",
+        )
+        .bind(conversation_id)
+        .bind(&env.content)
+        .bind(!env.attachments.is_empty())
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        crate::shop_review::defer(pool, env, "ambiguous_unknown_reply", suspected).await?;
+        return Ok(ShopMessage::Deferred);
+    }
+    if seen.in_flight && !separate {
         tx.rollback().await?;
         return Ok(ShopMessage::Wait);
     }
@@ -659,6 +731,10 @@ pub async fn confirm_sent(pool: &PgPool, channels: &[String], id: i64) -> Result
     )
     .fetch_optional(&mut *tx)
     .await?;
+    if row.is_some() {
+        // A shop event held because it looked like this reply is its echo: not a second copy.
+        crate::shop_review::take_as_echo(&mut tx, id).await?;
+    }
     finish_change(tx, row, channels, id).await
 }
 

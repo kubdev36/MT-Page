@@ -10,6 +10,7 @@ mod conversations;
 mod customers;
 mod health;
 mod inbound;
+mod jobs_cli;
 mod label_report;
 mod labels;
 mod login_history;
@@ -17,11 +18,13 @@ mod marks;
 mod media;
 mod media_cli;
 mod notes;
+mod ops_cli;
 mod page_cli;
 mod pages;
 mod quick_messages;
 mod read_merge;
 mod replies;
+mod review_cli;
 mod staff_admin;
 mod staff_cli;
 mod staff_report;
@@ -49,7 +52,12 @@ async fn main() -> Result<()> {
         Some("staff") => staff_cli::run(&cfg, &std::env::args().skip(2).collect::<Vec<_>>()).await,
         Some("media") => media_cli::run(&cfg, &std::env::args().skip(2).collect::<Vec<_>>()).await,
         Some("page") => page_cli::run(&cfg, &std::env::args().skip(2).collect::<Vec<_>>()).await,
-        Some(other) => bail!("unknown command '{other}'. Use: serve | migrate | staff | media | page"),
+        Some("review") => review_cli::run(&cfg, &std::env::args().skip(2).collect::<Vec<_>>()).await,
+        Some("ops") => ops_cli::run(&cfg, &std::env::args().skip(2).collect::<Vec<_>>()).await,
+        Some("jobs") => jobs_cli::run(&cfg, &std::env::args().skip(2).collect::<Vec<_>>()).await,
+        Some(other) => {
+            bail!("unknown command '{other}'. Use: serve | migrate | staff | media | page | review | ops | jobs")
+        }
     }
 }
 

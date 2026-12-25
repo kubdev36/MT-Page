@@ -81,6 +81,19 @@ pub async fn receive(state: &AppState, req: &HttpRequest, body: &[u8], channel: 
         Err(e) => return refuse(actix_web::http::StatusCode::BAD_REQUEST, e),
     };
 
+    // A page not in the list kept in memory may be one it has not read yet: the API just started (the list is read
+    // after it starts, and not while PostgreSQL is down), or the page was connected a moment ago. Its events would
+    // be answered 200 and dropped, and the platform does not send them again: read the pages once more first, and
+    // when that is not possible say so (503), so that the platform tries again later.
+    let unknown = events.iter().any(|e| match e {
+        Event::Message { page, .. } | Event::Receipt { page, .. } => state.channels.page_of(platform, page).is_none(),
+        Event::Ignored { .. } => false,
+    });
+    if unknown && let Err(e) = state.channels.refresh(&state.pg).await {
+        tracing::error!(stage = "webhook.pages_unreadable", platform, trace_id = %trace_id, error = %e);
+        return unavailable(&trace_id, "pages cannot be read now, retry".into());
+    }
+
     let (mut accepted, mut ignored) = (0, 0);
     let mut seen: Vec<String> = Vec::new();
     for event in events {
@@ -209,12 +222,26 @@ pub async fn receive(state: &AppState, req: &HttpRequest, body: &[u8], channel: 
 }
 
 /// Checked with the rules of the mock's messages. An attachment we cannot take must not lose the customer's message:
-/// it is kept as one we do not support, its data in `raw_payload`.
+/// it is kept as one we do not support, its data in `raw_payload`. Nor must a text too long: the inbox shows its
+/// beginning, the whole text stays in `raw_payload`.
 fn valid(mut message: MockWebhookRequest, now: DateTime<Utc>, trace_id: &str) -> Option<MockWebhookRequest> {
     let first = match domain::validate_message(&message, now) {
         Ok(()) => return Some(message),
         Err(e) => e,
     };
+    let chars = message.content.chars().count();
+    if chars > domain::MAX_CONTENT_CHARS {
+        message.content = cut(&message.content);
+        tracing::warn!(
+            stage = "webhook.content_cut",
+            trace_id,
+            chars,
+            "text too long, its beginning kept"
+        );
+        if domain::validate_message(&message, now).is_ok() {
+            return Some(message);
+        }
+    }
     if !message.attachments.is_empty() {
         for a in &mut message.attachments {
             *a = contracts::InboundAttachment {
@@ -232,7 +259,49 @@ fn valid(mut message: MockWebhookRequest, now: DateTime<Utc>, trace_id: &str) ->
     None
 }
 
+/// The first characters of a text too long, with a mark that the rest was left out.
+fn cut(text: &str) -> String {
+    const MORE: &str = " …";
+    let keep = domain::MAX_CONTENT_CHARS - MORE.chars().count();
+    let mut kept: String = text.chars().take(keep).collect();
+    kept.push_str(MORE);
+    kept
+}
+
 fn unavailable(trace_id: &str, error: String) -> HttpResponse {
     HttpResponse::ServiceUnavailable()
         .json(json!({ "accepted": false, "retryable": true, "error": error, "traceId": trace_id }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(content: String) -> MockWebhookRequest {
+        MockWebhookRequest {
+            platform: "zalo_oa".into(),
+            channel_id: "oa-1".into(),
+            message_id: "m-1".into(),
+            sender_id: "u-1".into(),
+            conversation_id: "u-1".into(),
+            content,
+            sent_at: Utc::now(),
+            attachments: vec![],
+            quote_message_id: None,
+        }
+    }
+
+    #[test]
+    fn a_text_too_long_keeps_its_beginning_instead_of_being_dropped() {
+        let long = "ắ".repeat(domain::MAX_CONTENT_CHARS + 500);
+        let kept = valid(message(long), Utc::now(), "t").expect("kept");
+        assert_eq!(kept.content.chars().count(), domain::MAX_CONTENT_CHARS);
+        assert!(kept.content.starts_with("ắắắ") && kept.content.ends_with(" …"));
+
+        let short = valid(message("chào shop".into()), Utc::now(), "t").unwrap();
+        assert_eq!(short.content, "chào shop");
+        let mut bad = message("x".repeat(domain::MAX_CONTENT_CHARS + 1));
+        bad.message_id = String::new();
+        assert!(valid(bad, Utc::now(), "t").is_none(), "other faults still drop it");
+    }
 }
