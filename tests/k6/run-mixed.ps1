@@ -17,10 +17,30 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 $console = Join-Path $dir "k6-console.log"
 
 Write-Step "k6 mixed load run=${run}: $Rate msg/s, $Agents agents, $Ws WebSocket clients, $Duration"
-& $k6 run --quiet -e API=$ApiUrl -e RUN=$run -e RATE=$Rate -e DURATION=$Duration -e AGENTS=$Agents `
-    -e WS=$Ws -e CONVS=$Convs --console-output $console --summary-export (Join-Path $dir "k6-summary.json") `
-    "$PSScriptRoot\mixed.js" | Out-Host
-$thresholdsOk = ($LASTEXITCODE -eq 0)
+@{ run = $run; rate = $Rate; duration = $Duration; agents = $Agents; sockets = $Ws; conversations = $Convs;
+   api = $ApiUrl; startedAt = [DateTime]::UtcNow.ToString('o'); processors = [Environment]::ProcessorCount } |
+    ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir "scenario.json")
+$sampler = Start-Job -ArgumentList $Bin, (Join-Path $dir "resources.csv") {
+    param($binPath, $csv)
+    while ($true) {
+        $at = [DateTime]::UtcNow.ToString('o')
+        Get-Process mtm-api, mtm-worker -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -and (Split-Path $_.Path) -eq $binPath } |
+            ForEach-Object { [pscustomobject]@{ at = $at; process = $_.ProcessName; pid = $_.Id;
+                cpuSeconds = $_.CPU; workingSetBytes = $_.WorkingSet64 } } |
+            Export-Csv -NoTypeInformation -Append -Path $csv
+        Start-Sleep -Seconds 2
+    }
+}
+try {
+    & $k6 run --quiet -e API=$ApiUrl -e RUN=$run -e RATE=$Rate -e DURATION=$Duration -e AGENTS=$Agents `
+        -e WS=$Ws -e CONVS=$Convs --console-output $console --summary-export (Join-Path $dir "k6-summary.json") `
+        "$PSScriptRoot\mixed.js" | Out-Host
+    $thresholdsOk = ($LASTEXITCODE -eq 0)
+} finally {
+    Stop-Job $sampler
+    Remove-Job $sampler
+}
 
 # Every webhook that got a 200 must be stored exactly once.
 $lines = Get-Content $console
@@ -29,6 +49,7 @@ $rejected = @($lines | Where-Object { $_ -match "REJECT " })
 Set-Content -Encoding ascii (Join-Path $dir "accepted.txt") $accepted
 Write-Host "webhooks accepted=$(@($accepted).Count) rejected=$($rejected.Count)"
 $rejected | Select-Object -First 5 | ForEach-Object { Write-Host "  $_" }
+if (@($accepted).Count -eq 0) { throw "no accepted webhooks: cannot validate an empty load run" }
 
 Write-Step "verify run=$run (agents read conversations, so unread may be below the message count)"
 $verifyOk = Invoke-Sim @("verify", "--run", $run, "--reads")

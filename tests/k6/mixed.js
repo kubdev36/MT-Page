@@ -17,6 +17,8 @@ const CONVS = Number(__ENV.CONVS || 50);
 const AGENTS = Number(__ENV.AGENTS || 100);
 const WS_CLIENTS = Number(__ENV.WS || 20);
 const CHANNELS = __ENV.CHANNELS || "oa-test-001,oa-test-002,oa-test-003";
+// EXTRAS=0: no search and no report, to compare with the inbox load alone.
+const EXTRAS = (__ENV.EXTRAS || "1") !== "0";
 const INBOUND_CHANNEL = CHANNELS.split(",")[0];
 const SCOPE = `channels=${encodeURIComponent(CHANNELS)}`;
 const JSON_HEADERS = { headers: { "Content-Type": "application/json" } };
@@ -54,6 +56,8 @@ export const options = {
     "http_req_duration{name:history}": ["p(95)<300"],
     "http_req_duration{name:read}": ["p(95)<300"],
     "http_req_duration{name:reply}": ["p(95)<500"],
+    "http_req_duration{name:search}": ["p(95)<500"],
+    "http_req_duration{name:report}": ["p(95)<1000"],
     "http_req_failed{name:webhook}": ["rate<0.01"],
     checks: ["rate>0.99"],
     ws_shown_ms: ["p(95)<500"],
@@ -107,6 +111,15 @@ export function agent(data) {
   check(list, { "list 200": (r) => r.status === 200 });
   const unread = http.get(`${API}/conversations/unread-count?${SCOPE}`, { tags: { name: "unread" } });
   check(unread, { "unread 200": (r) => r.status === 200 });
+  // Include the work that competes with inbox reads. Deterministic sampling makes runs comparable.
+  if (EXTRAS && exec.vu.iterationInScenario % 5 === 0) {
+    const search = http.get(`${API}/conversations/search?${SCOPE}&q=${encodeURIComponent(RUN)}`, { tags: { name: "search" } });
+    check(search, { "search 200": (r) => r.status === 200 });
+  }
+  if (EXTRAS && exec.vu.iterationInScenario % 20 === 0) {
+    const report = http.get(`${API}/reports/staff?${SCOPE}`, { tags: { name: "report" } });
+    check(report, { "report 200": (r) => r.status === 200 });
+  }
 
   // Provisional conversations (negative id, not yet in PG) cannot be opened or answered.
   const items = list.status === 200 ? list.json("items").filter((c) => c.id > 0) : [];
