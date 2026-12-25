@@ -1440,6 +1440,28 @@ pub fn provisional_conversation_id(channel_id: &str, external_conversation_id: &
     -1 - (h % (1u64 << 52)) as i64
 }
 
+/// A page MTMPage is connected to (a channel: a Zalo OA, later a person's Zalo or a Facebook page), as the person
+/// sees it in "Chọn các pages cần quản lý".
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PageDto {
+    /// The channel id, as conversations and messages carry it.
+    pub id: String,
+    /// zalo_oa | zalo_personal | facebook.
+    pub platform: String,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    /// Among the pages this person chose to work on.
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PagesDto {
+    /// Every connected page, by name. None selected: the person has not chosen yet.
+    pub pages: Vec<PageDto>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1633,26 +1655,4 @@ mod tests {
             }
         );
     }
-}
-
-/// A page MTMPage is connected to (a channel: a Zalo OA, later a person's Zalo or a Facebook page), as the person
-/// sees it in "Chọn các pages cần quản lý".
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PageDto {
-    /// The channel id, as conversations and messages carry it.
-    pub id: String,
-    /// zalo_oa | zalo_personal | facebook.
-    pub platform: String,
-    pub name: String,
-    pub avatar_url: Option<String>,
-    /// Among the pages this person chose to work on.
-    pub selected: bool,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PagesDto {
-    /// Every connected page, by name. None selected: the person has not chosen yet.
-    pub pages: Vec<PageDto>,
 }
