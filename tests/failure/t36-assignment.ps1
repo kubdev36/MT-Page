@@ -1,9 +1,11 @@
 # T36 chia hội thoại (ADR-028), over HTTP, in "Chia thủ công" so that the worker changes nothing by itself.
 # A: only those with settings.assignment open the settings (an agent gets 403); a page in two configs of one mode is refused (400).
-# B: with the feature on, an agent sees only the conversations given to them; another one answers 404, even by id.
+# B: with the feature on, an agent sees only the conversations given to them; another one answers 404, even by id,
+#    and even with the id written as %xx.
 # C: the one allowed to split (leader) gives a conversation to the agent; a second try with the old version is refused (409);
 #    the history keeps who gave it; an agent without the right cannot give it away (403).
 # D: Bắt đầu / Ngừng nhận hội thoại and the presence report show in /assignment/people.
+# F: a leader not given the page of a conversation does not see its assignment, nor give it, nor split it (404).
 # The setup found at the start is put back at the end.
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 # The API answers UTF-8; PowerShell 5.1 would read curl in the console code page and put the names of the
@@ -50,8 +52,23 @@ $leaderId = [long](Invoke-Psql "SELECT id FROM staff WHERE username = '$leaderNa
 $agentId = [long](Invoke-Psql "SELECT id FROM staff WHERE username = '$agentName'")
 $leader = Get-Token $leaderName
 $agent = Get-Token $agentName
-$ids = @(Invoke-Psql "SELECT id FROM conversations WHERE channel_id = '$Channel' ORDER BY last_message_at DESC LIMIT 2")
-$given = [long]$ids[0]; $other = [long]$ids[1]
+# Two customers of the run write in (a new database of the test stack has none), then wait to be stored.
+foreach ($who in "given", "other") {
+    $hook = Join-Path ([IO.Path]::GetTempPath()) "$run-hook.json"
+    [IO.File]::WriteAllText($hook, (@{
+        platform = "mock"; channelId = $Channel; messageId = "$run-$who"; senderId = "$run-$who"; conversationId = "$run-$who"
+        content = "hi"; sentAt = (Get-Date).ToUniversalTime().ToString("o")
+    } | ConvertTo-Json -Compress))
+    $code = & $Curl -s -o $NullOut -w "%{http_code}" -X POST -H "Content-Type: application/json" --data-binary "@$hook" "$ApiUrl/webhooks/mock"
+    if ($code -ne "200") { throw "webhook answered $code" }
+}
+$deadline = (Get-Date).AddSeconds(30)
+while ((Invoke-Psql "SELECT count(*) FROM messages WHERE external_message_id IN ('$run-given', '$run-other')") -ne "2") {
+    if ((Get-Date) -gt $deadline) { throw "the messages of the run were not stored" }
+    Start-Sleep -Milliseconds 300
+}
+$given = [long](Invoke-Psql "SELECT id FROM conversations WHERE external_conversation_id = '$run-given'")
+$other = [long](Invoke-Psql "SELECT id FROM conversations WHERE external_conversation_id = '$run-other'")
 
 function New-Setup([bool]$Enabled, [object[]]$Configs) {
     $s = $saved.settings | ConvertTo-Json -Depth 10 | ConvertFrom-Json
@@ -93,17 +110,23 @@ try {
     $after = (Invoke-Api "GET" "/conversations?channels=$Channel" $null $agent).Body | ConvertFrom-Json
     $openGiven = (Invoke-Api "GET" "/conversations/$given/messages?channels=$Channel" $null $agent).Code
     $openOther = (Invoke-Api "GET" "/conversations/$other/messages?channels=$Channel" $null $agent).Code
+    # The same id written with %xx (the router decodes it): still not theirs.
+    $encoded = ($other.ToString().ToCharArray() | ForEach-Object { "%{0:X2}" -f [int]$_ }) -join ""
+    $openEncoded = (Invoke-Api "GET" "/conversations/$encoded/messages?channels=$Channel" $null $agent).Code
+    # The name of the route encoded too: the router decodes every part, so must the check.
+    $openRoute = (Invoke-Api "GET" "/%63onversations/$other/messages?channels=$Channel" $null $agent).Code
+    $openNotes = (Invoke-Api "GET" "/%63onversations/$encoded/notes?channels=$Channel" $null $agent).Code
     $mine = (Invoke-Api "GET" "/conversations?channels=$Channel&assignee=me" $null $agent).Body | ConvertFrom-Json
     $newVersion = ($assigned.Body | ConvertFrom-Json).assignmentVersion
     $giveAway = (Invoke-Api "POST" "/conversations/$given/assignment" "{""staffId"":$leaderId,""version"":$newVersion}" $agent).Code
     $history = ((Invoke-Api "GET" "/conversations/$given/assignment").Body | ConvertFrom-Json).history
     $last = $history | Select-Object -First 1
     $leaderSees = @(((Invoke-Api "GET" "/conversations?channels=$Channel" $null $leader).Body | ConvertFrom-Json).items).Count
-    Write-Host "agent saw $(@($before.items).Count) before (open=$openBefore), $(@($after.items).Count) after: $(@($after.items).id -join ','); mine=$(@($mine.items).Count); open given=$openGiven, other=$openOther"
+    Write-Host "agent saw $(@($before.items).Count) before (open=$openBefore), $(@($after.items).Count) after: $(@($after.items).id -join ','); mine=$(@($mine.items).Count); open given=$openGiven, other=$openOther, other as $encoded=$openEncoded, as %63onversations=$openRoute, notes=$openNotes"
     Write-Host "assigned=$($assigned.Code), stale=$($stale.Code) $($stale.Body.Substring(0, [Math]::Min(80, $stale.Body.Length))), agent gives away=$giveAway, leader sees $leaderSees"
     Write-Host "last event: $($last | ConvertTo-Json -Compress)"
     $seesOwn = @($before.items).Count -eq 0 -and $openBefore -eq "404" -and @($after.items).Count -eq 1 -and @($after.items)[0].id -eq $given -and
-        @($mine.items).Count -eq 1 -and $openGiven -eq "200" -and $openOther -eq "404" -and $leaderSees -gt 1
+        @($mine.items).Count -eq 1 -and $openGiven -eq "200" -and $openOther -eq "404" -and $openEncoded -eq "404" -and $openRoute -eq "404" -and $openNotes -eq "404" -and $leaderSees -gt 1
     $assignOk = $assigned.Code -eq "200" -and $stale.Code -eq "409" -and $stale.Body -match '"stale"' -and $giveAway -eq "403" -and
         $last.toStaff -eq "Tester $agentName" -and $last.byStaff -eq "Tester $leaderName" -and $last.reason -eq "manual"
 
@@ -117,6 +140,28 @@ try {
     Write-Host "start=$start presence=$alive -> online=$($p1.online) receiving=$($p1.receiving); stop=$stop -> receiving=$($p2.receiving); me: enabled=$($me.enabled) mode=$($me.mode) canAssign=$($me.canAssign)"
     $presenceOk = $start -eq "204" -and $alive -eq "204" -and $p1.online -and $p1.receiving -and $stop -eq "204" -and -not $p2.receiving -and
         $me.enabled -and $me.mode -eq "manual" -and -not $me.canAssign
+
+    Write-Step "F: the leader loses the page: its conversations are not there for them, even to split"
+    $otherPage = Invoke-Psql "SELECT channel_id FROM pages WHERE channel_id <> '$Channel' ORDER BY channel_id LIMIT 1"
+    if (-not $otherPage) { throw "a second page is needed" }
+    $null = Invoke-Psql "UPDATE staff SET all_pages = false WHERE id = $leaderId; INSERT INTO staff_page_access (staff_id, channel_id) VALUES ($leaderId, '$otherPage')"
+    # "Chia hàng loạt" needs conversation.assign: in a group of this run, so that it is the page that refuses.
+    $null = Invoke-Api "POST" "/permission-groups" "{""name"":""$run-assign""}"
+    $groupId = Invoke-Psql "SELECT id FROM permission_groups WHERE name = '$run-assign'"
+    $null = Invoke-Api "PUT" "/permission-groups/$groupId/rights/conversation.assign" '{"granted":true}'
+    $null = Invoke-Api "PUT" "/staff/$leaderName" "{""groupId"":$groupId}"
+    # The session of a person is kept 5 s.
+    Start-Sleep -Seconds 6
+    $nowVersion = ((Invoke-Api "GET" "/conversations/$given/assignment").Body | ConvertFrom-Json).conversation.assignmentVersion
+    $offRead = (Invoke-Api "GET" "/conversations/$given/assignment" $null $leader).Code
+    $offAssign = (Invoke-Api "POST" "/conversations/$given/assignment" "{""staffId"":$leaderId,""version"":$nowVersion}" $leader).Code
+    $split = Invoke-Api "POST" "/assignment/split" "{""conversationIds"":[$given],""staffIds"":[$leaderId]}" $leader
+    if ($split.Code -ne "200") { throw "split answered $($split.Code) $($split.Body)" }
+    $offSplit = $split.Body | ConvertFrom-Json
+    $stillAgent = ((Invoke-Api "GET" "/conversations/$given/assignment").Body | ConvertFrom-Json).conversation.assigneeId
+    Write-Host "page $otherPage only: read=$offRead assign=$offAssign split=$(@($offSplit.items)[0] | ConvertTo-Json -Compress); still with $stillAgent"
+    $pageOk = $offRead -eq "404" -and $offAssign -eq "404" -and @($offSplit.items)[0].error -and -not @($offSplit.items)[0].conversation -and
+        $stillAgent -eq $agentId
 } finally {
     # The setups saved above replaced the configurations found, so their ids are gone: they go back as new ones
     # (as restoreAssignment of the e2e tests does), or the save is refused as "deleted by someone else".
@@ -129,7 +174,7 @@ try {
     $put = Invoke-Api "PUT" "/assignment" $back
     $restored = $put.Code
     Write-Host "setup put back: $restored $(if ($restored -ne '200') { $put.Body })"
-    $null = Invoke-Psql "UPDATE conversations SET assignee_id = NULL, team_id = NULL, assigned_at = NULL WHERE id IN ($given, $other); DELETE FROM assignment_events WHERE conversation_id IN ($given, $other); DELETE FROM staff WHERE username LIKE '$run-%'"
+    $null = Invoke-Psql "UPDATE conversations SET assignee_id = NULL, team_id = NULL, assigned_at = NULL WHERE id IN ($given, $other); DELETE FROM assignment_events WHERE conversation_id IN ($given, $other); DELETE FROM staff WHERE username LIKE '$run-%'; DELETE FROM permission_groups WHERE name LIKE '$run-%'"
 }
 
 $checks = [ordered]@{
@@ -138,6 +183,7 @@ $checks = [ordered]@{
     "C leader assigns; old version 409; history; agent cannot"     = $assignOk
     "D receiving and presence show in people"                      = $presenceOk
     "E the setup is put back"                                      = ($restored -eq "200")
+    "F a page not given: its conversations 404, cannot be split"   = $pageOk
 }
 $pass = $true
 foreach ($k in $checks.Keys) { Write-Host "$(if ($checks[$k]) { 'PASS' } else { 'FAIL' }) $k"; $pass = $pass -and $checks[$k] }

@@ -1,7 +1,8 @@
 //! `GET /ws?channels=a,b`. The socket is a hint, not the source of truth: clients reload over REST
 //! on (re)connect and `resync`, and upsert by `messageKey`.
 //! Signed in like any other route (ADR-027); the session is checked again while the socket is open,
-//! so a logout, a lock or a password change closes it within `RECHECK_EVERY`.
+//! so a logout, a lock or a password change closes it within `RECHECK_EVERY`, and so does a page of the socket
+//! taken away from the person (Phân quyền page); changed rights apply from then on.
 
 use std::time::Duration;
 
@@ -53,7 +54,7 @@ async fn ws(
         .cookie(auth::COOKIE)
         .map(|c| auth::token_hash(c.value()))
         .unwrap_or_default();
-    let staff = me.0;
+    let mut staff = me.0;
     let mut vis = match state.visibility(&staff).await {
         Ok(v) => v,
         Err(_) => {
@@ -125,8 +126,22 @@ async fn ws(
                 }
                 _ = recheck.tick() => {
                     // A database that does not answer now keeps the socket: REST still refuses a dead session.
-                    if let Ok(false) = auth::still_signed_in(&state, &token_hash).await {
-                        break "signed out";
+                    match auth::still_signed_in(&state, &token_hash).await {
+                        Ok(None) => break "signed out",
+                        // Phân quyền page changed: a page of this socket taken away closes it. The client opens a
+                        // new one, which is refused for that page (403), and the web app picks its pages again.
+                        Ok(Some(now)) if !still_allowed(&scope, &state.allowed_pages(&now)) => break "pages changed",
+                        Ok(Some(now)) => {
+                            // Rights (e.g. "Xem tất cả hội thoại") as they are now, for what it is sent.
+                            if now.rights != staff.rights {
+                                staff = now;
+                                state.forget_visibility();
+                                if let Ok(v) = state.visibility(&staff).await {
+                                    vis = v;
+                                }
+                            }
+                        }
+                        Err(_) => {}
                     }
                 }
             }
@@ -140,6 +155,11 @@ async fn ws(
     });
 
     Ok(response)
+}
+
+/// Every page of the socket is one the account may still work on.
+fn still_allowed(scope: &[String], allowed: &[String]) -> bool {
+    scope.iter().all(|c| allowed.contains(c))
 }
 
 /// Chia hội thoại: an event about a conversation goes to those who see it, and to the one who just lost it.

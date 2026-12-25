@@ -17,6 +17,10 @@
 #    himself (409); a deleted account cannot sign in.
 # L: Phân quyền: a new group has no rights; a right taken from a group refuses that work to its members within 5 s (403), and only that;
 #    staff.manage given to a group opens the staff page to its members; the director group cannot lose it.
+# M: such a member cannot reset, lock or delete a director, put anyone in the director group, nor give a right they
+#    do not have; nor add, move or reset an account of a group with a right they lack. An account of their own group
+#    they still manage. On one page only, they give no more pages to themselves or others, cannot act on an account
+#    working on every page, and an account they add gets their page.
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
 $run = New-RunId "t35"
@@ -275,6 +279,54 @@ Write-Host "staff.manage given=$staffGiven, member opens /staff=$memberStaff, ta
 Write-Host "group made with $rightsAtStart rights, member moved=$moved, notes given=$given, right taken=$taken, unknown right=$unknownRight, reply without the right=$replyNow, note with it=$notesNow"
 $rightsWork = $rightsAtStart -eq "0" -and $given -eq "204" -and $moved -eq "204" -and $taken -eq "204" -and $unknownRight -eq "400" -and $replyNow -eq "403" -and $notesNow -ne "403" -and $staffGiven -eq "204" -and $memberStaff -eq "200" -and $directorKeeps -eq "409"
 
+Write-Step "M staff.manage of another group reaches no more than it has: no director, no stronger group, no more pages"
+$directorGroup = Invoke-Psql "SELECT id FROM permission_groups WHERE kind = 'director' ORDER BY id LIMIT 1"
+# An account of the member's own group: within its rights. One of the default group (it can reply): beyond them.
+$plainUser = "$run-m"
+Add-Staff $plainUser
+$null = Send-Json "PUT" "/staff/$plainUser" "{""groupId"":$groupId}"
+$wideUser = "$run-r"
+Add-Staff $wideUser
+$null = Send-Json "PUT" "/staff/$wideUser" "{""groupId"":$groupId}"
+$strongUser = "$run-o"
+Add-Staff $strongUser
+$strongGroupName = "$run-strong"
+$null = Send-Json "POST" "/permission-groups" "{""name"":""$strongGroupName""}"
+$strongGroup = Invoke-Psql "SELECT id FROM permission_groups WHERE name = '$strongGroupName'"
+$null = Send-Json "PUT" "/permission-groups/$strongGroup/rights/conversation.reply" '{"granted":true}'
+$mPassword = Send-Json "PUT" "/staff/$TestUser/password" '{"password":"t35-taken-over-1"}' $member.Token
+$mLock = Send-Json "PUT" "/staff/$TestUser" '{"locked":true}' $member.Token
+$mPromote = Send-Json "PUT" "/staff/$plainUser" "{""groupId"":$directorGroup}" $member.Token
+$mAdd = Send-Json "POST" "/staff" "{""username"":""$run-n"",""displayName"":""N"",""password"":""$Password"",""groupId"":$directorGroup}" $member.Token
+$mDelete = Get-Code "/staff/$TestUser" $member.Token "DELETE"
+$mGrant = Send-Json "PUT" "/permission-groups/$groupId/rights/conversation.reply" '{"granted":true}' $member.Token
+$mStrongAdd = Send-Json "POST" "/staff" "{""username"":""$run-p"",""displayName"":""P"",""password"":""$Password"",""groupId"":$strongGroup}" $member.Token
+$mStrongMove = Send-Json "PUT" "/staff/$plainUser" "{""groupId"":$strongGroup}" $member.Token
+$mStrongPassword = Send-Json "PUT" "/staff/$strongUser/password" '{"password":"t35-taken-over-2"}' $member.Token
+$mPlain = Send-Json "PUT" "/staff/$plainUser/password" '{"password":"t35-plain-new-1"}' $member.Token
+# Had it worked, the tests after this one need the tester back as it was.
+if ($mPassword -eq "204") { $null = Invoke-StaffCli @("password", $TestUser) $TestPassword }
+if ($mLock -eq "204") { $null = Invoke-StaffCli @("unlock", $TestUser) }
+$testerStill = (Invoke-Login $TestUser $TestPassword -Direct).Status
+Write-Host "member on the director: password=$mPassword lock=$mLock delete=$mDelete; promote=$mPromote add director=$mAdd; grant a right not had=$mGrant"
+Write-Host "stronger group: add into it=$mStrongAdd move into it=$mStrongMove its member's password=$mStrongPassword; own group's account password=$mPlain; director signs in=$testerStill"
+$directorsSafe = $mPassword -eq "403" -and $mLock -eq "403" -and $mDelete -eq "403" -and $mPromote -eq "403" -and $mAdd -eq "403" -and
+    $mGrant -eq "403" -and $mStrongAdd -eq "403" -and $mStrongMove -eq "403" -and $mStrongPassword -eq "403" -and $mPlain -eq "204" -and $testerStill -eq 200
+
+# The member works on one page only: it gives no more, to itself or to others, and what it makes gets its page.
+$memberId = Invoke-Psql "SELECT id FROM staff WHERE username = '$rightsUser'"
+$plainId = Invoke-Psql "SELECT id FROM staff WHERE username = '$plainUser'"
+$null = Invoke-Psql "UPDATE staff SET all_pages = false WHERE id IN ($memberId, $plainId); INSERT INTO staff_page_access (staff_id, channel_id) VALUES ($memberId, 'oa-test-001'), ($plainId, 'oa-test-001') ON CONFLICT DO NOTHING"
+Start-Sleep -Seconds 6
+$pSelfAll = Send-Json "PUT" "/staff/$rightsUser" '{"pageAccess":{"all":true,"channels":[]}}' $member.Token
+$pOther = Send-Json "PUT" "/staff/$plainUser" '{"pageAccess":{"all":false,"channels":["oa-test-002"]}}' $member.Token
+$pSame = Send-Json "PUT" "/staff/$plainUser" '{"pageAccess":{"all":false,"channels":["oa-test-001"]}}' $member.Token
+$pWide = Send-Json "PUT" "/staff/$wideUser" '{"displayName":"R"}' $member.Token
+$pAdd = Send-Json "POST" "/staff" "{""username"":""$run-q"",""displayName"":""Q"",""password"":""$Password"",""groupId"":$groupId}" $member.Token
+$pNewPages = Invoke-Psql "SELECT s.all_pages::text || ':' || coalesce(string_agg(p.channel_id, ','), '') FROM staff s LEFT JOIN staff_page_access p ON p.staff_id = s.id WHERE s.username = '$run-q' GROUP BY s.all_pages"
+Write-Host "one page: itself every page=$pSelfAll, another page to an account=$pOther, its own page=$pSame, an account on every page=$pWide; added=$pAdd with $pNewPages"
+$pagesSafe = $pSelfAll -eq "403" -and $pOther -eq "403" -and $pSame -eq "204" -and $pWide -eq "403" -and $pAdd -eq "201" -and $pNewPages -eq "false:oa-test-001"
+
 $checks = [ordered]@{
     "A closed without the cookie; webhooks, health, logout open" = ($allClosed -and $stillOpen)
     "B same answer when wrong, HttpOnly cookie when right"   = ($sameAnswer -and $goodCookie)
@@ -288,6 +340,8 @@ $checks = [ordered]@{
     "J signing in again ends the old session; late logout clears the cookie" = $replaced
     "K staff page for directors only; login hours; delete" = $staffPage
     "L a right taken from a group is refused to its members" = $rightsWork
+    "M staff.manage of another group cannot take over a director or a stronger group" = $directorsSafe
+    "M staff.manage on some pages gives no more pages, to itself or others" = $pagesSafe
 }
 # The accounts of this run, so that they do not pile up on the staff page.
 $null = Invoke-Psql "DELETE FROM login_events WHERE username LIKE '$run-%'; DELETE FROM staff WHERE username LIKE '$run-%'; DELETE FROM permission_groups WHERE name LIKE '$run-%'"

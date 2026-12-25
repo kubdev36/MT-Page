@@ -221,9 +221,13 @@ export function useRealtime(onInbound: (message: MessageDto) => void) {
       ws.onclose = (e) => {
         if (closed) return;
         // 4401: the server ended a signed-out session. A refused upgrade only shows as 1006, so after two
-        // failures ask the API, which answers 401 (and goes to the login page) if that is the reason.
+        // failures ask the API, which answers 401 (and goes to the login page) if that is the reason, or 403 for a
+        // page taken away (the server closes the socket then): api reloads to pick the pages again.
         if (e.code === 4401) return toLogin();
-        if (attempt.current >= 1) void api.me().catch(() => {});
+        if (attempt.current >= 1) {
+          void api.me().catch(() => {});
+          void api.unreadCount().catch(() => {});
+        }
         attempt.current += 1;
         setStatus("reconnecting");
         const delay = Math.min(10_000, 500 * 2 ** Math.min(attempt.current, 5));

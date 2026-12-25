@@ -120,11 +120,14 @@ pub async fn guard(
     req: ServiceRequest,
     next: Next<impl MessageBody>,
 ) -> Result<ServiceResponse<EitherBody<impl MessageBody>>, Error> {
-    if !req.path().starts_with("/webhooks/") && !same_origin(req.request()) {
+    // The path the router matches: decoded, all but %2F, %25 and %2B. Read as sent (`req.path()`), `/%63onversations/1`
+    // would not look like a conversation here yet reach its handler, skipping every check below.
+    let path = req.match_info().as_str().to_owned();
+    if !path.starts_with("/webhooks/") && !same_origin(req.request()) {
         let refused = HttpResponse::Forbidden().json(serde_json::json!({ "error": "origin not allowed" }));
         return Ok(req.into_response(refused).map_into_right_body());
     }
-    if is_public(req.path()) {
+    if is_public(&path) {
         return Ok(next.call(req).await?.map_into_left_body());
     }
     let Some(hash) = req.cookie(COOKIE).map(|c| token_hash(c.value())) else {
@@ -167,7 +170,7 @@ pub async fn guard(
             }
         });
     }
-    match required_right(req.method().as_str(), req.path()) {
+    match required_right(req.method().as_str(), &path) {
         Need::SignedIn => {}
         Need::Right(right) if session.staff.can(right) => {}
         Need::Right(right) => {
@@ -182,7 +185,7 @@ pub async fn guard(
             tracing::error!(
                 stage = "auth.rights",
                 method = %req.method(),
-                path = req.path(),
+                path = %path,
                 "a write route has no rule in required_right; refused"
             );
             let refused = HttpResponse::Forbidden().json(serde_json::json!({
@@ -193,7 +196,12 @@ pub async fn guard(
         }
     }
     // Chia hội thoại: a conversation someone does not see is, for them, not there.
-    if let Some(about) = about_in_path(req.path()) {
+    if let Some(about) = about_in_path(&path) {
+        if about == About::Unreadable {
+            return Ok(req
+                .into_response(crate::conversations::not_found())
+                .map_into_right_body());
+        }
         match hidden(&state, &session.staff, about).await {
             Ok(false) => {}
             Ok(true) => {
@@ -282,15 +290,28 @@ enum About {
     Message(i64),
     /// A stored file: hidden with the conversation of its message or note.
     Media(String),
+    /// An id that is not plain digits once decoded, e.g. `1%2B` or `%2D`: no client of ours writes one; refused for
+    /// everyone rather than guessed at.
+    Unreadable,
 }
 
-/// `/conversations/{id}/...`, `/messages/{id}/...` or `/media/{id}`.
+/// `/conversations/{id}/...`, `/messages/{id}/...` or `/media/{id}`, in the path as the router reads it. What it
+/// leaves encoded (`%2F`, `%25`, `%2B`) is refused: an id is plain digits.
 fn about_in_path(path: &str) -> Option<About> {
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
-    let id = |s: &str| s.parse().ok().filter(|id: &i64| *id > 0);
+    // Only plain digits, with a minus for the provisional conversations (not yet stored, nothing to check).
+    let id = |s: &str, about: fn(i64) -> About| {
+        let digits = s.strip_prefix('-').unwrap_or(s);
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Some(About::Unreadable);
+        }
+        s.parse().ok().filter(|id: &i64| *id > 0).map(about)
+    };
     match parts.as_slice() {
-        ["conversations", s, _, ..] => id(s).map(About::Conversation),
-        ["messages", s, _, ..] => id(s).map(About::Message),
+        // Every route under these with a third part has the id second (`/conversations/search` has two parts).
+        ["conversations", s, _, ..] => id(s, About::Conversation),
+        ["messages", s, _, ..] => id(s, About::Message),
+        ["media", s] if s.contains('%') => Some(About::Unreadable),
         ["media", s] if !s.is_empty() => Some(About::Media(s.to_string())),
         _ => None,
     }
@@ -305,6 +326,7 @@ async fn hidden(state: &AppState, staff: &Staff, about: About) -> Result<bool, s
         About::Conversation(id) => database::assignment::owner(&state.pg, id).await?,
         About::Message(id) => database::assignment::message_owner(&state.pg, id).await?,
         About::Media(id) => database::assignment::media_owner(&state.pg, &id).await?,
+        About::Unreadable => return Ok(true),
     };
     Ok(match owner {
         Some((channel, assignee, team)) => !vis.sees(&channel, assignee, team),
@@ -313,9 +335,9 @@ async fn hidden(state: &AppState, staff: &Staff, about: About) -> Result<bool, s
     })
 }
 
-/// For a socket that stays open: is its session still valid? `Err` = cannot tell now.
-pub async fn still_signed_in(state: &AppState, hash: &[u8]) -> Result<bool, sqlx::Error> {
-    Ok(staff::session(&state.pg, hash).await?.is_some())
+/// For a socket that stays open: the account as it is now, `None` once its session has ended. `Err` = cannot tell now.
+pub async fn still_signed_in(state: &AppState, hash: &[u8]) -> Result<Option<Staff>, sqlx::Error> {
+    Ok(staff::session(&state.pg, hash).await?.map(|s| s.staff))
 }
 
 pub fn token_hash(token: &str) -> Vec<u8> {
@@ -804,12 +826,43 @@ mod tests {
         assert_eq!(about("/conversations/5/notes/9"), Some(About::Conversation(5)));
         assert_eq!(about("/messages/7/retry"), Some(About::Message(7)));
         assert_eq!(about("/conversations"), None);
-        assert_eq!(about("/conversations/abc/messages"), None);
         assert_eq!(about("/conversations/0/messages"), None);
+        // Provisional (not stored yet): nothing to check.
+        assert_eq!(about("/conversations/-3/messages"), None);
+        // Still encoded (the guard reads the decoded path, so only by a caller of this function): never guessed.
+        for unreadable in [
+            "/conversations/%31/messages",
+            "/conversations/1%30/notes",
+            "/conversations/+1/messages",
+            "/conversations/abc/messages",
+            "/conversations/-/messages",
+            "/messages/%37/retry",
+            "/media/%30ABC",
+        ] {
+            assert_eq!(about(unreadable), Some(About::Unreadable), "{unreadable}");
+        }
         assert_eq!(about("/conversations/unread-count"), None);
         assert_eq!(about("/media/01ABC"), Some(About::Media("01ABC".into())));
         assert_eq!(about("/media/"), None);
         assert_eq!(about("/quick-messages/media"), None);
+    }
+
+    #[test]
+    fn the_guard_reads_the_path_the_router_matches() {
+        use super::{About, about_in_path as about};
+        // Any part may be encoded, the name of the route too: the router decodes it before matching.
+        for (sent, read) in [
+            ("/%63onversations/%31/messages", "/conversations/1/messages"),
+            ("/m%65ssages/7/retry", "/messages/7/retry"),
+            ("/%6Dedia/01ABC", "/media/01ABC"),
+        ] {
+            let req = actix_web::test::TestRequest::with_uri(sent).to_srv_request();
+            assert_eq!(req.match_info().as_str(), read, "{sent}");
+            assert!(about(req.match_info().as_str()).is_some(), "{sent}");
+        }
+        // Left encoded by the router, so never a plain id.
+        let req = actix_web::test::TestRequest::with_uri("/conversations/1%2B/messages").to_srv_request();
+        assert_eq!(about(req.match_info().as_str()), Some(About::Unreadable));
     }
 
     #[test]

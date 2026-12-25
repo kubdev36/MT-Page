@@ -35,6 +35,12 @@ fn no_right(message: &str) -> HttpResponse {
     HttpResponse::Forbidden().json(serde_json::json!({ "error": "no right", "message": message }))
 }
 
+/// Phân quyền page: these routes load a conversation by id alone, so the page is checked here. A conversation of a
+/// page someone is not given is, for them, not there (404), as everywhere else.
+fn on_my_pages(state: &AppState, me: &Me, channel: &str) -> bool {
+    state.allowed_pages(&me.0).iter().any(|c| c == channel)
+}
+
 fn invalid(message: &str) -> HttpResponse {
     HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid", "message": message }))
 }
@@ -175,7 +181,10 @@ async fn power(state: &AppState, me: &Me, c: &ConversationDto) -> Result<Power, 
 async fn conversation(state: web::Data<AppState>, me: Me, path: web::Path<i64>) -> HttpResponse {
     let id = path.into_inner();
     let work = async {
-        let Some(c) = assignment::conversation(&state.pg, id).await? else {
+        let Some(c) = assignment::conversation(&state.pg, id)
+            .await?
+            .filter(|c| on_my_pages(&state, &me, &c.channel_id))
+        else {
             return Ok(None);
         };
         let power = match power(&state, &me, &c).await? {
@@ -227,8 +236,8 @@ async fn assign(
         return invalid("Chỉ chia cho một nhân viên hoặc một nhóm.");
     }
     let c = match assignment::conversation(&state.pg, id).await {
-        Ok(Some(c)) => c,
-        Ok(None) => return crate::conversations::not_found(),
+        Ok(Some(c)) if on_my_pages(&state, &me, &c.channel_id) => c,
+        Ok(_) => return crate::conversations::not_found(),
         Err(e) => return db_error("assignment.assign", e),
     };
     let reason = match power(&state, &me, &c).await {
@@ -295,7 +304,7 @@ async fn split(state: web::Data<AppState>, me: Me, body: web::Json<SplitInput>) 
     let mut hidden = Vec::new();
     for &id in &body.conversation_ids {
         match assignment::owner(&state.pg, id).await {
-            Ok(Some((ch, a, t))) if vis.sees(&ch, a, t) => ids.push(id),
+            Ok(Some((ch, a, t))) if vis.sees(&ch, a, t) && on_my_pages(&state, &me, &ch) => ids.push(id),
             Ok(_) => hidden.push(id),
             Err(e) => return db_error("assignment.split", e),
         }
