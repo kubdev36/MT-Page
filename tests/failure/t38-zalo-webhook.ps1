@@ -122,7 +122,7 @@ try {
     $lost = (Invoke-RestMethod "$PlatformUrl/admin/zalo/state").counters.webhooksLost
     Write-Host "stored=$strayStored events Zalo lost=$lost"
     Write-Step "H. identical text from outside is retained for review, not mistaken for an echo"
-    Invoke-Psql "UPDATE messages SET delivery_status = 'unknown', provider_message_id = NULL, provider_part_ids = '{}', delivery_dismissed = false WHERE external_message_id = 'out-$run-c'" | Out-Null
+    Invoke-Psql "UPDATE messages SET delivery_status = 'unknown', unsure_sent_at = now(), provider_message_id = NULL, provider_part_ids = '{}', delivery_dismissed = false WHERE external_message_id = 'out-$run-c'" | Out-Null
     $ambiguous = From-Customer @{ text = "Da con a $run"; adminId = "admin-1" }
     $reviewed = Wait-For { (Count "SELECT count(*) FROM shop_message_review WHERE channel_id = '$oa' AND external_message_id = '$($ambiguous.messageId)' AND resolved_at IS NULL") -eq 1 } 20
     Send-Again $ambiguous.messageId
