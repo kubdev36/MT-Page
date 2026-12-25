@@ -44,6 +44,42 @@ services:
       timeout: 3s
       retries: 30
 
+  # The test stack (scripts/test-stack.ps1): a PostgreSQL and a Redis of its own, so the tests never touch the data
+  # or the settings of the main stack, and T04 / T14 stop these instead. Not started by `docker compose up`; the
+  # database is made again from scratch by every `test-stack.ps1 start`.
+  postgres-test:
+    profiles: [test]
+    image: postgres:16-alpine
+    container_name: mtmpage_test_pg
+    shm_size: 1g
+    environment:
+      POSTGRES_USER: poc
+      POSTGRES_PASSWORD: poc
+      POSTGRES_DB: mtmpage_stack
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "track_commit_timestamp=on"]
+    ports:
+      - "127.0.0.1:55433:5432"
+    volumes:
+      - pg_test_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U poc -d mtmpage_stack"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis-test:
+    profiles: [test]
+    image: redis:7-alpine
+    container_name: mtmpage_test_redis
+    command: ["redis-server", "--appendonly", "no", "--save", "", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:56380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   # MinIO for images and files (ADR-029), used with MEDIA_STORE=s3. MinIO itself no longer publishes images on
   # Docker Hub; Chainguard builds them from MinIO's source and updates them often. Production uses its own MinIO
   # or another S3-compatible bucket (AWS S3, R2, a Vietnamese cloud) with its own keys.
@@ -86,4 +122,5 @@ services:
 
 volumes:
   pg_data:
+  pg_test_data:
   minio_data:

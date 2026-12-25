@@ -23,6 +23,8 @@ const SECURITY_HEADERS = [
 ];
 
 const nextConfig: NextConfig = {
+  // The test stack (scripts/test-stack.ps1) runs a second web app next to the usual one: it builds elsewhere.
+  distDir: process.env.MTM_NEXT_DIR ?? ".next",
   poweredByHeader: false,
   // `next build` also writes .next/standalone: a server.js with only the files it needs, for the Docker image
   // (apps/web/Dockerfile). Traced from the root of the monorepo, where pnpm keeps the packages.

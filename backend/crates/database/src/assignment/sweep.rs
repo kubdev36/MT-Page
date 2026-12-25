@@ -32,6 +32,38 @@ pub async fn sweep(pool: &PgPool) -> Result<usize, sqlx::Error> {
 
 /// One configuration, with these settings. Skipped (0) while another worker is on it.
 pub async fn sweep_config(pool: &PgPool, s: &AssignmentSettings, config_id: i64) -> Result<usize, sqlx::Error> {
+    // Before any split: what someone holds on a page that was taken away from them goes back to the waiting list
+    // (of its team, if any), whatever the mode, so that a customer does not wait on someone who cannot open it.
+    // Each step in a transaction of its own: it locks its conversations in one go and in the order the ingest
+    // locks them (`lock_in_order`); two steps in one transaction would lock a second set after the first.
+    let Some((mut tx, c)) = begin_config(pool, config_id).await? else {
+        return Ok(0);
+    };
+    let released = release_off_page(&mut tx, config_id, &c.channels).await?;
+    tx.commit().await?;
+    let Some((mut tx, c)) = begin_config(pool, config_id).await? else {
+        return Ok(released);
+    };
+    let split = match c.mode.as_str() {
+        "staff" => staff_split(&mut tx, &Rules::staff(s), config_id, &c.channels).await?,
+        "shift" => staff_split(&mut tx, &Rules::shift(s), config_id, &c.channels).await?,
+        "team" => team_split(&mut tx, config_id, &c.channels).await?,
+        _ => manual_return(&mut tx, s, config_id, &c.channels).await?,
+    };
+    tx.commit().await?;
+    Ok(released + split)
+}
+
+struct ConfigRow {
+    mode: String,
+    channels: Vec<String>,
+}
+
+/// A transaction holding the lock of the configuration, with it. `None`: another worker is on it, or it is gone.
+async fn begin_config(
+    pool: &PgPool,
+    config_id: i64,
+) -> Result<Option<(Transaction<'static, Postgres>, ConfigRow)>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let locked = sqlx::query_scalar!(
         r#"SELECT pg_try_advisory_xact_lock($1, $2::int8::int4) AS "ok!""#,
@@ -41,26 +73,39 @@ pub async fn sweep_config(pool: &PgPool, s: &AssignmentSettings, config_id: i64)
     .fetch_one(&mut *tx)
     .await?;
     if !locked {
-        return Ok(0);
+        return Ok(None);
     }
     let Some(c) = sqlx::query!("SELECT mode, channels FROM assignment_configs WHERE id = $1", config_id)
         .fetch_optional(&mut *tx)
         .await?
     else {
-        return Ok(0);
+        return Ok(None);
     };
-    // Before any split: what someone holds on a page that was taken away from them goes back to the waiting list
-    // (of its team, if any), whatever the mode, so that a customer does not wait on someone who cannot open it.
-    let released = release_off_page(&mut tx, config_id, &c.channels).await?;
-    let changed = released
-        + match c.mode.as_str() {
-            "staff" => staff_split(&mut tx, &Rules::staff(s), config_id, &c.channels).await?,
-            "shift" => staff_split(&mut tx, &Rules::shift(s), config_id, &c.channels).await?,
-            "team" => team_split(&mut tx, config_id, &c.channels).await?,
-            _ => manual_return(&mut tx, s, config_id, &c.channels).await?,
-        };
-    tx.commit().await?;
-    Ok(changed)
+    Ok(Some((
+        tx,
+        ConfigRow {
+            mode: c.mode,
+            channels: c.channels,
+        },
+    )))
+}
+
+/// Locks these conversations at once, in the order the ingest of messages locks them: the page, then the
+/// platform's id of the conversation, compared byte by byte (a sorted map in `ingest_batch`; `COLLATE "C"` here).
+/// One by one in the order of the split (oldest message first) the two could each hold a row the other waits for:
+/// a deadlock, which costs the ingest one of its job's attempts.
+async fn lock_in_order(tx: &mut Transaction<'_, Postgres>, ids: &[i64]) -> Result<(), sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        r#"SELECT id FROM conversations WHERE id = ANY($1)
+           ORDER BY channel_id COLLATE "C", external_conversation_id COLLATE "C" FOR UPDATE"#,
+    )
+    .bind(ids)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Conversations of `channels` where a customer waits on someone who may no longer work on that page (Phân quyền
@@ -83,6 +128,7 @@ async fn release_off_page(
     .fetch_all(&mut **tx)
     .await?;
     let mut changed = 0;
+    lock_in_order(tx, &stuck.iter().map(|w| w.id).collect::<Vec<_>>()).await?;
     for w in stuck {
         if let Applied::Done(_) = apply(tx, w.id, w.version, None, w.team_id, None, "page", Some(config_id)).await? {
             changed += 1;
@@ -360,6 +406,7 @@ async fn staff_split(
     .await?;
 
     let mut changed = 0;
+    lock_in_order(tx, &waiting.iter().map(|w| w.id).collect::<Vec<_>>()).await?;
     for w in waiting {
         // Only to those who may work on its page.
         let on_page = |id: i64| works_on(&pages, id, &w.channel_id);
@@ -431,6 +478,7 @@ async fn team_split(
     .fetch_all(&mut **tx)
     .await?;
     let mut changed = 0;
+    lock_in_order(tx, &waiting.iter().map(|w| w.id).collect::<Vec<_>>()).await?;
     for w in waiting {
         let (to, reason) = match w.previous.filter(|p| open.contains(p)) {
             Some(p) => (Some(p), "returning"),
@@ -471,6 +519,7 @@ async fn manual_return(
     .fetch_all(&mut **tx)
     .await?;
     let mut changed = 0;
+    lock_in_order(tx, &late.iter().map(|w| w.id).collect::<Vec<_>>()).await?;
     for w in late {
         if let Applied::Done(_) = apply(tx, w.id, w.version, None, None, None, "return", Some(config_id)).await? {
             changed += 1;

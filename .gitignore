@@ -5,8 +5,10 @@ spikes/*/logs/
 backend/logs/
 backend/media/
 backend/media-demo/
+backend/media-stack/
 
 .next/
+.next-test/
 backend/runs/
 next-env.d.ts
 *.tsbuildinfo

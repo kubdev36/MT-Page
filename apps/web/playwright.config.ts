@@ -8,6 +8,8 @@ import { defineConfig, devices } from "@playwright/test";
 
 const web = process.env.MTM_WEB ?? "http://localhost:3000";
 const built = process.env.MTM_WEB_SERVER === "start";
+// The port of MTM_WEB: the test stack (scripts/test-stack.ps1) serves its web app on 3100.
+const port = new URL(web).port || "3000";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -27,7 +29,7 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }],
   webServer: {
-    command: built ? "pnpm start" : "pnpm dev",
+    command: built ? `pnpm exec next start --port ${port}` : `pnpm exec next dev --port ${port}`,
     url: web,
     reuseExistingServer: true,
     timeout: 120_000,

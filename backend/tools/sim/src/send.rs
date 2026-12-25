@@ -44,7 +44,7 @@ pub struct SendArgs {
     #[arg(long, default_value_t = 0)]
     pub image_every: usize,
     /// Platform that serves the images.
-    #[arg(long, default_value = "http://127.0.0.1:3002")]
+    #[arg(long, env = "MTM_PLATFORM", default_value = "http://127.0.0.1:3002")]
     pub platform: String,
 }
 

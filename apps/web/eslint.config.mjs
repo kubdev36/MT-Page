@@ -8,6 +8,8 @@ export default defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next.
     ".next/**",
+    // The web app of the test stack (MTM_NEXT_DIR).
+    ".next-test/**",
     "out/**",
     "build/**",
     "next-env.d.ts",

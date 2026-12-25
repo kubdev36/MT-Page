@@ -1,6 +1,6 @@
 import { Bot, CreditCard, Image as ImageIcon, MapPin, MessageSquareText, Mic, Paperclip, Smile, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { useRef } from "react";
-import { FILE_EXTENSIONS, IMAGE_TYPES } from "@/lib/api";
+import { filesTaken, imagesTaken, type SendRules } from "@/lib/send-rules";
 import { cn } from "@/lib/utils";
 
 export type ComposerPanel = "stickers" | "stores" | "quick" | null;
@@ -13,11 +13,14 @@ export function ComposerToolbar({
   onPanel,
   disabled,
   onFiles,
+  rules,
 }: {
   panel: ComposerPanel;
   onPanel: (panel: ComposerPanel) => void;
   disabled: boolean;
   onFiles: (files: File[]) => void;
+  /** What the conversation's platform takes. */
+  rules: SendRules;
 }) {
   const imageInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -35,17 +38,17 @@ export function ComposerToolbar({
         >
           <MessageSquareText className="size-5" />
         </button>
-        <button onClick={() => imageInput.current?.click()} disabled={disabled} title="Gửi ảnh (hoặc dán ảnh vào ô nhập)" className={TOOL}>
+        <button onClick={() => imageInput.current?.click()} disabled={disabled} title={`Gửi ${imagesTaken(rules)}, hoặc dán ảnh vào ô nhập`} className={TOOL}>
           <ImageIcon className="size-5" />
         </button>
-        <button onClick={() => fileInput.current?.click()} disabled={disabled} title="Gửi file PDF, DOC, DOCX, CSV (tối đa 5 MB)" className={TOOL}>
+        <button onClick={() => fileInput.current?.click()} disabled={disabled} title={`Gửi ${filesTaken(rules)}`} className={TOOL}>
           <Paperclip className="size-5" />
         </button>
         <button
           data-panel-toggle
           onClick={() => toggle("stickers")}
-          disabled={disabled}
-          title="Gửi sticker"
+          disabled={disabled || !rules.stickers}
+          title={rules.stickers ? "Gửi sticker" : `${rules.name} không gửi được sticker Zalo`}
           className={cn(TOOL, panel === "stickers" && "text-[#0068ff]")}
         >
           <Smile className="size-5" />
@@ -64,8 +67,8 @@ export function ComposerToolbar({
         <OutOfScope icon={Mic} title="Ghi âm" />
       </div>
       {[
-        { ref: imageInput, accept: IMAGE_TYPES },
-        { ref: fileInput, accept: FILE_EXTENSIONS },
+        { ref: imageInput, accept: rules.imageTypes },
+        { ref: fileInput, accept: rules.fileExtensions },
       ].map(({ ref, accept }, i) => (
         <input
           key={i}

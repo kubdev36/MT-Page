@@ -55,7 +55,7 @@ export function MessageBubble({
     <div className="w-8 shrink-0">
       {last &&
         (inbound ? (
-          <Avatar id={conversation.externalCustomerId} size={32} badge={false} />
+          <Avatar id={conversation.externalCustomerId} size={32} />
         ) : (
           // Same picture as in the conversation list: who sent it.
           <StaffAvatar person={m.staffId != null ? people.byId.get(m.staffId) : undefined} id={m.staffId} size={32} hint="Người gửi" />

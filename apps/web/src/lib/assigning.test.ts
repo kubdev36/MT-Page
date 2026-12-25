@@ -2,7 +2,7 @@
 // how a member row changes.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AssignmentConfig, ConversationAssignment, Person } from "./api.ts";
+import type { AssignmentConfig, AssignmentStat, ConversationAssignment, Person } from "./api.ts";
 import {
   assignChoices,
   assignTarget,
@@ -13,6 +13,7 @@ import {
   takenPages,
   teamChoices,
   vietnamDay,
+  watchRows,
   withMember,
 } from "./assigning.ts";
 import { conv } from "./testing.ts";
@@ -159,4 +160,76 @@ test("names, percentages and days of the reports", () => {
   assert.equal(vietnamDay(0, lateUtc), "2026-12-19");
   assert.equal(vietnamDay(1, lateUtc), "2026-12-18");
   assert.equal(vietnamDay(29, lateUtc), "2026-11-20");
+});
+
+const stat = (id: number, name: string, over: Partial<AssignmentStat> = {}): AssignmentStat => ({
+  id,
+  name,
+  username: `nv${id}`,
+  assigned: 0,
+  newCustomers: 0,
+  fromOthers: 0,
+  handled: 0,
+  movedOffline: 0,
+  movedLate: 0,
+  movedManual: 0,
+  holding: 0,
+  processing: 0,
+  unhandled: 0,
+  ...over,
+});
+
+test("the tab lists the figures and everyone it can go to, the owner too, most given first", () => {
+  const s = state();
+  const rows = watchRows({
+    stats: {
+      from: "",
+      to: "",
+      newCustomers: 3,
+      oldCustomers: 5,
+      staff: [stat(2, "Trần Thị Bình", { assigned: 4 }), stat(1, "Nguyễn Văn An", { assigned: 9 }), stat(9, "Đã nghỉ", { assigned: 1 })],
+      teams: [],
+    },
+    teamMode: false,
+    people,
+    choices: assignChoices(people, s, ""),
+    teamChoices: [],
+    conversation: s.conversation,
+    query: "",
+    sort: "assigned",
+  });
+  assert.deepEqual(
+    rows.map((r) => [r.key, r.stat?.assigned ?? null, r.assignable, r.owner]),
+    [
+      ["1", 9, false, true],
+      ["2", 4, true, false],
+      ["9", 1, false, false],
+      ["4", null, true, false],
+    ],
+  );
+});
+
+test("the tab finds by name or username, sorts by name, and lists teams in team mode", () => {
+  const s = state({ conversation: conv(1, { assigneeId: null, teamId: 7 }) });
+  const base = { stats: undefined, people, choices: assignChoices(people, s, ""), conversation: s.conversation };
+  const staff = watchRows({ ...base, teamMode: false, teamChoices: [], query: "", sort: "name" });
+  assert.deepEqual(
+    staff.map((r) => r.name),
+    ["Nguyễn Văn An", "Phạm Thu Dung", "Trần Thị Bình"],
+  );
+  assert.deepEqual(
+    watchRows({ ...base, teamMode: false, teamChoices: [], query: "nv4", sort: "name" }).map((r) => r.id),
+    [4],
+  );
+  const teams = watchRows({
+    ...base,
+    teamMode: true,
+    teamChoices: [{ id: 8, name: "CSKH VIP" }],
+    query: "",
+    sort: "holding",
+  });
+  assert.deepEqual(
+    teams.map((r) => [r.key, r.assignable]),
+    [["team:8", true]],
+  );
 });

@@ -1,4 +1,5 @@
-import { api, type AttachmentDto, FILE_EXTENSIONS, IMAGE_TYPES, MAX_ATTACHMENTS, MAX_FILE_BYTES, MAX_IMAGE_BYTES, mediaUrl } from "./api";
+import { api, type AttachmentDto, FILE_EXTENSIONS, IMAGE_TYPES, MAX_ATTACHMENTS, mediaUrl } from "./api";
+import { kindOf, refusedNotice, SERVER_RULES, type SendRules } from "./send-rules";
 
 /**
  * A picture or file to send or save. `file`: picked on this computer, `url` its object URL. `from`: of a quick message,
@@ -8,19 +9,16 @@ export type PickedFile = { type: "image" | "file"; name: string; size: number | 
 
 export const PICKABLE = [...IMAGE_TYPES, ...FILE_EXTENSIONS].join(",");
 
-/** `null` = not accepted. The API also checks the content. */
-function attachmentType(file: File): PickedFile["type"] | null {
-  if (IMAGE_TYPES.includes(file.type)) return file.size <= MAX_IMAGE_BYTES ? "image" : null;
-  const known = FILE_EXTENSIONS.some((e) => file.name.toLowerCase().endsWith(e));
-  return known && file.size > 0 && file.size <= MAX_FILE_BYTES ? "file" : null;
-}
-
 /** Images first, as the bubble shows them: the text then goes with the first one. */
 const imagesFirst = (all: PickedFile[]) => [...all.filter((f) => f.type === "image"), ...all.filter((f) => f.type === "file")];
 
-/** Adds those that can be used; `notice` tells why others are missing. */
-export function addPicked(picked: PickedFile[], files: File[]): { picked: PickedFile[]; notice: string | null } {
-  const typed = files.map((file) => ({ file, type: attachmentType(file) }));
+/** Adds those that can be used, by `rules` (a reply: its platform's); `notice` tells why others are missing. */
+export function addPicked(
+  picked: PickedFile[],
+  files: File[],
+  rules: SendRules = SERVER_RULES,
+): { picked: PickedFile[]; notice: string | null } {
+  const typed = files.map((file) => ({ file, type: kindOf(file, rules) }));
   const usable = typed.filter((f): f is { file: File; type: PickedFile["type"] } => f.type !== null);
   const added = usable.slice(0, MAX_ATTACHMENTS - picked.length);
   const all = [...picked, ...added.map(({ file, type }) => ({ file, type, name: file.name, size: file.size, url: URL.createObjectURL(file) }))];
@@ -28,7 +26,7 @@ export function addPicked(picked: PickedFile[], files: File[]): { picked: Picked
     picked: imagesFirst(all),
     notice:
       usable.length < files.length
-        ? "Chỉ nhận ảnh JPEG, PNG, GIF, WebP (tối đa 10 MB) và file PDF, DOC, DOCX, CSV (tối đa 5 MB)."
+        ? refusedNotice(rules)
         : added.length < usable.length
           ? `Mỗi lần được tối đa ${MAX_ATTACHMENTS} ảnh và file.`
           : null,

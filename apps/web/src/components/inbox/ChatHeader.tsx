@@ -40,7 +40,7 @@ export function ChatHeader({ conversation }: { conversation: ConversationDto }) 
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-slate-300 bg-slate-100 px-3">
-      <Avatar id={conversation.externalCustomerId} size={40} badge={false} />
+      <Avatar id={conversation.externalCustomerId} size={40} />
       <div className="min-w-0 flex-1">
         {name === null ? (
           <div className="flex items-center gap-2">

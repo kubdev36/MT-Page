@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT channel_id, platform, credentials AS \"credentials!\" FROM pages\n           WHERE platform = $1 AND refresh_at <= now() AND source = 'connected' AND status <> 'disconnected'\n             AND credentials IS NOT NULL\n           ORDER BY refresh_at\n           LIMIT 1\n           FOR UPDATE SKIP LOCKED",
+  "query": "UPDATE pages p SET renewing_until = now() + make_interval(secs => $2)\n           FROM (SELECT channel_id FROM pages\n                 WHERE platform = $1 AND refresh_at <= now() AND source = 'connected' AND status <> 'disconnected'\n                   AND credentials IS NOT NULL AND (renewing_until IS NULL OR renewing_until <= now())\n                 ORDER BY refresh_at\n                 LIMIT 1\n                 FOR UPDATE SKIP LOCKED) due\n           WHERE p.channel_id = due.channel_id\n           RETURNING p.channel_id, p.platform, p.credentials AS \"credentials!\"",
   "describe": {
     "columns": [
       {
@@ -39,7 +39,8 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Text",
+        "Float8"
       ]
     },
     "nullable": [
@@ -48,5 +49,5 @@
       true
     ]
   },
-  "hash": "d777bcc383b30cd832e8373ccf73c30a9db45316e1224d7324cd204f59e75fe5"
+  "hash": "01706189a66ad08a4a31f0438553c508b23dd026fde5d7b6f71b75b04a1ecb2e"
 }

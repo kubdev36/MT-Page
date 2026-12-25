@@ -72,7 +72,7 @@ async fn ready(state: web::Data<AppState>) -> HttpResponse {
 
     let redis = ping_redis(&state.redis).await;
 
-    let checks = Checks {
+    let mut checks = Checks {
         postgres: Check::from(pg, true),
         queue_schema: Check::from(queue_schema, true),
         redis: Check::from(redis, false),
@@ -81,6 +81,17 @@ async fn ready(state: web::Data<AppState>) -> HttpResponse {
         .iter()
         .all(|c| c.ok || !c.required);
 
+    if !is_ready || !checks.redis.ok {
+        tracing::warn!(stage = "health", postgres = ?checks.postgres.error, queue_schema = ?checks.queue_schema.error,
+            redis = ?checks.redis.error, "not ready, or Redis down");
+    }
+    // Public (anyone reaches /api/health/ready): in production the errors, with host names and the like, stay in
+    // the log; only ok / not ok is answered.
+    if state.cfg.production {
+        for c in [&mut checks.postgres, &mut checks.queue_schema, &mut checks.redis] {
+            c.error = None;
+        }
+    }
     let report = ReadyReport {
         status: if is_ready { "ready" } else { "unready" },
         checks,
@@ -88,7 +99,6 @@ async fn ready(state: web::Data<AppState>) -> HttpResponse {
     if is_ready {
         HttpResponse::Ok().json(report)
     } else {
-        tracing::warn!(stage = "health", "not ready");
         HttpResponse::ServiceUnavailable().json(report)
     }
 }

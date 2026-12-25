@@ -97,6 +97,64 @@ pub async fn set_insert_notify(pool: &PgPool, enabled: bool) -> Result<bool> {
     Ok(true)
 }
 
+/// A job of the DLQ: failed on every attempt it had.
+#[derive(Debug, serde::Serialize)]
+pub struct FailedJob {
+    pub id: String,
+    pub job_type: String,
+    pub attempts: i32,
+    pub run_at: chrono::DateTime<chrono::Utc>,
+    /// apalis' record of the last attempt (its error), as JSON.
+    pub last_result: Option<serde_json::Value>,
+}
+
+/// The DLQ, oldest first. Its message is not stored, and a platform sending it again is a duplicate of the job, so
+/// only [`replay_failed`] gets it in.
+pub async fn failed_jobs(pool: &PgPool, limit: i64) -> Result<Vec<FailedJob>> {
+    let rows = sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            i32,
+            chrono::DateTime<chrono::Utc>,
+            Option<serde_json::Value>,
+        ),
+    >(
+        "SELECT id, job_type, attempts, run_at, last_result::jsonb FROM apalis.jobs
+         WHERE status = 'Failed' AND attempts >= max_attempts ORDER BY run_at LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .context("cannot read the failed jobs")?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, job_type, attempts, run_at, last_result)| FailedJob {
+            id,
+            job_type,
+            attempts,
+            run_at,
+            last_result,
+        })
+        .collect())
+}
+
+/// Gives jobs of the DLQ (`id`, or all of them) `attempts` more attempts, from now. apalis takes a `Failed` job
+/// again while it has attempts left; the attempts already made stay on record. The number replayed.
+pub async fn replay_failed(pool: &PgPool, id: Option<&str>, attempts: i32) -> Result<u64> {
+    let done = sqlx::query(
+        "UPDATE apalis.jobs SET max_attempts = attempts + $2, run_at = now()
+         WHERE status = 'Failed' AND attempts >= max_attempts AND ($1::text IS NULL OR id = $1)",
+    )
+    .bind(id)
+    .bind(attempts.max(1))
+    .execute(pool)
+    .await
+    .context("cannot replay the failed jobs")?;
+    Ok(done.rows_affected())
+}
+
 /// Only one worker process cleans at a time.
 const CLEANUP_LOCK_KEY: i64 = 0x4D54_4D43_4C4E; // "MTMCLN"
 

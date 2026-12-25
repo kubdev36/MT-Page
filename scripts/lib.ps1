@@ -17,6 +17,8 @@ $Logs    = if ($env:MTM_LOGS) { $env:MTM_LOGS } else { Join-Path $Backend "logs"
 $ApiUrl  = if ($env:MTM_API) { $env:MTM_API } else { "http://127.0.0.1:3001" }
 $DbName  = if ($env:MTM_DB) { $env:MTM_DB } else { "mtmpage" }
 $Redis   = if ($env:MTM_REDIS) { $env:MTM_REDIS } else { "mtmpage_poc_redis" }
+# The PostgreSQL container: T04 stops it, Invoke-Psql runs psql in it.
+$Pg      = if ($env:MTM_PG) { $env:MTM_PG } else { "mtmpage_poc_pg" }
 $ApiExe    = Join-Path $Bin "mtm-api$Exe"
 $WorkerExe = Join-Path $Bin "mtm-worker$Exe"
 $SimExe    = Join-Path $Bin "mtm-sim$Exe"
@@ -184,7 +186,7 @@ function Invoke-Sim([string[]]$SimArgs) {
 function New-RunId([string]$Test) { "$Test-" + (Get-Date -Format "MMddHHmmss") }
 
 function Invoke-Psql([string]$Sql) {
-    docker exec mtmpage_poc_pg psql -U poc -d $DbName -tAc $Sql
+    docker exec $Pg psql -U poc -d $DbName -tAc $Sql
 }
 
 function Get-Median([double[]]$Values) {

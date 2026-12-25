@@ -49,6 +49,96 @@ fn invalid(message: &str) -> HttpResponse {
     HttpResponse::BadRequest().json(serde_json::json!({ "error": "invalid", "message": message }))
 }
 
+fn directors_only() -> HttpResponse {
+    HttpResponse::Forbidden().json(serde_json::json!({
+        "error": "director only",
+        "message": "Chỉ Giám đốc được thay đổi tài khoản Giám đốc hay đưa người vào nhóm Giám đốc.",
+    }))
+}
+
+fn wider_than_me(message: &str) -> HttpResponse {
+    HttpResponse::Forbidden().json(serde_json::json!({ "error": "wider than you", "message": message }))
+}
+
+/// staff.manage can be given to any group, and the director group has every right: someone of another group must
+/// not reach more than they have through an account they manage, by signing in as it. So someone who is not a
+/// director acts only on accounts and groups within their own rights and pages:
+/// - a director account, or the director group: refused (only a director changes, signs out or removes a director);
+/// - `target`, the account acted on: refused if its group has a right they lack, or it works on a page they do not;
+/// - `group`, the group it is put in: refused if it has a right they lack;
+/// - `pages`, the pages it is given: refused if they are more than theirs.
+async fn reach_guard(
+    state: &AppState,
+    me: &Me,
+    target: Option<&str>,
+    group: Option<i64>,
+    pages: Option<&(bool, Vec<String>)>,
+) -> Result<Option<HttpResponse>, sqlx::Error> {
+    if me.0.role == Role::Director {
+        return Ok(None);
+    }
+    let rights_beyond = "Bạn chỉ quản lý được tài khoản và nhóm quyền không có quyền nào vượt quá quyền của chính bạn.";
+    let pages_beyond = "Bạn chỉ quản lý được tài khoản làm trên những page mà chính bạn được làm.";
+    if let Some(username) = target {
+        if staff::credentials(&state.pg, username)
+            .await?
+            .is_some_and(|c| c.role == "director")
+        {
+            return Ok(Some(directors_only()));
+        }
+        let more_rights: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS (SELECT 1 FROM staff s JOIN permission_group_rights r ON r.group_id = s.group_id
+                              WHERE s.username = $1 AND NOT (r."right" = ANY($2)))"#,
+        )
+        .bind(username)
+        .bind(&me.0.rights)
+        .fetch_one(&state.pg)
+        .await?;
+        if more_rights {
+            return Ok(Some(wider_than_me(rights_beyond)));
+        }
+        if let Some(mine) = &me.0.pages {
+            let more_pages: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM staff s WHERE s.username = $1 AND (s.all_pages
+                                OR EXISTS (SELECT 1 FROM staff_page_access p
+                                           WHERE p.staff_id = s.id AND NOT (p.channel_id = ANY($2)))))",
+            )
+            .bind(username)
+            .bind(mine)
+            .fetch_one(&state.pg)
+            .await?;
+            if more_pages {
+                return Ok(Some(wider_than_me(pages_beyond)));
+            }
+        }
+    }
+    if let Some(id) = group {
+        let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM permission_groups WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pg)
+            .await?;
+        if kind.as_deref() == Some("director") {
+            return Ok(Some(directors_only()));
+        }
+        let more_rights: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS (SELECT 1 FROM permission_group_rights WHERE group_id = $1 AND NOT ("right" = ANY($2)))"#,
+        )
+        .bind(id)
+        .bind(&me.0.rights)
+        .fetch_one(&state.pg)
+        .await?;
+        if more_rights {
+            return Ok(Some(wider_than_me(rights_beyond)));
+        }
+    }
+    if let (Some(mine), Some((all, channels))) = (&me.0.pages, pages)
+        && (*all || channels.iter().any(|c| !mine.contains(c)))
+    {
+        return Ok(Some(wider_than_me(pages_beyond)));
+    }
+    Ok(None)
+}
+
 /// Phân quyền page as asked: every page, or the connected pages listed (once each, at least one).
 fn parse_page_access(p: &PageAccessDto, connected: &[String]) -> Result<(bool, Vec<String>), String> {
     if p.all {
@@ -159,6 +249,11 @@ async fn add(state: web::Data<AppState>, me: Me, body: web::Json<AddInput>) -> H
     let Ok(username) = clean_username(&input.username) else {
         return invalid("Tên đăng nhập cần 3 đến 50 ký tự: chữ thường không dấu, số, dấu chấm, gạch ngang, gạch dưới.");
     };
+    match reach_guard(&state, &me, None, Some(input.group_id), None).await {
+        Ok(None) => {}
+        Ok(Some(r)) => return r,
+        Err(e) => return db_error("staff.add", e),
+    }
     let name = match clean_name(&input.display_name) {
         Ok(v) => v,
         Err(r) => return *r,
@@ -169,6 +264,13 @@ async fn add(state: web::Data<AppState>, me: Me, body: web::Json<AddInput>) -> H
     };
     match staff::add(&state.pg, &username, &name, &hash, GroupRef::Id(input.group_id)).await {
         Ok(AddStaff::Added(id)) => {
+            // A new account works on every page; made by someone with only some, it gets theirs.
+            if me.0.role != Role::Director
+                && let Some(mine) = &me.0.pages
+                && let Err(e) = staff::set_pages(&state.pg, &username, false, mine).await
+            {
+                return db_error("staff.add", e);
+            }
             tracing::info!(
                 stage = "staff.add",
                 by = me.0.id,
@@ -238,6 +340,11 @@ async fn update(
             "message": "Không tự khóa hay tự đổi nhóm quyền của chính mình được.",
         }));
     }
+    match reach_guard(&state, &me, Some(&username), input.group_id, page_access.as_ref()).await {
+        Ok(None) => {}
+        Ok(Some(r)) => return r,
+        Err(e) => return db_error("staff.update", e),
+    }
     let pg = &state.pg;
     let done = async {
         if let Some(group_id) = input.group_id {
@@ -298,6 +405,11 @@ async fn reset_password(
     let Ok(username) = clean_username(&path.into_inner()) else {
         return no_account();
     };
+    match reach_guard(&state, &me, Some(&username), None, None).await {
+        Ok(None) => {}
+        Ok(Some(r)) => return r,
+        Err(e) => return db_error("staff.password", e),
+    }
     let hash = match hashed(body.into_inner().password).await {
         Ok(v) => v,
         Err(r) => return *r,
@@ -326,6 +438,11 @@ async fn remove(state: web::Data<AppState>, me: Me, path: web::Path<String>) -> 
             "conflict": "self",
             "message": "Không tự xóa tài khoản của chính mình được.",
         }));
+    }
+    match reach_guard(&state, &me, Some(&username), None, None).await {
+        Ok(None) => {}
+        Ok(Some(r)) => return r,
+        Err(e) => return db_error("staff.delete", e),
     }
     match staff::delete(&state.pg, &username).await {
         Ok(true) => {
@@ -504,6 +621,14 @@ async fn set_right(
         return invalid("Không có quyền này.");
     }
     let granted = body.granted;
+    // Nobody but a director gives a right they do not have themselves (to their own group, or to another they are
+    // then moved to).
+    if granted && me.0.role != Role::Director && !me.0.can(&key) {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "no right",
+            "message": "Bạn chỉ cấp được những quyền mà chính bạn đang có.",
+        }));
+    }
     match permission_groups::set_right(&state.pg, id, &key, granted).await {
         Ok(change) => {
             tracing::info!(stage = "groups.right", by = me.0.id, group_id = id, right = %key, granted, "right changed");

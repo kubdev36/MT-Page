@@ -1,5 +1,23 @@
 # Tests
 
+## Đợt kiểm tra độ tin cậy 25/12/2026
+
+Chạy trên stack riêng (cổng 3101, PostgreSQL 55433, Redis 56380):
+
+```powershell
+.\scripts\test-stack.ps1 start
+.\scripts\test-stack.ps1 integration
+.\scripts\test-stack.ps1 e2e
+.\scripts\test-stack.ps1 run all
+.\scripts\test-stack.ps1 bench -Rate 50 -Duration 5m -Agents 100 -Ws 20
+```
+
+Integration dùng database `mtmpage_review_test`, Redis test DB 15; bài S3 dùng bucket test riêng `mtm-test` của MinIO local (cần `docker compose up -d s3 s3-bucket`). Không chạy integration hay browser tests đồng thời với bộ sự cố vì bộ sự cố tắt PostgreSQL/Redis/API. Chờ build kết thúc trước khi đo tải.
+
+T38 bổ sung tin shop giống nội dung nhưng khác mã: giữ để đối soát, lưu một lần theo quyết định vận hành; sự kiện chờ quá 20 giây được giữ qua lần khởi động lại worker. T41 kiểm tra truy vấn số liệu vận hành, phát hiện API dừng và hết cảnh báo khi phục hồi. Xem `deploy/OPERATIONS.md`.
+
+Bài k6 nay gồm tìm kiếm mỗi 5 lượt và báo cáo nhân viên mỗi 20 lượt, bên cạnh nhận tin, đọc, gửi và WebSocket. Ngưỡng p95 lần lượt 500 ms và 1000 ms; tài khoản chạy tải cần quyền báo cáo (tester của helper là director). Kết quả chỉ áp dụng cho cấu hình và dữ liệu lúc chạy, không tự suy ra sức tải production.
+
 Các bài test của POC. Mọi script dùng bản build release và công cụ `mtm-sim`.
 
 ```powershell
@@ -43,6 +61,8 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 | `failure/` | T38 `t38-zalo-webhook.ps1` | Webhook Zalo (ADR-030), sự kiện do API kiểu Zalo của `mtm-sim` gửi, có chữ ký. (A) Chữ, ảnh, sticker, tin trả lời một tin khác, mỗi sự kiện Zalo gửi 2 lần: mỗi tin lưu 1 lần, tiếng Việt đúng, ảnh và sticker được lưu. (B) Sai chữ ký: 401, không lưu gì. (C) Trả lời từ MTMPage: tin Zalo gửi về không hiện lần hai. (D) Nhân viên gõ ở trang OA của Zalo: hiện 1 lần, không có người gửi, là tin cuối. (E) Đã xem. (F) Tên khách lấy từ Zalo; page ghi lúc nhận sự kiện. (G) OA chưa kết nối: trả lời rồi bỏ. Cuối bài page và API trở lại như cũ |
 | `failure/` | T39 `t39-token-renewal.ps1` | Gia hạn token Zalo của page kết nối (ADR-030), refresh token của bộ giả lập chỉ dùng được 1 lần như của Zalo. (A) Kết nối kèm refresh token: gia hạn ngay, biết lúc hết hạn (khoảng 25 giờ), mọi trả lời đi bằng token mới. (B) Zalo báo token hết hạn: tin "Gửi lỗi" ngay, page được gia hạn trong vài giây và về `active`, gửi lại thì khách nhận 1 lần. (C) Zalo từ chối refresh token: page `token_invalid` kèm lý do, không gia hạn nữa. Cuối bài page trở lại như cũ |
 | `failure/` | T40 `t40-messenger.ps1` | Page Facebook trên Messenger (ADR-030), sự kiện do bộ giả lập Messenger của `mtm-sim` gửi, ký như Meta. (A) Kết nối: token không phải của page bị từ chối, token của page thì page được đăng ký vào webhook; Meta kiểm webhook (`GET`) nhận đúng challenge, sai verify token thì 403. (B) Chữ (tiếng Việt, emoji), ảnh, sticker, tin trả lời một tin khác, mỗi sự kiện Meta gửi 2 lần: mỗi tin lưu 1 lần, ảnh và sticker được lưu. (C) Sai chữ ký: 401, không lưu gì. (D) Trả lời từ MTMPage: gửi 1 lần, tin quay về không hiện lần hai. (E) Nhân viên gõ ở hộp thư của Meta: hiện 1 lần, không có người gửi. (F) Đã xem đến thời điểm hiện tại: tin trả lời thành đã xem. (G) Tên khách lấy từ Messenger. (H) Mất phản hồi khi gửi: tìm thấy trong hội thoại, khách nhận 1 lần. (I) Khách nhắn đã 25 giờ: Meta từ chối, nhân viên đọc được lý do. (J) Meta không nhận token nữa: page `token_invalid`, kết nối lại bằng token mới thì gửi được. Cuối bài page bị xóa, webhook tắt |
+| `failure/` | T41 `t41-operations.ps1` | Số liệu vận hành (`mtm-api ops`): đọc được trên schema thật, thấy API dừng và báo hồi phục khi API chạy lại |
+| `failure/` | T42 `t42-dlq-replay.ps1` | Job hết lượt thử (DLQ): tin không được lưu dù webhook gửi lại; `mtm-api jobs failed` liệt kê job, `jobs replay ID` lưu tin đúng 1 lần, sau đó job không còn trong danh sách; `replay` không có id thì báo lỗi |
 | `load/` | `bench-stages.ps1 [-Rate 100] [-Repeat 1]` | Độ trễ từng chặng (enqueue, chờ hàng đợi, chờ gom lô, ghi DB, outbox, WebSocket) và tải PG theo nhóm (queue, nghiệp vụ, kiểm tra khóa ngoại, outbox) |
 | `load/` | `bench-batch-sweep.ps1` | Quét `FLUSH_INTERVAL_MS` (0 = thích ứng, 20, 50, 100, 200) và `BATCH_SIZE` (25 → 500) |
 | `load/` | `bench-ingest.ps1` | Phía nhận webhook (tắt worker): `notify` (cách cũ), `commit_delay`, `redis_wakeup` (mặc định hiện tại), `synchronous_commit=off` (chỉ tham chiếu), có lấy mẫu wait events của PG. Nên dọn `apalis.jobs` trước khi đo |
@@ -56,7 +76,29 @@ Khi `-Repeat` lớn hơn 1, bảng tổng kết lấy trung vị (median) của 
 
 Nền tảng giả (`mtm-sim platform`) còn có **API kiểu Zalo OA**, viết theo tài liệu của Zalo: gửi tin, tải ảnh và file lên, lịch sử, thông tin khách, token và sự kiện webhook có chữ ký. Khác với `/send`, phần này không chống trùng, báo lỗi bằng trường `error` trong HTTP 200, và chỉ gửi lại webhook khi không mở được kết nối. Điều khiển qua `POST /admin/zalo/message` (giả khách nhắn, kèm ảnh, sticker, tin được trả lời; có `adminId` là nhân viên gõ ở trang OA của Zalo), `POST /admin/zalo/replay` (Zalo gửi lại sự kiện của một tin), `POST /admin/zalo/receipt` (khách đã nhận, đã xem), `POST /admin/zalo/config` và `GET /admin/zalo/state`. Worker dùng API này cho các kênh có trong `ZALO_ACCESS_TOKENS` và cho page kết nối bằng `mtm-api page connect`.
 
-Chạy test trên một bộ riêng: đặt `MTM_BIN` (thư mục chứa file chạy riêng), `MTM_API`, `MTM_PLATFORM`, `MTM_DB`, `MTM_LOGS` cùng các biến của backend (`DATABASE_URL`, `REDIS_URL`, `API_BIND`, `PLATFORM_URL`). Các bài chỉ tắt API và worker chạy từ `MTM_BIN`, nên có `MTM_BIN` riêng thì bộ chính không bị ảnh hưởng.
+### Bộ test riêng (nên dùng khi đang làm việc trên bộ chính)
+
+Các bài test đổi cài đặt (chia hội thoại, nhãn...), tắt API và worker, tắt cả PostgreSQL (T04) lẫn Redis (T14). Chạy trên bộ chính thì dữ liệu và cài đặt đang dùng bị đụng tới. `scripts/test-stack.ps1` dựng một bộ riêng chạy song song:
+
+| | Bộ chính | Bộ test |
+|---|---|---|
+| PostgreSQL | `mtmpage_poc_pg` :55432, DB `mtmpage` | `mtmpage_test_pg` :55433, DB `mtmpage_stack`, làm lại mỗi lần `start` |
+| Redis | `mtmpage_poc_redis` :56379 | `mtmpage_test_redis` :56380 (pub/sub của Redis không tách theo db, nên phải là Redis khác) |
+| API, nền tảng giả, web | :3001, :3002, :3000 | :3101, :3102, :3100 |
+| File chạy | `backend/target/release` | `backend/target/stack/release` (build riêng, bộ chính đang chạy không khóa file) |
+| Log, media | `backend/logs`, `backend/media` | `backend/logs/stack`, `backend/media-stack` |
+
+```powershell
+.\scripts\test-stack.ps1 start                                   # build, DB mới, chạy API + worker + nền tảng giả
+.\scripts\test-stack.ps1 run tests\failure\t36-assignment.ps1    # một bài
+.\scripts\test-stack.ps1 run core                                # hoặc all: tests\run-all.ps1
+.\scripts\test-stack.ps1 e2e assignment.spec.ts                  # test trình duyệt, web chạy ở :3100
+.\scripts\test-stack.ps1 stop
+```
+
+Hai container của bộ test thuộc profile `test` của docker compose nên `docker compose up` thường không bật chúng. Test Rust (`cargo test`) đã dùng DB riêng `mtmpage_test` từ trước.
+
+Script đặt các biến mà `scripts/lib.ps1`, `apps/web/e2e` và backend đọc: `MTM_BIN`, `MTM_API`, `MTM_PLATFORM`, `MTM_DB`, `MTM_PG`, `MTM_REDIS`, `MTM_LOGS`, `MTM_WEB`, `MTM_NEXT_DIR` cùng `DATABASE_URL`, `REDIS_URL`, `API_BIND`, `PLATFORM_URL`... Các bài chỉ tắt API, worker chạy từ `MTM_BIN` và nền tảng giả trên cổng của `MTM_PLATFORM`, nên bộ chính không bị ảnh hưởng.
 
 Mỗi bài thoát với exit code 0 (PASS) hoặc 1 (FAIL). Log nằm ở `backend/logs/`, tập ID đã nhận 200 ở `backend/runs/<run>/accepted.txt`.
 

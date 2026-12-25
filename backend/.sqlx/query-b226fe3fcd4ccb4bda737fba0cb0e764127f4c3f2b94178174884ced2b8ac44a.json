@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE pages SET credentials = 'sealed-3' WHERE channel_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b226fe3fcd4ccb4bda737fba0cb0e764127f4c3f2b94178174884ced2b8ac44a"
+}

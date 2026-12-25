@@ -73,10 +73,11 @@ test("the leader gives a conversation to the agent, who then sees only that one"
   await openConversation(page, given.id);
   await page.getByRole("button", { name: "Chia hội thoại", exact: true }).click();
   await expect(page.getByText("Chưa được chia (đang ở danh sách chờ)")).toBeVisible();
-  await page.getByRole("radio", { name: new RegExp(AGENT.displayName) }).check();
-  await page.getByRole("button", { name: "Chia", exact: true }).click();
-  await expect(page.getByText("Đã chia hội thoại.")).toBeVisible();
-  await expect(page.getByText(`Cho ${AGENT.displayName}`)).toBeVisible();
+  await page.getByRole("listitem").filter({ hasText: AGENT.displayName }).getByTitle("Thao tác").click();
+  await page.getByRole("button", { name: "Chia hội thoại này cho người này" }).click();
+  await expect(page.getByText(`Đã chia hội thoại cho ${AGENT.displayName}.`)).toBeVisible();
+  await page.getByRole("button", { name: /^Lịch sử chia/ }).click();
+  await expect(page.getByText(`Cho ${AGENT.displayName}`, { exact: true })).toBeVisible();
 
   // "Lọc hội thoại được phân công": the agent's and the waiting ones together, then the agent's alone.
   const openFilter = async () => {

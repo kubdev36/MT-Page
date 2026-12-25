@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE pages SET refresh_at = $3, renewing_until = NULL WHERE channel_id = $1 AND credentials = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ac115cb3da6d54a1d354d7680c2fb5553cb489ac83493c505ec096fc71deea07"
+}

@@ -6,6 +6,8 @@ import { appendLine, finishEditing, insertText, MAX_REPLY_CHARS, planSend, quote
 import { draftOf, type Following, publishDrafts, saveDraft } from "@/lib/drafts";
 import { addPicked, fromServer, type PickedFile } from "@/lib/files";
 import { useMe } from "@/lib/me";
+import { pagePlatform } from "@/lib/pages";
+import { outOfRules, rulesOf } from "@/lib/send-rules";
 import { fillQuick, findQuick, type QuickSearchBy, useQuickGroups, useQuickMessages } from "@/lib/quick";
 import { sendReply } from "@/lib/replies";
 import { type ComposerPanel, ComposerToolbar } from "./ComposerToolbar";
@@ -55,6 +57,9 @@ export function Composer({
   // Not committed yet: no DB id to reply to.
   const provisional = conversation.id < 0;
   const empty = !text.trim() && picked.length === 0 && following.length === 0;
+  // What the conversation's platform takes: checked when files are picked, again when sending (a quick message's).
+  const platform = pagePlatform(conversation.channelId);
+  const rules = rulesOf(platform);
 
   // Quick messages: "/" then a shortcut typed in the input, or the panel of the toolbar.
   const [quickPage, setQuickPage] = useState(conversation.channelId);
@@ -110,12 +115,21 @@ export function Composer({
   }, [quoting]);
 
   const addFiles = (files: File[]) => {
-    const added = addPicked(picked, files);
+    const added = addPicked(picked, files, rules);
     setPicked(added.picked);
     setNotice(added.notice);
   };
   const send = () => {
     if (provisional) return;
+    const all = [...picked, ...following.flatMap((f) => f.files)];
+    const refused = outOfRules(
+      all.map((f) => ({ type: f.type, name: f.name, size: f.size, mime: f.file?.type })),
+      rules,
+    );
+    if (refused) {
+      setNotice(refused);
+      return;
+    }
     const plan = planSend({ text, picked, following, quoting, textFirst });
     if (plan === null) return;
     if ("error" in plan) {
@@ -167,6 +181,7 @@ export function Composer({
   // Goes out at once and alone; a text being typed stays.
   const sendSticker = (stickerId: string) => {
     closePanel();
+    if (!rules.stickers) return;
     void sendReply(qc, conversation, { stickerId });
     input.current?.focus();
   };
@@ -181,7 +196,7 @@ export function Composer({
 
   return (
     <div className="relative shrink-0 bg-white">
-      {panel === "stickers" && <StickerPicker onPick={sendSticker} onClose={closePanel} />}
+      {panel === "stickers" && rules.stickers && <StickerPicker onPick={sendSticker} onClose={closePanel} />}
       {panel === "stores" && <StorePicker onPick={insertStore} onClose={closePanel} />}
       {(showTyped || panel === "quick") && (
         <QuickPicker
@@ -250,10 +265,23 @@ export function Composer({
       {notice && <p className="px-3 pt-2 text-xs text-red-600">{notice}</p>}
       <div className="flex">
         <div className="flex min-w-0 flex-1 gap-3 px-3 py-2.5">
-          <span className="flex size-8 shrink-0 flex-col items-center justify-center rounded-full border-2 border-[#0068ff] leading-none font-bold text-[#0068ff]">
-            <span className="text-[10px]">OA</span>
-            <span className="text-[7px]">Zalo</span>
-          </span>
+          {platform === "facebook" ? (
+            <span
+              title="Trả lời qua Messenger"
+              className="flex size-8 shrink-0 flex-col items-center justify-center rounded-full border-2 border-[#0866ff] leading-none font-bold text-[#0866ff]"
+            >
+              <span className="text-[10px]">FB</span>
+              <span className="text-[7px]">Page</span>
+            </span>
+          ) : (
+            <span
+              title="Trả lời qua Zalo OA"
+              className="flex size-8 shrink-0 flex-col items-center justify-center rounded-full border-2 border-[#0068ff] leading-none font-bold text-[#0068ff]"
+            >
+              <span className="text-[10px]">OA</span>
+              <span className="text-[7px]">Zalo</span>
+            </span>
+          )}
           <textarea
             ref={input}
             value={text}
@@ -308,7 +336,7 @@ export function Composer({
         </button>
       </div>
 
-      <ComposerToolbar panel={panel} onPanel={setPanel} disabled={provisional} onFiles={addFiles} />
+      <ComposerToolbar panel={panel} onPanel={setPanel} disabled={provisional} onFiles={addFiles} rules={rules} />
     </div>
   );
 }

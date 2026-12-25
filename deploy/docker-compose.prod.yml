@@ -171,6 +171,20 @@ services:
       redis: { condition: service_healthy }
       minio-bucket: { condition: service_completed_successfully }
 
+  monitor:
+    <<: *backend
+    image: mtm-api:${TAG:-latest}
+    command: ["mtm-api", "ops", "watch"]
+    environment:
+      <<: *backend-env
+      OPS_API_URL: http://api:3001
+    # This process has no HTTP server; do not inherit the API image's health check.
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      api: { condition: service_healthy }
+
   web:
     image: mtm-web:${TAG:-latest}
     build:

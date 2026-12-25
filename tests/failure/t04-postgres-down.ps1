@@ -12,13 +12,13 @@ $sender = Start-Job -ArgumentList $SimExe, $Backend, $run, $Count, $Rate {
     & $sim send --run $run --count $count --rate $rate --conversations 20 2>&1
 }
 Start-Sleep $StopAfterSec
-docker stop -t 2 mtmpage_poc_pg | Out-Null
+docker stop -t 2 $Pg | Out-Null
 Start-Sleep 2
 $readyDown = & $Curl -s -o $NullOut -w "%{http_code}" "$ApiUrl/health/ready"
 Write-Host "PG stopped; /health/ready = $readyDown"
 Start-Sleep ($DownSec - 2)
-docker start mtmpage_poc_pg | Out-Null
-docker exec mtmpage_poc_pg sh -c "until pg_isready -U poc -q; do sleep 0.5; done"
+docker start $Pg | Out-Null
+docker exec $Pg sh -c "until pg_isready -U poc -q; do sleep 0.5; done"
 Write-Host "PG started"
 
 $send = Receive-Job $sender -Wait -AutoRemoveJob

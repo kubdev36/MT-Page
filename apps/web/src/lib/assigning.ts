@@ -2,7 +2,16 @@
 // pages a configuration may take, how a member row changes. Who sees which conversation is canSee in timeline.ts.
 // The unit tests run these in Node; the API checks all of it again.
 
-import type { AssignmentConfig, AssignmentMe, AssignmentMember, AssignMode, ConversationAssignment, Person } from "./api.ts";
+import type {
+  AssignmentConfig,
+  AssignmentMe,
+  AssignmentMember,
+  AssignMode,
+  AssignmentStat,
+  AssignmentStats,
+  ConversationAssignment,
+  Person,
+} from "./api.ts";
 import { fold } from "./search.ts";
 
 /** "Phạm Thị Huyền" for an id, or a placeholder for someone deleted. */
@@ -47,6 +56,68 @@ export function teamChoices(
   if (state.can !== "any" || mode !== "team") return [];
   const needle = fold(query.trim());
   return teams.filter((t) => t.id !== state.conversation.teamId && fold(t.name).includes(needle));
+}
+
+/** How the list of the tab "Chia hội thoại" is ordered: the most first, then by name. */
+export type WatchSort = "assigned" | "handled" | "holding" | "unhandled" | "name";
+
+/** One line of the tab "Chia hội thoại": a person (or a team), their figures of the range, what can be done with it. */
+export type WatchRow = {
+  /** As assignTarget takes it: a staff id, or "team:<id>". */
+  key: string;
+  team: boolean;
+  id: number;
+  name: string;
+  username: string | null;
+  /** `null`: not in the figures (not in a configuration, or the person may not see them). */
+  stat: AssignmentStat | null;
+  /** The conversation can be given to them. */
+  assignable: boolean;
+  /** They hold the conversation now. */
+  owner: boolean;
+};
+
+/**
+ * The lines of the tab: everyone of the figures (in "Chia theo nhóm", the teams), and everyone the conversation can
+ * go to, plus its owner; found by name or username, ordered by `sort`.
+ */
+export function watchRows(input: {
+  stats: AssignmentStats | undefined;
+  teamMode: boolean;
+  people: Person[];
+  choices: Person[];
+  teamChoices: { id: number; name: string }[];
+  conversation: { assigneeId?: number | null; teamId?: number | null };
+  query: string;
+  sort: WatchSort;
+}): WatchRow[] {
+  const { stats, teamMode, people, choices, teamChoices, conversation: c, query, sort } = input;
+  const rows = new Map<number, WatchRow>();
+  const add = (id: number, name: string, username: string | null, stat: AssignmentStat | null) => {
+    if (rows.has(id)) return;
+    rows.set(id, {
+      key: teamMode ? `team:${id}` : String(id),
+      team: teamMode,
+      id,
+      name,
+      username,
+      stat,
+      assignable: teamMode ? teamChoices.some((t) => t.id === id) : choices.some((p) => p.id === id),
+      owner: teamMode ? c.assigneeId == null && c.teamId === id : c.assigneeId === id,
+    });
+  };
+  for (const s of (teamMode ? stats?.teams : stats?.staff) ?? []) add(s.id, s.name, s.username, s);
+  if (teamMode) {
+    for (const t of teamChoices) add(t.id, t.name, null, null);
+  } else {
+    const owner = people.find((p) => p.id === c.assigneeId);
+    for (const p of owner ? [owner, ...choices] : choices) add(p.id, p.displayName, p.username, null);
+  }
+  const needle = fold(query.trim());
+  const found = [...rows.values()].filter((r) => fold(`${r.name} ${r.username ?? ""}`).includes(needle));
+  const byName = (a: WatchRow, b: WatchRow) => a.name.localeCompare(b.name, "vi");
+  if (sort === "name") return found.sort(byName);
+  return found.sort((a, b) => (b.stat?.[sort] ?? 0) - (a.stat?.[sort] ?? 0) || byName(a, b));
 }
 
 /** The choice of the assignment tab as the API takes it: "none" (back to waiting), "team:<id>", or a staff id. */

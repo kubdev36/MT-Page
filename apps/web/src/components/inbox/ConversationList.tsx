@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { api, type ConversationDto, convKey, customerLabel, type Person, type SearchHit } from "@/lib/api";
 import { useDrafts } from "@/lib/drafts";
+import { pagePlatform } from "@/lib/pages";
 import { excerpt, fold } from "@/lib/search";
 import { LABEL_MATCHES, type LabelFilter, type LabelMatch, useLabels, withLabels } from "@/lib/labels";
 import { LabelChip } from "../LabelChip";
@@ -237,7 +238,7 @@ export function ConversationList({
               )}
             >
               <div className="flex shrink-0 flex-col items-center gap-1.5">
-                <Avatar id={c.externalCustomerId} size={50} />
+                <Avatar id={c.externalCustomerId} size={50} platform={pagePlatform(c.channelId)} />
                 {assignment?.enabled && (
                   <Owner c={c} me={assignment.staffId} person={c.assigneeId != null ? people.byId.get(c.assigneeId) : undefined} team={c.teamId != null ? teamName(c.teamId) : null} waiting={assignment.canAssign} />
                 )}

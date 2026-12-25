@@ -116,7 +116,16 @@ async fn run(
         if items.len() >= limits.size {
             reason = "size";
         }
-        flush(&pool, items, opened.elapsed(), reason, bytes, &pending).await;
+        // A panic in one flush must not end this task: every later job would fail at once ("batch flusher is not
+        // running") and use up its attempts in milliseconds. The jobs of that batch lose their answer and are
+        // tried again.
+        let flushed = std::panic::AssertUnwindSafe(flush(&pool, items, opened.elapsed(), reason, bytes, &pending));
+        if futures::FutureExt::catch_unwind(flushed).await.is_err() {
+            tracing::error!(
+                stage = "batch.panicked",
+                "a batch panicked; its jobs are retried, the flusher goes on"
+            );
+        }
         outbox_notify.notify_one();
     }
 }

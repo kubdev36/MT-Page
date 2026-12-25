@@ -1,13 +1,28 @@
+"use client";
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Hourglass, Search, UserRound, Users } from "lucide-react";
+import {
+  ArrowDownWideNarrow,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  EllipsisVertical,
+  Hourglass,
+  ListFilter,
+  Search,
+  UserRound,
+  UserRoundCheck,
+  Users,
+} from "lucide-react";
 import { useState } from "react";
 import { api, type AssignmentEvent, type ConversationDto, HttpError } from "@/lib/api";
-import { personName, useAssignmentMe, usePeople } from "@/lib/assignment";
-import { assignChoices, assignTarget, teamChoices as teamsFor } from "@/lib/assigning";
+import { personName, STAT_RANGES, useAssignmentMe, usePeople } from "@/lib/assignment";
+import { assignChoices, assignTarget, percent, teamChoices as teamsFor, type WatchRow, type WatchSort, watchRows } from "@/lib/assigning";
 import { avatarColor, initials } from "@/lib/format";
+import { workPages } from "@/lib/pages";
 import { qk } from "@/lib/realtime";
 import { cn } from "@/lib/utils";
-import { StaffWatch } from "./StaffWatch";
+import { Menu, MenuItem } from "../settings/Menu";
 
 const REASONS: Record<AssignmentEvent["reason"], string> = {
   auto: "Tự động chia theo tỉ lệ",
@@ -19,6 +34,17 @@ const REASONS: Record<AssignmentEvent["reason"], string> = {
   transfer: "Nhân viên tự chuyển",
 };
 
+const SORTS: { key: WatchSort; label: string }[] = [
+  { key: "assigned", label: "Được chia nhiều nhất" },
+  { key: "handled", label: "Đã xử lý nhiều nhất" },
+  { key: "holding", label: "Đang phụ trách nhiều nhất" },
+  { key: "unhandled", label: "Chưa đọc nhiều nhất" },
+  { key: "name", label: "Tên A → Z" },
+];
+
+/** Like Vpage, the figures come again every 10 s. */
+const REFRESH_MS = 10_000;
+
 function stamp(iso: string) {
   const d = new Date(iso);
   const two = (n: number) => String(n).padStart(2, "0");
@@ -26,8 +52,9 @@ function stamp(iso: string) {
 }
 
 /**
- * Tab "Chia hội thoại" of the right column: who has the conversation, give it to someone, and its history; then,
- * for leaders, Theo dõi nhân viên.
+ * Tab "Chia hội thoại" of the right column, as Vpage has it: the people (or teams) with their figures of the range,
+ * handled / held / given; the menu of a line gives them the conversation or shows what they hold. Above, who holds
+ * it; below, its history.
  */
 export function AssignmentTab({ conversation: c, onAssignee }: { conversation: ConversationDto; onAssignee?: (filter: string) => void }) {
   const qc = useQueryClient();
@@ -38,8 +65,19 @@ export function AssignmentTab({ conversation: c, onAssignee }: { conversation: C
     queryFn: () => api.conversationAssignment(c.id),
     enabled: c.id > 0,
   });
+  const [range, setRange] = useState<(typeof STAT_RANGES)[number]["key"]>("today");
+  const [sort, setSort] = useState<WatchSort>("assigned");
+  const r = STAT_RANGES.find((x) => x.key === range) ?? STAT_RANGES[0];
+  const [from, to] = [r.from(), r.to()];
+  const stats = useQuery({
+    queryKey: qk.assignmentStats(from, to),
+    queryFn: () => api.assignmentStats(from, to, workPages()),
+    enabled: !!me?.seesStats,
+    refetchInterval: REFRESH_MS,
+  });
   const [q, setQ] = useState("");
-  const [picked, setPicked] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -49,20 +87,31 @@ export function AssignmentTab({ conversation: c, onAssignee }: { conversation: C
 
   const { conversation: now, can, history } = state.data;
   const teams = me?.teams ?? [];
+  const teamMode = me?.mode === "team";
   const teamName = (id: number) => teams.find((t) => t.id === id)?.name ?? `Nhóm #${id}`;
   const owner = now.assigneeId != null ? people.byId.get(now.assigneeId) : undefined;
-  const choices = assignChoices(people.list, state.data, q);
-  const teamChoices = teamsFor(teams, state.data, me?.mode, q);
+  const seesStats = !!me?.seesStats;
+  const rows = watchRows({
+    stats: seesStats ? stats.data : undefined,
+    teamMode,
+    people: people.list,
+    choices: assignChoices(people.list, state.data, ""),
+    teamChoices: teamsFor(teams, state.data, me?.mode, ""),
+    conversation: now,
+    query: q,
+    sort,
+  });
+  const total = rows.reduce((t, x) => ({ assigned: t.assigned + (x.stat?.assigned ?? 0), handled: t.handled + (x.stat?.handled ?? 0) }), {
+    assigned: 0,
+    handled: 0,
+  });
 
-  const give = async () => {
-    if (!picked) return;
+  const give = async (target: string, name: string | null) => {
     setBusy(true);
     setMessage(null);
     try {
-      await api.assign(c.id, assignTarget(picked), now.assignmentVersion ?? 0);
-      setPicked(null);
-      setQ("");
-      setMessage({ ok: true, text: picked === "none" ? "Đã đưa về danh sách chờ." : "Đã chia hội thoại." });
+      await api.assign(c.id, assignTarget(target), now.assignmentVersion ?? 0);
+      setMessage({ ok: true, text: target === "none" ? "Đã đưa về danh sách chờ." : `Đã chia hội thoại cho ${name}.` });
     } catch (e) {
       setMessage({
         ok: false,
@@ -71,124 +120,318 @@ export function AssignmentTab({ conversation: c, onAssignee }: { conversation: C
     } finally {
       setBusy(false);
       qc.invalidateQueries({ queryKey: qk.assignment(c.id) });
+      qc.invalidateQueries({ queryKey: qk.assignmentStats(from, to) });
     }
   };
 
   return (
     <div className="text-sm">
-      <section className="border-b border-slate-200 p-4">
-        <h3 className="mb-3 font-semibold">Người phụ trách</h3>
+      <section className="flex items-center gap-2.5 border-b border-slate-200 px-4 py-3">
+        <span className="text-xs text-slate-500">Người phụ trách:</span>
         {owner || now.assigneeId != null ? (
-          <div className="flex items-center gap-3">
-            <span className={cn("relative flex size-10 items-center justify-center rounded-full text-sm font-semibold text-white", avatarColor(owner?.username ?? String(now.assigneeId)))}>
-              {initials(owner?.displayName ?? "?")}
-              <span className={cn("absolute right-0 bottom-0 size-3 rounded-full border-2 border-white", owner?.online ? "bg-emerald-500" : "bg-slate-300")} />
-            </span>
-            <div className="min-w-0">
-              <div className="truncate font-medium">
-                {personName(people.byId, now.assigneeId)}
-                {now.assigneeId === me?.staffId && <span className="ml-1.5 rounded bg-blue-100 px-1.5 text-xs text-blue-700">Bạn</span>}
-              </div>
-              <div className="text-xs text-slate-500">{owner?.online ? "Đang online" : "Không online"}</div>
-            </div>
-          </div>
+          <span className="flex min-w-0 items-center gap-1.5 font-medium">
+            <span className={cn("size-2 shrink-0 rounded-full", owner?.online ? "bg-emerald-500" : "bg-slate-300")} />
+            <span className="truncate">{personName(people.byId, now.assigneeId)}</span>
+            {now.assigneeId === me?.staffId && <span className="rounded bg-blue-100 px-1.5 text-xs text-blue-700">Bạn</span>}
+          </span>
         ) : now.teamId != null ? (
-          <div className="flex items-center gap-2 font-medium text-violet-800">
-            <Users className="size-5" />
+          <span className="flex items-center gap-1.5 font-medium text-violet-800">
+            <Users className="size-4" />
             {teamName(now.teamId)}
-          </div>
+          </span>
         ) : (
-          <div className="flex items-center gap-2 text-amber-700">
+          <span className="flex items-center gap-1.5 text-amber-700">
             <Hourglass className="size-4" />
             Chưa được chia (đang ở danh sách chờ)
-          </div>
+          </span>
         )}
-        {me && !me.enabled && (
-          <p className="mt-3 rounded bg-slate-50 px-3 py-2 text-xs text-slate-500">
-            Tính năng chia hội thoại đang tắt: mọi người vẫn thấy mọi hội thoại.
-          </p>
+        {can === "any" && (now.assigneeId != null || now.teamId != null) && (
+          <button
+            onClick={() => give("none", null)}
+            disabled={busy}
+            className="ml-auto shrink-0 text-xs text-[#3b6fcf] hover:underline disabled:opacity-50"
+          >
+            Về danh sách chờ
+          </button>
         )}
       </section>
-
-      {can !== "none" && (
-        <section className="border-b border-slate-200 p-4">
-          <h3 className="mb-2 font-semibold">{can === "transfer" ? "Chuyển cho nhân viên khác" : "Chia cho"}</h3>
-          <label className="mb-2 flex h-8 items-center gap-1.5 rounded border border-slate-300 px-2 focus-within:border-[#3b6fcf]">
-            <Search className="size-4 text-slate-400" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm tên nhân viên" className="w-full outline-none" />
-          </label>
-          <div className="max-h-64 overflow-y-auto rounded border border-slate-200">
-            {can === "any" && (now.assigneeId != null || now.teamId != null) && !q.trim() && (
-              <Choice id="none" picked={picked} onPick={setPicked}>
-                <Hourglass className="size-4 text-amber-600" />
-                Đưa về danh sách chờ
-              </Choice>
-            )}
-            {teamChoices.map((t) => (
-              <Choice key={t.id} id={`team:${t.id}`} picked={picked} onPick={setPicked}>
-                <Users className="size-4 text-violet-600" />
-                {t.name}
-              </Choice>
-            ))}
-            {choices.map((p) => (
-              <Choice key={p.id} id={String(p.id)} picked={picked} onPick={setPicked}>
-                <span className={cn("size-2 shrink-0 rounded-full", p.online ? "bg-emerald-500" : "bg-slate-300")} title={p.online ? "Đang online" : "Không online"} />
-                <span className="truncate">{p.displayName}</span>
-                <span className="ml-auto truncate text-xs text-slate-400">{p.groupName}</span>
-              </Choice>
-            ))}
-            {choices.length === 0 && teamChoices.length === 0 && <p className="px-3 py-3 text-xs text-slate-500">Không có nhân viên nào để chọn</p>}
-          </div>
-          {message && <p className={cn("mt-2 text-xs", message.ok ? "text-emerald-700" : "text-red-600")}>{message.text}</p>}
-          <div className="mt-3 flex justify-end">
-            <button
-              onClick={give}
-              disabled={!picked || busy}
-              className="h-8 rounded bg-[#1677ff] px-4 text-sm font-medium text-white hover:bg-[#0f63d6] disabled:opacity-50"
-            >
-              {busy ? "Đang chia…" : can === "transfer" ? "Chuyển" : "Chia"}
-            </button>
-          </div>
-        </section>
+      {me && !me.enabled && (
+        <p className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-500">
+          Tính năng chia hội thoại đang tắt: mọi người vẫn thấy mọi hội thoại.
+        </p>
       )}
 
+      <div className="flex items-center gap-2 px-4 py-3">
+        {seesStats && (
+          <Menu
+            title="Khoảng thời gian"
+            className="flex h-9 items-center gap-1.5 rounded border border-[#3b6fcf] px-3 text-[#3b6fcf] hover:bg-blue-50"
+            panelClassName="min-w-36"
+            button={
+              <>
+                {r.label}
+                <ChevronDown className="size-4" />
+              </>
+            }
+          >
+            {(close) =>
+              STAT_RANGES.map((x) => (
+                <MenuItem
+                  key={x.key}
+                  onClick={() => {
+                    close();
+                    setRange(x.key);
+                  }}
+                >
+                  <Check className={cn("size-4", x.key !== range && "invisible")} />
+                  {x.label}
+                </MenuItem>
+              ))
+            }
+          </Menu>
+        )}
+        <Menu
+          title={`Sắp xếp: ${SORTS.find((s) => s.key === sort)?.label}`}
+          className="flex h-9 items-center gap-1 rounded border border-[#3b6fcf] px-2.5 text-[#3b6fcf] hover:bg-blue-50"
+          panelClassName="min-w-52"
+          button={
+            <>
+              <ArrowDownWideNarrow className="size-4" />
+              <ChevronDown className="size-4" />
+            </>
+          }
+        >
+          {(close) =>
+            SORTS.filter((s) => seesStats || s.key === "name").map((s) => (
+              <MenuItem
+                key={s.key}
+                onClick={() => {
+                  close();
+                  setSort(s.key);
+                }}
+              >
+                <Check className={cn("size-4", s.key !== sort && "invisible")} />
+                {s.label}
+              </MenuItem>
+            ))
+          }
+        </Menu>
+        <label className="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded border border-slate-300 px-2 focus-within:border-[#3b6fcf]">
+          <Search className="size-4 shrink-0 text-slate-400" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm nhân viên" className="w-full min-w-0 outline-none" />
+        </label>
+      </div>
+
+      {seesStats && (
+        <div className="bg-slate-100 px-4 py-3">
+          <div>
+            Tổng số hội thoại đã xử lý:{" "}
+            <span className="font-semibold text-[#3b6fcf] tabular-nums">
+              {stats.data ? `${total.handled} / ${total.assigned}` : "…"}
+            </span>
+          </div>
+          <div className="mt-1 flex gap-6 font-semibold">
+            <span className="text-emerald-600">Khách mới: {stats.data?.newCustomers ?? "…"}</span>
+            <span>Khách cũ: {stats.data?.oldCustomers ?? "…"}</span>
+          </div>
+          {stats.error && <p className="mt-1 text-xs text-red-600">Chưa tải được số liệu. Hệ thống sẽ thử lại.</p>}
+        </div>
+      )}
+      {message && <p className={cn("px-4 pt-2 text-xs", message.ok ? "text-emerald-700" : "text-red-600")}>{message.text}</p>}
+
+      <ul className="divide-y divide-slate-200 border-b border-slate-200">
+        {rows.map((x) => (
+          <Line
+            key={x.key}
+            row={x}
+            seesStats={seesStats}
+            online={x.team ? undefined : people.byId.get(x.id)?.online}
+            username={x.username ?? undefined}
+            expanded={open === x.key}
+            onExpand={() => setOpen(open === x.key ? null : x.key)}
+            canGive={can !== "none" && x.assignable && !busy}
+            giveLabel={can === "transfer" ? "Chuyển hội thoại này cho" : "Chia hội thoại này cho"}
+            onGive={() => give(x.key, x.name)}
+            onHolding={onAssignee && (() => onAssignee(x.key))}
+          />
+        ))}
+        {rows.length === 0 && (
+          <li className="px-4 py-4 text-xs text-slate-500">{q.trim() ? "Không tìm thấy nhân viên nào." : "Chưa có ai để chia hội thoại."}</li>
+        )}
+      </ul>
+
       <section className="p-4">
-        <h3 className="mb-2 font-semibold">Lịch sử chia</h3>
-        {history.length === 0 && <p className="text-xs text-slate-500">Chưa được chia lần nào.</p>}
-        <ol className="space-y-2.5">
-          {history.map((h) => (
-            <li key={h.id} className="flex gap-2.5">
-              <UserRound className="mt-0.5 size-4 shrink-0 text-slate-400" />
-              <div className="min-w-0">
-                <div>
-                  {h.toStaff || h.toTeam ? (
-                    <>
-                      Cho <span className="font-medium">{h.toStaff ?? h.toTeam}</span>
-                    </>
-                  ) : (
-                    "Về danh sách chờ"
-                  )}
-                  {(h.fromStaff || h.fromTeam) && <span className="text-slate-500"> (từ {h.fromStaff ?? h.fromTeam})</span>}
+        <button onClick={() => setShowHistory(!showHistory)} className="flex w-full items-center gap-1.5 font-semibold">
+          Lịch sử chia ({history.length})
+          {showHistory ? <ChevronUp className="ml-auto size-4" /> : <ChevronDown className="ml-auto size-4" />}
+        </button>
+        {showHistory && (
+          <ol className="mt-3 space-y-2.5">
+            {history.length === 0 && <p className="text-xs text-slate-500">Chưa được chia lần nào.</p>}
+            {history.map((h) => (
+              <li key={h.id} className="flex gap-2.5">
+                <UserRound className="mt-0.5 size-4 shrink-0 text-slate-400" />
+                <div className="min-w-0">
+                  <div>
+                    {h.toStaff || h.toTeam ? (
+                      <>
+                        Cho <span className="font-medium">{h.toStaff ?? h.toTeam}</span>
+                      </>
+                    ) : (
+                      "Về danh sách chờ"
+                    )}
+                    {(h.fromStaff || h.fromTeam) && <span className="text-slate-500"> (từ {h.fromStaff ?? h.fromTeam})</span>}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {stamp(h.at)} · {h.byStaff ? `${REASONS[h.reason]} bởi ${h.byStaff}` : REASONS[h.reason]}
+                  </div>
                 </div>
-                <div className="text-xs text-slate-500">
-                  {stamp(h.at)} · {h.byStaff ? `${REASONS[h.reason]} bởi ${h.byStaff}` : REASONS[h.reason]}
-                </div>
-              </div>
-            </li>
-          ))}
-        </ol>
+              </li>
+            ))}
+          </ol>
+        )}
       </section>
-      <StaffWatch onAssignee={onAssignee} />
     </div>
   );
 }
 
-function Choice({ id, picked, onPick, children }: { id: string; picked: string | null; onPick: (id: string) => void; children: React.ReactNode }) {
+/** One person or team: who, whether they are online, handled / held / given, and what can be done. */
+function Line({
+  row: x,
+  seesStats,
+  online,
+  username,
+  expanded,
+  onExpand,
+  canGive,
+  giveLabel,
+  onGive,
+  onHolding,
+}: {
+  row: WatchRow;
+  seesStats: boolean;
+  online?: boolean;
+  username?: string;
+  expanded: boolean;
+  onExpand: () => void;
+  canGive: boolean;
+  giveLabel: string;
+  onGive: () => void;
+  onHolding?: () => void;
+}) {
+  const s = x.stat;
   return (
-    <label className={cn("flex cursor-pointer items-center gap-2 border-b border-slate-100 px-3 py-2 last:border-b-0 hover:bg-slate-50", picked === id && "bg-blue-50")}>
-      <input type="radio" name="assign-to" checked={picked === id} onChange={() => onPick(id)} />
-      {children}
-    </label>
+    <li className={cn(x.owner && "bg-blue-50/60")}>
+      <div className="flex items-center gap-3 py-2.5 pr-2 pl-4">
+        {x.team ? (
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-violet-100 text-violet-700">
+            <Users className="size-5" />
+          </span>
+        ) : (
+          <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white", avatarColor(username ?? String(x.id)))}>
+            {initials(x.name)}
+          </span>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-medium uppercase" title={x.username ? `${x.name} - ${x.username}` : x.name}>
+            {x.name}
+            {x.username && ` - ${x.username}`}
+          </div>
+          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+            {x.team ? (
+              <span>Nhóm</span>
+            ) : (
+              <>
+                <span className={cn("size-2 rounded-full", online ? "bg-emerald-500" : "bg-slate-300")} />
+                {online ? "Hoạt động" : "Không hoạt động"}
+              </>
+            )}
+            {x.owner && (
+              <span className="flex items-center gap-0.5 text-[#3b6fcf]">
+                <UserRoundCheck className="size-3.5" />
+                Đang giữ hội thoại này
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-0.5">
+          <div className="flex items-center">
+            <Menu
+              title="Thao tác"
+              className="flex size-6 items-center justify-center rounded text-slate-500 hover:bg-slate-200"
+              panelClassName="right-0 min-w-56"
+              button={<EllipsisVertical className="size-4" />}
+            >
+              {(close) => (
+                <>
+                  <MenuItem
+                    disabled={!canGive}
+                    title={canGive ? undefined : x.owner ? "Đang giữ hội thoại này" : "Không chia được hội thoại này cho người này"}
+                    onClick={() => {
+                      close();
+                      onGive();
+                    }}
+                  >
+                    <UserRoundCheck className="size-4" />
+                    {giveLabel} {x.team ? "nhóm" : "người"} này
+                  </MenuItem>
+                  {onHolding && (
+                    <MenuItem
+                      onClick={() => {
+                        close();
+                        onHolding();
+                      }}
+                    >
+                      <ListFilter className="size-4" />
+                      Xem hội thoại đang phụ trách
+                    </MenuItem>
+                  )}
+                </>
+              )}
+            </Menu>
+            {seesStats && (
+              <button
+                onClick={onExpand}
+                title={expanded ? "Thu gọn" : "Xem chi tiết"}
+                className="flex size-6 items-center justify-center rounded text-[#3b6fcf] hover:bg-slate-200"
+              >
+                {expanded ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+              </button>
+            )}
+          </div>
+          {seesStats && (
+            <span className="pr-1 text-sm tabular-nums" title="Đã xử lý / Đang phụ trách / Đã chia">
+              <span className="text-emerald-600">{s?.handled ?? 0}</span>
+              <span className="text-slate-400"> / </span>
+              <span className="text-slate-600">{s?.holding ?? 0}</span>
+              <span className="text-slate-400"> / </span>
+              <span className="text-[#3b6fcf]">{s?.assigned ?? 0}</span>
+            </span>
+          )}
+        </div>
+      </div>
+      {expanded && seesStats && (
+        <dl className="mx-4 mb-3 grid grid-cols-2 gap-x-4 gap-y-1 rounded bg-slate-50 px-3 py-2 text-xs">
+          <Detail label="Đã chia" value={s?.assigned ?? 0} />
+          <Detail label="Đã xử lý" value={`${s?.handled ?? 0} (${percent(s?.handled ?? 0, s?.assigned ?? 0)})`} />
+          <Detail label="Khách mới" value={s?.newCustomers ?? 0} />
+          <Detail label="Nhận từ người khác" value={s?.fromOthers ?? 0} />
+          <Detail label="Đang phụ trách" value={s?.holding ?? 0} />
+          <Detail label="Đang xử lý" value={s?.processing ?? 0} />
+          <Detail label="Chưa đọc" value={s?.unhandled ?? 0} warn={(s?.unhandled ?? 0) > 0} />
+          <Detail label="Bị chuyển đi" value={(s?.movedOffline ?? 0) + (s?.movedLate ?? 0) + (s?.movedManual ?? 0)} />
+        </dl>
+      )}
+    </li>
+  );
+}
+
+function Detail({ label, value, warn }: { label: string; value: number | string; warn?: boolean }) {
+  return (
+    <div className="flex justify-between gap-2">
+      <dt className="text-slate-500">{label}</dt>
+      <dd className={cn("font-medium tabular-nums", warn && "text-amber-700")}>{value}</dd>
+    </div>
   );
 }
 

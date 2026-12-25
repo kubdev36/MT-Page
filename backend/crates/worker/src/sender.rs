@@ -124,10 +124,25 @@ impl Sender {
 
     async fn deliver(&self, job: OutboundJob) {
         let key = job.message_key();
-        let recorded = match self.registry.adapter(&job.channel_id) {
+        let mut adapter = self.registry.adapter(&job.channel_id);
+        if adapter.is_err() && self.registry.unknown(&job.channel_id) {
+            // Maybe connected after the last read: read the pages now rather than wait for the next round.
+            if let Err(e) = self.registry.refresh().await {
+                tracing::warn!(stage = "pages.unreadable", error = %e, "pages not read again");
+            }
+            adapter = self.registry.adapter(&job.channel_id);
+        }
+        let recorded = match adapter {
             Ok(Adapter::Mock(channel)) => self.deliver_with(&*channel, &job).await,
             Ok(Adapter::ZaloOa(channel)) => self.deliver_with(&channel, &job).await,
             Ok(Adapter::Facebook(channel)) => self.deliver_with(&channel, &job).await,
+            Err(reason) if self.registry.unknown(&job.channel_id) && job.delivery_attempts < self.max_attempts => {
+                let delay = backoff(job.delivery_attempts);
+                tracing::warn!(stage = "outbound.page_unknown", message_key = %key, trace_id = %job.trace_id,
+                    channel_id = %job.channel_id, attempt = job.delivery_attempts,
+                    retry_in_ms = delay.as_millis() as u64, "page not in the list, retried later");
+                outbound::mark_retry(&self.pool, job.id, &self.claimer, &reason, delay).await
+            }
             Err(reason) => {
                 tracing::warn!(stage = "outbound.failed", message_key = %key, trace_id = %job.trace_id,
                     channel_id = %job.channel_id, error = %reason, "the page cannot send");
