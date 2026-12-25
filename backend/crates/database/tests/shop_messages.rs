@@ -319,24 +319,95 @@ async fn a_shop_message_is_stored_once_and_our_echo_never() {
         "held while sending, confirmed later: never a second copy"
     );
 
-    // The echo first comes after "Bỏ qua": held for an operator the same way, not stored by itself.
+    // Held while the reply was being sent, the reply then "Chưa rõ", and the agent says "Đã gửi" before the held
+    // event is looked at again (so it points at no reply yet): taken as the echo all the same.
+    let quick_id = sending_reply(&pool, &scope, conversation, "shop-8", "Dạ mai shop giao ạ").await;
+    let echo = envelope(&channel, "oa-13", "Dạ mai shop giao ạ", Direction::Outbound);
+    assert_eq!(persist_shop_message(&pool, &echo).await.unwrap(), ShopMessage::Wait);
+    database::shop_review::defer(&pool, &echo, "reply_still_in_flight", None)
+        .await
+        .unwrap();
+    assert!(outbound::mark_unknown(&pool, quick_id, "test", "lost").await.unwrap());
+    assert!(matches!(
+        outbound::confirm_sent(&pool, &scope, quick_id).await.unwrap(),
+        outbound::ReplyChange::Changed(_)
+    ));
+    sqlx::query("UPDATE shop_message_review SET next_check_at = now() WHERE channel_id = $1")
+        .bind(&channel)
+        .execute(&pool)
+        .await
+        .unwrap();
+    database::shop_review::reconcile(&pool).await.unwrap();
+    assert_eq!(
+        count_of("oa-13").await,
+        0,
+        "confirmed before it was looked at again: still one copy"
+    );
+
+    // "Bỏ qua" first, the echo after: a reply nobody waits for any more holds nothing; stored as the shop's.
     let dismissed_first = unknown_reply(&pool, &scope, conversation, "shop-7", "Dạ shop hẹn mai giao ạ").await;
     outbound::dismiss(&pool, &scope, dismissed_first).await.unwrap();
     let echo = envelope(&channel, "oa-12", "Dạ shop hẹn mai giao ạ", Direction::Outbound);
+    assert!(matches!(
+        persist_shop_message(&pool, &echo).await.unwrap(),
+        ShopMessage::Stored(_)
+    ));
+
+    // The same words long after the reply was sent: a new message of the shop, not held. "Dạ" a day later.
+    let old_id = unknown_reply(&pool, &scope, conversation, "shop-9", "Dạ").await;
+    sqlx::query("UPDATE messages SET unsure_sent_at = now() - interval '1 day' WHERE id = $1")
+        .bind(old_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let later = envelope(&channel, "oa-14", "Dạ", Direction::Outbound);
+    assert!(matches!(
+        persist_shop_message(&pool, &later).await.unwrap(),
+        ShopMessage::Stored(_)
+    ));
+    outbound::dismiss(&pool, &scope, old_id).await.unwrap();
+
+    // Held as looking like R1, R1 then dismissed, but the event turns out to be the echo of a later reply R2 with
+    // the same words: settled as ours, not held for an operator.
+    let r1 = unknown_reply(&pool, &scope, conversation, "shop-10", "Dạ vâng").await;
+    let echo = envelope(&channel, "oa-15", "Dạ vâng", Direction::Outbound);
     assert_eq!(persist_shop_message(&pool, &echo).await.unwrap(), ShopMessage::Deferred);
+    outbound::dismiss(&pool, &scope, r1).await.unwrap();
+    let r2 = sending_reply(&pool, &scope, conversation, "shop-11", "Dạ vâng").await;
+    assert!(outbound::mark_part_sent(&pool, r2, "test", "oa-15", 1).await.unwrap());
     let held: i64 = sqlx::query_scalar(
-        "SELECT id FROM shop_message_review WHERE channel_id = $1 AND external_message_id = 'oa-12'",
+        "SELECT id FROM shop_message_review WHERE channel_id = $1 AND external_message_id = 'oa-15'",
     )
     .bind(&channel)
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert!(!database::shop_review::resolve(&pool, held, false).await.unwrap());
-    assert_eq!(
-        count_of("oa-12").await,
-        0,
-        "dismissed before its echo came: waits for an operator too"
+    assert!(
+        database::shop_review::resolve(&pool, held, false).await.unwrap(),
+        "settled, not held"
     );
+    assert_eq!(count_of("oa-15").await, 0);
+
+    // Messenger: a picture sent from the Page inbox has none of our keys, so it is never taken for a reply of ours,
+    // not even one left "Chưa rõ" with pictures.
+    let pictures = unknown_reply(&pool, &scope, conversation, "shop-12", "Ảnh shop gửi").await;
+    sqlx::query("UPDATE messages SET attachments = (SELECT attachments FROM messages WHERE id = $2) WHERE id = $1")
+        .bind(pictures)
+        .bind(unsure_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut page_inbox = envelope(&channel, "m_20", "", Direction::Outbound);
+    page_inbox.platform = "facebook".into();
+    page_inbox.attachments = vec![contracts::EnvelopeAttachment {
+        kind: contracts::AttachmentKind::Image,
+        ..Default::default()
+    }];
+    assert!(matches!(
+        persist_shop_message(&pool, &page_inbox).await.unwrap(),
+        ShopMessage::Stored(_)
+    ));
+    outbound::dismiss(&pool, &scope, pictures).await.unwrap();
 
     // Messenger: the echo carries our key of the part (metadata). Ours whatever its words, and proof that the part
     // left "Chưa rõ đã gửi" arrived.
@@ -372,8 +443,8 @@ async fn a_shop_message_is_stored_once_and_our_echo_never() {
     ));
 }
 
-/// A reply of the conversation sent and lost: "Chưa rõ đã gửi".
-async fn unknown_reply(pool: &sqlx::PgPool, scope: &[String], conversation: i64, client: &str, content: &str) -> i64 {
+/// A reply of the conversation being sent: its part is on its way, no answer yet.
+async fn sending_reply(pool: &sqlx::PgPool, scope: &[String], conversation: i64, client: &str, content: &str) -> i64 {
     let reply = NewReply {
         client_message_id: client,
         content,
@@ -392,6 +463,12 @@ async fn unknown_reply(pool: &sqlx::PgPool, scope: &[String], conversation: i64,
         .await
         .unwrap();
     assert!(outbound::begin_send(pool, id, "test", 1).await.unwrap());
+    id
+}
+
+/// A reply of the conversation sent and lost: "Chưa rõ đã gửi".
+async fn unknown_reply(pool: &sqlx::PgPool, scope: &[String], conversation: i64, client: &str, content: &str) -> i64 {
+    let id = sending_reply(pool, scope, conversation, client, content).await;
     assert!(outbound::mark_unknown(pool, id, "test", "lost").await.unwrap());
     id
 }

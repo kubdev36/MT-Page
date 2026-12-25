@@ -262,15 +262,10 @@ async fn add(state: web::Data<AppState>, me: Me, body: web::Json<AddInput>) -> H
         Ok(v) => v,
         Err(r) => return *r,
     };
-    match staff::add(&state.pg, &username, &name, &hash, GroupRef::Id(input.group_id)).await {
+    // A new account works on every page; made by someone with only some, it gets theirs.
+    let pages = (me.0.role != Role::Director).then_some(me.0.pages.as_deref()).flatten();
+    match staff::add_on_pages(&state.pg, &username, &name, &hash, GroupRef::Id(input.group_id), pages).await {
         Ok(AddStaff::Added(id)) => {
-            // A new account works on every page; made by someone with only some, it gets theirs.
-            if me.0.role != Role::Director
-                && let Some(mine) = &me.0.pages
-                && let Err(e) = staff::set_pages(&state.pg, &username, false, mine).await
-            {
-                return db_error("staff.add", e);
-            }
             tracing::info!(
                 stage = "staff.add",
                 by = me.0.id,
@@ -332,12 +327,16 @@ async fn update(
         Ok(v) => v,
         Err(message) => return invalid(&message),
     };
-    // So that there is always a director left to undo it.
-    if username == me.0.username && (input.group_id.is_some() || input.locked == Some(true)) {
+    // So that there is always a director left to undo it; and the hours a director gave are not lifted by oneself.
+    if username == me.0.username
+        && (input.group_id.is_some()
+            || input.locked == Some(true)
+            || (input.login_hours.is_some() && me.0.role != Role::Director))
+    {
         return HttpResponse::Conflict().json(serde_json::json!({
             "error": "self",
             "conflict": "self",
-            "message": "Không tự khóa hay tự đổi nhóm quyền của chính mình được.",
+            "message": "Không tự khóa, tự đổi nhóm quyền hay tự đổi giờ đăng nhập của chính mình được.",
         }));
     }
     match reach_guard(&state, &me, Some(&username), input.group_id, page_access.as_ref()).await {
@@ -571,6 +570,11 @@ async fn update_group(
         Err(r) => return *r,
     };
     let id = path.into_inner();
+    match reach_guard(&state, &me, None, Some(id), None).await {
+        Ok(None) => {}
+        Ok(Some(r)) => return r,
+        Err(e) => return db_error("groups.update", e),
+    }
     match permission_groups::update(&state.pg, id, name.as_deref(), input.active).await {
         Ok(change) => {
             tracing::info!(stage = "groups.update", by = me.0.id, group_id = id, active = ?input.active, "permission group changed");
@@ -586,6 +590,11 @@ async fn delete_group(state: web::Data<AppState>, me: Me, path: web::Path<i64>) 
         return r;
     }
     let id = path.into_inner();
+    match reach_guard(&state, &me, None, Some(id), None).await {
+        Ok(None) => {}
+        Ok(Some(r)) => return r,
+        Err(e) => return db_error("groups.delete", e),
+    }
     match permission_groups::delete(&state.pg, id).await {
         Ok(change) => {
             tracing::info!(
@@ -628,6 +637,12 @@ async fn set_right(
             "error": "no right",
             "message": "Bạn chỉ cấp được những quyền mà chính bạn đang có.",
         }));
+    }
+    // Taking a right away too: a group stronger than oneself is not narrowed until its accounts are within reach.
+    match reach_guard(&state, &me, None, Some(id), None).await {
+        Ok(None) => {}
+        Ok(Some(r)) => return r,
+        Err(e) => return db_error("groups.right", e),
     }
     match permission_groups::set_right(&state.pg, id, &key, granted).await {
         Ok(change) => {

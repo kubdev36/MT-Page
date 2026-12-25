@@ -18,7 +18,8 @@
 # L: Phân quyền: a new group has no rights; a right taken from a group refuses that work to its members within 5 s (403), and only that;
 #    staff.manage given to a group opens the staff page to its members; the director group cannot lose it.
 # M: such a member cannot reset, lock or delete a director, put anyone in the director group, nor give a right they
-#    do not have; nor add, move or reset an account of a group with a right they lack. An account of their own group
+#    do not have; nor add, move or reset an account of a group with a right they lack, nor take a right from such a
+#    group, rename or delete it, nor lift their own login hours. An account of their own group
 #    they still manage. On one page only, they give no more pages to themselves or others, cannot act on an account
 #    working on every page, and an account they add gets their page.
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
@@ -303,6 +304,12 @@ $mGrant = Send-Json "PUT" "/permission-groups/$groupId/rights/conversation.reply
 $mStrongAdd = Send-Json "POST" "/staff" "{""username"":""$run-p"",""displayName"":""P"",""password"":""$Password"",""groupId"":$strongGroup}" $member.Token
 $mStrongMove = Send-Json "PUT" "/staff/$plainUser" "{""groupId"":$strongGroup}" $member.Token
 $mStrongPassword = Send-Json "PUT" "/staff/$strongUser/password" '{"password":"t35-taken-over-2"}' $member.Token
+# Nor narrow that group first to bring its account within reach, rename or remove it, or lift its own login hours.
+$mRevoke = Send-Json "PUT" "/permission-groups/$strongGroup/rights/conversation.reply" '{"granted":false}' $member.Token
+$mRename = Send-Json "PUT" "/permission-groups/$strongGroup" "{""name"":""$run-renamed""}" $member.Token
+$mRemoveGroup = Get-Code "/permission-groups/$strongGroup" $member.Token "DELETE"
+$mOwnHours = Send-Json "PUT" "/staff/$rightsUser" '{"loginHours":{"enabled":false,"from":0,"to":1}}' $member.Token
+$mOwnGroupRight = Send-Json "PUT" "/permission-groups/$groupId/rights/conversation.notes" '{"granted":false}' $member.Token
 $mPlain = Send-Json "PUT" "/staff/$plainUser/password" '{"password":"t35-plain-new-1"}' $member.Token
 # Had it worked, the tests after this one need the tester back as it was.
 if ($mPassword -eq "204") { $null = Invoke-StaffCli @("password", $TestUser) $TestPassword }
@@ -310,8 +317,9 @@ if ($mLock -eq "204") { $null = Invoke-StaffCli @("unlock", $TestUser) }
 $testerStill = (Invoke-Login $TestUser $TestPassword -Direct).Status
 Write-Host "member on the director: password=$mPassword lock=$mLock delete=$mDelete; promote=$mPromote add director=$mAdd; grant a right not had=$mGrant"
 Write-Host "stronger group: add into it=$mStrongAdd move into it=$mStrongMove its member's password=$mStrongPassword; own group's account password=$mPlain; director signs in=$testerStill"
+Write-Host "stronger group: take a right=$mRevoke rename=$mRename delete=$mRemoveGroup; own login hours=$mOwnHours; a right off its own group=$mOwnGroupRight"
 $directorsSafe = $mPassword -eq "403" -and $mLock -eq "403" -and $mDelete -eq "403" -and $mPromote -eq "403" -and $mAdd -eq "403" -and
-    $mGrant -eq "403" -and $mStrongAdd -eq "403" -and $mStrongMove -eq "403" -and $mStrongPassword -eq "403" -and $mPlain -eq "204" -and $testerStill -eq 200
+    $mGrant -eq "403" -and $mStrongAdd -eq "403" -and $mStrongMove -eq "403" -and $mStrongPassword -eq "403" -and $mRevoke -eq "403" -and $mRename -eq "403" -and $mRemoveGroup -eq "403" -and $mOwnHours -eq "409" -and $mOwnGroupRight -eq "204" -and $mPlain -eq "204" -and $testerStill -eq 200
 
 # The member works on one page only: it gives no more, to itself or to others, and what it makes gets its page.
 $memberId = Invoke-Psql "SELECT id FROM staff WHERE username = '$rightsUser'"

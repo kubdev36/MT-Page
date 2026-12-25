@@ -274,15 +274,9 @@ pub async fn persist_shop_message_checked(
                        AND external_message_id <> $2
                        AND (provider_message_id = $2 OR $2 = ANY(provider_part_ids))) AS "ours!",
                EXISTS (SELECT 1 FROM messages WHERE conversation_id = $1 AND direction = 'outbound'
-                       AND delivery_status = 'unknown'
-                       AND ((content <> '' AND content = $3)
-                            OR ($4 AND jsonb_array_length(COALESCE(attachments, '[]'::jsonb)) > 0))) AS "unsure!",
-               EXISTS (SELECT 1 FROM messages WHERE conversation_id = $1 AND direction = 'outbound'
                        AND delivery_status = 'sending' AND send_started_at IS NOT NULL) AS "in_flight!""#,
         conversation_id,
         env.external_message_id,
-        env.content,
-        !env.attachments.is_empty(),
     )
     .fetch_one(&mut *tx)
     .await?;
@@ -290,27 +284,20 @@ pub async fn persist_shop_message_checked(
         tx.rollback().await?;
         return Ok(ShopMessage::Ours);
     }
-    if seen.unsure && !separate {
-        // The reply it looks like (the same test as `unsure`), so that confirming that reply takes this as its echo.
-        let suspected: Option<i64> = sqlx::query_scalar(
-            "SELECT id FROM messages WHERE conversation_id = $1 AND direction = 'outbound'
-               AND delivery_status = 'unknown'
-               AND ((content <> '' AND content = $2)
-                    OR ($3 AND jsonb_array_length(COALESCE(attachments, '[]'::jsonb)) > 0))
-             ORDER BY id DESC LIMIT 1",
-        )
-        .bind(conversation_id)
-        .bind(&env.content)
-        .bind(!env.attachments.is_empty())
-        .fetch_optional(&mut *tx)
-        .await?;
-        tx.rollback().await?;
-        crate::shop_review::defer(pool, env, "ambiguous_unknown_reply", suspected).await?;
-        return Ok(ShopMessage::Deferred);
-    }
-    if seen.in_flight && !separate {
-        tx.rollback().await?;
-        return Ok(ShopMessage::Wait);
+    // Messenger's echo of our part always carries our key (above): an event without it is never ours, there is
+    // nothing to guess or wait for.
+    let exact = env.platform == "facebook";
+    if !exact && !separate {
+        if let Some(reply) = crate::shop_review::suspected_reply(&mut tx, conversation_id, env).await? {
+            // Held in the transaction that locked the reply: an agent's "Đã gửi" on it waits for this, then takes it.
+            crate::shop_review::defer(&mut *tx, env, "ambiguous_unknown_reply", Some(reply)).await?;
+            tx.commit().await?;
+            return Ok(ShopMessage::Deferred);
+        }
+        if seen.in_flight {
+            tx.rollback().await?;
+            return Ok(ShopMessage::Wait);
+        }
     }
     let attachments = env.attachment_dtos();
     let inserted = sqlx::query_scalar!(
@@ -568,7 +555,8 @@ pub async fn schedule_check(
 pub async fn mark_unknown(pool: &PgPool, id: i64, claimer: &str, error: &str) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = query_messages!(
-        "UPDATE messages m SET delivery_status = 'unknown', delivery_error = $3, send_started_at = NULL,
+        "UPDATE messages m SET delivery_status = 'unknown', delivery_error = $3, unsure_sent_at = m.send_started_at,
+             send_started_at = NULL,
              delivery_checks = 0, claimed_by = NULL, claimed_at = NULL, next_attempt_at = NULL,
              delivery_version = m.delivery_version + 1
          WHERE m.id = $1 AND m.claimed_by = $2 AND m.delivery_status = 'sending'

@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n               EXISTS (SELECT 1 FROM messages WHERE conversation_id = $1 AND direction = 'outbound'\n                       AND external_message_id <> $2\n                       AND (provider_message_id = $2 OR $2 = ANY(provider_part_ids))) AS \"ours!\",\n               EXISTS (SELECT 1 FROM messages WHERE conversation_id = $1 AND direction = 'outbound'\n                       AND delivery_status = 'sending' AND send_started_at IS NOT NULL) AS \"in_flight!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ours!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "in_flight!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "883ed7990e4f6cc4fe425119578830ebbfaae4637793d6df80b0c8d78c79e162"
+}
