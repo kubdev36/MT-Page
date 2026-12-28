@@ -36,10 +36,23 @@ use crate::{conversations::db_error, state::AppState};
 pub const COOKIE: &str = "mtm_session";
 /// Wrong passwords counted over this window...
 const FAILURE_WINDOW_MINUTES: i32 = 15;
-/// ...before this username is refused for a while...
+/// ...before this username is refused for a while from this address (from anywhere when the address is not
+/// known). Counted per address so that a stranger who knows a username cannot keep its owner out...
 const MAX_FAILURES_PER_USER: i64 = 10;
-/// ...or this address (it may try many usernames).
+/// ...or this address (it may try many usernames)...
 const MAX_FAILURES_PER_IP: i64 = 50;
+/// ...or this username from everywhere: guessing one password from many addresses.
+const MAX_FAILURES_PER_USER_ANYWHERE: i64 = 100;
+
+/// Too many wrong passwords to try this one. `ip_known`: the sender's address is known (see `client_ip_from`).
+fn throttled(f: &staff::Failures, ip_known: bool) -> bool {
+    if !ip_known {
+        return f.by_user >= MAX_FAILURES_PER_USER;
+    }
+    f.by_user_and_ip >= MAX_FAILURES_PER_USER
+        || f.by_ip >= MAX_FAILURES_PER_IP
+        || f.by_user >= MAX_FAILURES_PER_USER_ANYWHERE
+}
 /// `last_seen_at` is written at most this often.
 const TOUCH_EVERY: Duration = Duration::from_secs(60);
 /// A session found in the database is trusted this long without asking again: one query less per request.
@@ -374,15 +387,13 @@ async fn login(state: web::Data<AppState>, req: HttpRequest, body: web::Json<Log
             .json(serde_json::json!({ "error": "busy", "message": "Máy chủ đang bận. Hãy thử lại." }));
     };
 
-    // Without a known address only the username is counted: see `client_ip_from`.
-    let (by_user, by_ip) =
-        match staff::recent_failures(&state.pg, &username, ip.as_deref(), FAILURE_WINDOW_MINUTES).await {
-            Ok(v) => v,
-            Err(e) => return db_error("auth.login", e),
-        };
-    if by_user >= MAX_FAILURES_PER_USER || by_ip >= MAX_FAILURES_PER_IP {
+    let failures = match staff::recent_failures(&state.pg, &username, ip.as_deref(), FAILURE_WINDOW_MINUTES).await {
+        Ok(v) => v,
+        Err(e) => return db_error("auth.login", e),
+    };
+    if throttled(&failures, ip.is_some()) {
         // Not recorded: it costs the sender nothing, so a flood of them would fill the table.
-        tracing::debug!(stage = "auth.login", by_user, by_ip, "throttled");
+        tracing::debug!(stage = "auth.login", ?failures, "throttled");
         return HttpResponse::TooManyRequests().json(serde_json::json!({
             "error": "throttled",
             "message": format!("Sai quá nhiều lần. Hãy thử lại sau {FAILURE_WINDOW_MINUTES} phút."),
@@ -655,6 +666,27 @@ mod tests {
         assert!(verify_password("mat-khau-1", &a));
         assert!(!verify_password("mat-khau-2", &a));
         assert!(!verify_password("mat-khau-1", "not a hash"));
+    }
+
+    #[test]
+    fn a_stranger_cannot_keep_the_owner_of_a_username_out() {
+        let f = |by_user, by_user_and_ip, by_ip| staff::Failures {
+            by_user,
+            by_user_and_ip,
+            by_ip,
+        };
+        // 10 wrong from another address: this one may still try.
+        assert!(!throttled(&f(10, 0, 0), true));
+        // 10 wrong from this address for this username.
+        assert!(throttled(&f(10, 10, 10), true));
+        // 50 from this address over many usernames.
+        assert!(throttled(&f(0, 0, 50), true));
+        // Guessing one password from many addresses.
+        assert!(!throttled(&f(99, 0, 0), true));
+        assert!(throttled(&f(100, 0, 0), true));
+        // Address not known: only the username can be counted.
+        assert!(!throttled(&f(9, 0, 0), false));
+        assert!(throttled(&f(10, 0, 0), false));
     }
 
     #[test]

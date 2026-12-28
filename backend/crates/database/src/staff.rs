@@ -87,16 +87,28 @@ pub async fn credentials(pool: &PgPool, username: &str) -> Result<Option<Credent
     .await
 }
 
-/// Failed attempts in the last `minutes`, for this username and for this address (0 when it is not known).
+/// Wrong passwords of the last few minutes. The counts with an address are 0 when it is not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Failures {
+    /// For this username, from any address.
+    pub by_user: i64,
+    /// For this username from this address.
+    pub by_user_and_ip: i64,
+    /// From this address, for any username.
+    pub by_ip: i64,
+}
+
+/// Failed attempts in the last `minutes`: see [`Failures`].
 pub async fn recent_failures(
     pool: &PgPool,
     username: &str,
     ip: Option<&str>,
     minutes: i32,
-) -> Result<(i64, i64), sqlx::Error> {
+) -> Result<Failures, sqlx::Error> {
     let row = sqlx::query!(
         r#"SELECT
              count(*) FILTER (WHERE username = $1) AS "by_user!",
+             count(*) FILTER (WHERE username = $1 AND ip = $2) AS "by_user_and_ip!",
              count(*) FILTER (WHERE ip = $2) AS "by_ip!"
            FROM login_events
            WHERE result = 'wrong' AND created_at > now() - make_interval(mins => $3)
@@ -107,7 +119,11 @@ pub async fn recent_failures(
     )
     .fetch_one(pool)
     .await?;
-    Ok((row.by_user, row.by_ip))
+    Ok(Failures {
+        by_user: row.by_user,
+        by_user_and_ip: row.by_user_and_ip,
+        by_ip: row.by_ip,
+    })
 }
 
 /// `ip` None: not known (through a proxy that is not trusted). `user_agent`: the browser's, at most 300 characters.

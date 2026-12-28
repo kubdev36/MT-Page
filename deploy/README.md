@@ -122,9 +122,9 @@ docker rm -f restore-test
 
 ## An toàn
 
-- `APP_ENV=production` đã được đặt sẵn: API và worker **không khởi động** khi cấu hình chưa an toàn (cookie không https, `WEB_ORIGINS` sai, mật khẩu thử, webhook giả bật) và báo hết những gì cần sửa.
+- `APP_ENV=production` đã được đặt sẵn: API và worker **không khởi động** khi cấu hình chưa an toàn (cookie không https, `WEB_ORIGINS` sai, thiếu `TRUSTED_PROXIES`, mật khẩu thử, webhook giả bật) và báo hết những gì cần sửa.
 - Webhook giả (`/webhooks/mock`) tắt. Webhook Zalo (`/webhooks/zalo_oa`) bật khi đặt `ZALO_APP_ID` và `ZALO_OA_SECRET_KEY`; nginx chuyển `/webhooks/` thẳng vào API, có giới hạn tần suất. Ở trang của ứng dụng Zalo, đặt địa chỉ webhook là `https://<tên miền>/webhooks/zalo_oa` và bật các sự kiện tin nhắn của người dùng, của OA, đã nhận và đã xem.
-- nginx giới hạn đăng nhập 10 lần mỗi phút mỗi địa chỉ (API còn đếm sai mật khẩu riêng), và gửi HSTS.
+- nginx giới hạn đăng nhập 10 lần mỗi phút mỗi địa chỉ, và gửi HSTS. API còn đếm sai mật khẩu riêng, trong 15 phút: 10 lần cho một tên đăng nhập từ một địa chỉ, 50 lần từ một địa chỉ, 100 lần cho một tên đăng nhập từ mọi nơi. Vì đếm theo địa chỉ, người lạ biết tên đăng nhập không khóa được chủ tài khoản đang ở chỗ khác.
 - `deploy/.env` và `deploy/certs/` không bao giờ vào git (`deploy/.gitignore`) hay vào image (`.dockerignore`). Ai đọc được `deploy/.env` là đọc được mọi mật khẩu: chỉ người vận hành được đọc (`chmod 600 deploy/.env`).
 - **TRUSTED_PROXIES** đặt sẵn là địa chỉ cố định của nginx (`172.30.0.10`) và web (`172.30.0.11`) trong mạng riêng, để API biết đúng địa chỉ người đăng nhập. Đổi dải mạng trong compose thì đổi cả hai.
 

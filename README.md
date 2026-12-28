@@ -130,7 +130,7 @@ Mọi API và WebSocket đều cần đăng nhập (ADR-027), trừ webhook và 
 | `mtm-api staff lock <tên>` / `unlock <tên>` | Khóa, mở khóa; khóa thì bị đăng xuất ngay, WebSocket đang mở bị đóng trong vòng 30 giây |
 | `mtm-api staff list` | Danh sách, lần dùng gần nhất |
 
-Phiên đăng nhập hết khi không dùng 12 giờ, và dài nhất 7 ngày. API nhớ phiên 5 giây để không hỏi DB ở mọi request, nên khóa hay đổi mật khẩu có hiệu lực chậm nhất sau 5 giây. Yêu cầu POST, PUT, DELETE từ trang của site khác bị từ chối (403). Sai mật khẩu 10 lần trong 15 phút thì tên đó bị chặn 15 phút (50 lần với một địa chỉ IP). Tên trong ghi chú, lịch sử nhãn và từ khóa {STAFF_NAME} là tên hiển thị của người đăng nhập. Demo có sẵn tài khoản `lan` và `minh`, mật khẩu `demo-2026`. Test và `mtm-sim` dùng tài khoản `tester` (tạo tự động, xem `Connect-Api` trong `scripts/lib.ps1`).
+Phiên đăng nhập hết khi không dùng 12 giờ, và dài nhất 7 ngày. API nhớ phiên 5 giây để không hỏi DB ở mọi request, nên khóa hay đổi mật khẩu có hiệu lực chậm nhất sau 5 giây. Yêu cầu POST, PUT, DELETE từ trang của site khác bị từ chối (403). Sai mật khẩu 10 lần trong 15 phút thì tên đó bị chặn 15 phút ở địa chỉ IP đó; ở địa chỉ khác vẫn đăng nhập được (50 lần với một địa chỉ IP, mọi tên; 100 lần với một tên, mọi địa chỉ). Khi không biết địa chỉ (chưa đặt `TRUSTED_PROXIES`) thì chặn tên đó ở mọi nơi. Tên trong ghi chú, lịch sử nhãn và từ khóa {STAFF_NAME} là tên hiển thị của người đăng nhập. Demo có sẵn tài khoản `lan` và `minh`, mật khẩu `demo-2026`. Test và `mtm-sim` dùng tài khoản `tester` (tạo tự động, xem `Connect-Api` trong `scripts/lib.ps1`).
 
 ## Kết nối page
 

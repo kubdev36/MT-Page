@@ -122,17 +122,26 @@ async fn wrong_passwords_are_counted_by_name_and_by_address() {
     staff::record_login(&pool, &name, None, None, None, "wrong")
         .await
         .unwrap();
+    let failures = |by_user, by_user_and_ip, by_ip| staff::Failures {
+        by_user,
+        by_user_and_ip,
+        by_ip,
+    };
+    // 3 of the 4 from this address; the 4th from this address is for another username.
     assert_eq!(
         staff::recent_failures(&pool, &name, Some(&ip), 15).await.unwrap(),
-        (4, 4)
+        failures(4, 3, 4)
     );
     assert_eq!(
         staff::recent_failures(&pool, &name, Some(&unique("ip")), 15)
             .await
             .unwrap(),
-        (4, 0)
+        failures(4, 0, 0)
     );
-    assert_eq!(staff::recent_failures(&pool, &name, None, 15).await.unwrap(), (4, 0));
+    assert_eq!(
+        staff::recent_failures(&pool, &name, None, 15).await.unwrap(),
+        failures(4, 0, 0)
+    );
 }
 
 #[tokio::test]

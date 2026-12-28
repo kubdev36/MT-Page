@@ -516,6 +516,11 @@ impl AppConfig {
         if self.web_origins.iter().any(|o| !o.starts_with("https://")) {
             wrong.push("WEB_ORIGINS must all be https://");
         }
+        if self.trusted_proxies.is_empty() {
+            // Behind nginx and Next every login would come from one unknown address: wrong passwords could only
+            // be counted by username, and anyone who knows a username could keep its owner out.
+            wrong.push("TRUSTED_PROXIES must list the addresses of nginx and Next (see deploy/README.md)");
+        }
         if self.database_url.contains("poc:poc@") {
             wrong.push("DATABASE_URL still has the local test password (poc:poc)");
         }
@@ -646,11 +651,12 @@ mod tests {
         AppConfig::from_lookup(move |k| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()))
     }
 
-    const SAFE_PRODUCTION: [(&str, &str); 4] = [
+    const SAFE_PRODUCTION: [(&str, &str); 5] = [
         ("APP_ENV", "production"),
         ("COOKIE_SECURE", "true"),
         ("WEB_ORIGINS", "https://chat.example.vn"),
         ("DATABASE_URL", "postgres://mtm:a-real-password@db/mtmpage"),
+        ("TRUSTED_PROXIES", "172.30.0.10,172.30.0.11"),
     ];
 
     #[test]
@@ -729,6 +735,7 @@ mod tests {
             ("WEB_ORIGINS", ""),
             ("WEB_ORIGINS", "http://chat.example.vn"),
             ("DATABASE_URL", "postgres://poc:poc@127.0.0.1:55432/mtmpage"),
+            ("TRUSTED_PROXIES", ""),
         ] {
             let err = with(key, value).unwrap_err().to_string();
             assert!(
@@ -753,7 +760,7 @@ mod tests {
 
         // Every problem at once, not one per restart. The mock webhooks are off unless asked for.
         let err = load_pairs(&[("APP_ENV", "production")]).unwrap_err().to_string();
-        for key in ["COOKIE_SECURE", "WEB_ORIGINS", "DATABASE_URL"] {
+        for key in ["COOKIE_SECURE", "WEB_ORIGINS", "DATABASE_URL", "TRUSTED_PROXIES"] {
             assert!(err.contains(key), "{key}: {err}");
         }
         assert!(!err.contains("MOCK_WEBHOOKS"), "{err}");
