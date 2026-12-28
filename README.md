@@ -11,7 +11,7 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 **Chiều gửi (trả lời):** UI → API lưu tin trả lời + lịch gửi + event trong một transaction → worker gửi tới nền tảng (giả lập bằng `mtm-sim platform`) → trạng thái Đang gửi / Đã gửi / Gửi lỗi về UI qua outbox.
 
 - Không mất tin: chính dòng `messages` là hàng đợi gửi; worker chết thì sau 30 s việc gửi được nhận lại.
-- Không trùng: mã tin do client tạo (bấm 2 lần vẫn 1 tin); mỗi lần gửi mang cùng `Idempotency-Key`, nền tảng giữ một bản. Zalo không có khóa này: khi mất phản hồi, worker tra lịch sử chứ không gửi lại; không thấy thì hiện "Chưa rõ đã gửi" để nhân viên chọn.
+- Không trùng: mã tin do client tạo (bấm 2 lần vẫn 1 tin); mỗi lần gửi mang cùng `Idempotency-Key`, nền tảng giữ một bản. Zalo không có khóa này: khi mất phản hồi, worker tra lịch sử chứ không gửi lại; không thấy thì hiện "Chưa rõ đã gửi" để nhân viên chọn. Lịch sử chỉ cho so được chữ: ảnh, file, sticker mất phản hồi luôn hiện "Chưa rõ đã gửi", vì ảnh shop gửi cùng lúc từ app Zalo (hay hộp thư của Page Facebook) trông giống hệt. Nhân viên xem trên nền tảng rồi bấm "Đã gửi" (phần còn lại của tin được gửi tiếp) hoặc "Gửi lại".
 - Thử lại tự động khi nền tảng lỗi tạm thời (1, 2, 4 … 30 s, tối đa `OUTBOUND_MAX_ATTEMPTS` lần); lỗi 4xx thì đánh dấu lỗi ngay; nhân viên bấm "Thử lại" để gửi lại tin lỗi.
 - Giữ thứ tự trong từng hội thoại: tin sau chỉ được gửi khi tin trước đã gửi xong hoặc đã lỗi hẳn.
 

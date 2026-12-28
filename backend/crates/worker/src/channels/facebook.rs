@@ -184,7 +184,8 @@ fn part<'a>(text: &'a str, attachments: &'a [AttachmentDto], n: usize) -> Part<'
 }
 
 /// `known` = ids that already belong to another reply. The Conversations API has no metadata: a text is found by
-/// its words, an attachment as a message of the page without words.
+/// its words. An attachment is only a message of the page without words, which one sent from the Page's own inbox
+/// would look like too: [`Found::Unsure`], left to the agent.
 fn find_part(part: &Part, items: &[Sent], known: &[String]) -> Found {
     let same = |i: &&Sent| match part {
         Part::Text(text) => i.text.trim() == text.trim(),
@@ -196,6 +197,8 @@ fn find_part(part: &Part, items: &[Sent], known: &[String]) -> Found {
         .filter(same);
     match (matches.next(), matches.next()) {
         (None, _) => Found::No,
+        // Any message of the page without words, from the Page's own inbox too, would look the same.
+        (Some(_), _) if matches!(part, Part::Attachment(_)) => Found::Unsure,
         (Some(one), None) => Found::Yes(one.id.clone()),
         _ => Found::Ambiguous,
     }
@@ -243,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_part_is_found_by_its_words_or_as_a_message_without_any() {
+    fn a_lost_text_is_found_by_its_words_an_attachment_never() {
         let items = [
             sent("c", false, "Dạ còn ạ"),
             sent("p", true, ""),
@@ -252,10 +255,8 @@ mod tests {
         assert_eq!(find_part(&Part::Text("Dạ còn ạ"), &items, &[]), Found::Yes("m".into()));
         assert_eq!(find_part(&Part::Text("Dạ còn ạ"), &items[..2], &[]), Found::No);
         let image = attachment("i1", AttachmentKind::Image);
-        assert_eq!(
-            find_part(&Part::Attachment(&image), &items, &[]),
-            Found::Yes("p".into())
-        );
+        // A message of the page without words: maybe this one, maybe one from the Page's own inbox.
+        assert_eq!(find_part(&Part::Attachment(&image), &items, &[]), Found::Unsure);
         assert_eq!(find_part(&Part::Attachment(&image), &items, &["p".into()]), Found::No);
         let twice = [sent("m2", true, "ok"), sent("m1", true, "ok")];
         assert_eq!(

@@ -4,7 +4,8 @@
 # B: files that cannot be copied (404, over 50 MB, host not allowed) -> the message is kept, GET answers 410.
 # C: agent file replies through a flaky platform, each posted twice -> delivered once, byte for byte, with their names.
 # D: refused uploads: a type Zalo does not take 415, a program renamed to .pdf 415, over 5 MB 413.
-# E: Zalo-style API, 40 % of answers lost: a text and a file are two messages, in order, each received once.
+# E: Zalo-style API, 40 % of answers lost: a text and a file are two messages, in order, each received once. A file
+#    whose answer is lost is "unknown" (the history has only its kind) until the agent marks it.
 param([int]$Count = 20, [int]$Replies = 8)
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
@@ -139,7 +140,7 @@ try {
         $upload = Send-Upload $expected[$i] "$vnUrl%20$i.pdf"
         Send-Json "$ApiUrl/conversations/$conv/messages" @{ clientMessageId = "$run-e$i"; content = "E$i $run"; attachmentIds = @($upload.Id) } | Out-Null
     }
-    Wait-Decided "$run-e%" 240
+    $markedE = Confirm-Unknown "$run-e%" 240
     $answer = (New-Object Net.WebClient -Property @{ Encoding = [Text.Encoding]::UTF8 }).DownloadString("$PlatformUrl/admin/zalo/state")
     $zalo = $answer | ConvertFrom-Json
     $got = @($zalo.messages | Where-Object { $_.src -eq 0 })
@@ -149,7 +150,7 @@ try {
         if ($text.text -eq "E$i $run" -and $doc.file.name -ceq "$vn $i.pdf" -and (Get-Hash $doc.file.url) -eq (Get-FileHash $expected[$i] -Algorithm SHA256).Hash) { $pairs++ }
     }
     $sentE = [int](Invoke-Psql "SELECT count(*) FROM messages WHERE external_message_id LIKE 'out-$run-e%' AND delivery_status = 'sent'")
-    Write-Host "sent=$sentE/$Replies messages received=$($got.Count) text+file pairs in order=$pairs lost answers=$($zalo.counters.lostResponses)"
+    Write-Host "sent=$sentE/$Replies messages received=$($got.Count) text+file pairs in order=$pairs lost answers=$($zalo.counters.lostResponses), agent marked $markedE files"
 } finally {
     Start-Platform   # back to a healthy platform and a normal worker for the next tests
     Restart-Worker
