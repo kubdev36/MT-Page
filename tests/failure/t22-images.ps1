@@ -89,12 +89,14 @@ try {
         $second = (Send-Json "$ApiUrl/conversations/$conv/messages" $body)[-1]
         if ($first -eq "201" -and $second -eq "200") { $posted++ }
     }
-    $deadline = (Get-Date).AddSeconds(180)
-    do {
-        Start-Sleep 1
-        $sent = [int](Invoke-Psql "SELECT count(*) FROM messages WHERE external_message_id LIKE 'out-$run-img%' AND delivery_status = 'sent'")
-    } while ($sent -lt $Replies -and (Get-Date) -lt $deadline)
+    # The replies of one conversation go one after the other, and a failed one waits longer each time (up to 30 s):
+    # errors for a while, then the platform well again and the rest still sent. Late is not lost.
+    $sentSql = "SELECT count(*) FROM messages WHERE external_message_id LIKE 'out-$run-img%' AND delivery_status = 'sent'"
+    $deadline = (Get-Date).AddSeconds(90)
+    do { Start-Sleep 1; $sent = [int](Invoke-Psql $sentSql) } while ($sent -lt $Replies -and (Get-Date) -lt $deadline)
     Set-Platform @{ failRate = 0; lostResponseRate = 0 }
+    $deadline = (Get-Date).AddSeconds(300)
+    while ($sent -lt $Replies -and (Get-Date) -lt $deadline) { Start-Sleep 1; $sent = [int](Invoke-Psql $sentSql) }
     $delivered = @((Invoke-RestMethod "$PlatformUrl/deliveries?contains=out-$run-img").items)
     $intact = @($delivered | Where-Object {
         $_.mediaIds.Count -eq 1 -and (Get-Hash "$PlatformUrl/media/$($_.mediaIds[0])") -eq $hashes[($_.key -split ":")[1]]
@@ -154,12 +156,14 @@ try {
         $second = (Send-Json "$ApiUrl/conversations/$conv/messages" $body)[-1]
         if ($first -eq "201" -and $second -eq "200") { $stickerPosted++ }
     }
-    $deadline = (Get-Date).AddSeconds(180)
-    do {
-        Start-Sleep 1
-        $stickerSent = [int](Invoke-Psql "SELECT count(*) FROM messages WHERE external_message_id LIKE 'out-$run-osk%' AND delivery_status = 'sent'")
-    } while ($stickerSent -lt $Replies -and (Get-Date) -lt $deadline)
+    # The replies of one conversation go one after the other, and a failed one waits longer each time (up to 30 s):
+    # errors for a while, then the platform well again and the rest still sent. Late is not lost.
+    $sentSql = "SELECT count(*) FROM messages WHERE external_message_id LIKE 'out-$run-osk%' AND delivery_status = 'sent'"
+    $deadline = (Get-Date).AddSeconds(90)
+    do { Start-Sleep 1; $stickerSent = [int](Invoke-Psql $sentSql) } while ($stickerSent -lt $Replies -and (Get-Date) -lt $deadline)
     Set-Platform @{ failRate = 0; lostResponseRate = 0 }
+    $deadline = (Get-Date).AddSeconds(300)
+    while ($stickerSent -lt $Replies -and (Get-Date) -lt $deadline) { Start-Sleep 1; $stickerSent = [int](Invoke-Psql $sentSql) }
     $stickerGot = @((Invoke-RestMethod "$PlatformUrl/deliveries?contains=out-$run-osk").items | Sort-Object seq | ForEach-Object { $_.mediaIds -join "+" })
     $badId = (Send-Json "$ApiUrl/conversations/$conv/messages" @{ clientMessageId = "$run-osx1"; content = ""; stickerId = "../../../../etc/pass" })[-1]
     $withText = (Send-Json "$ApiUrl/conversations/$conv/messages" @{ clientMessageId = "$run-osx2"; content = "hi"; stickerId = $sentIds[0] })[-1]

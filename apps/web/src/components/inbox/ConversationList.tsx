@@ -16,6 +16,7 @@ import { readAssignees } from "@/lib/assignee-filter";
 import { personName, useAssignmentMe, usePeople } from "@/lib/assignment";
 import type { AppointmentTab } from "@/lib/api";
 import { explain } from "@/lib/errors";
+import { type HeldRow, rowToKeep } from "@/lib/list-anchor";
 import { timeDate } from "@/lib/appointments";
 import { DueNotices, useAppointmentMarks } from "./Appointments";
 
@@ -152,26 +153,35 @@ export function ConversationList({
     scrollMargin: rowsTop,
   });
 
-  // A conversation with a new message goes to the top. Below the top, the row the agent looks at stays where it is,
-  // as the browser did before (it cannot for rows placed by the virtualizer): not one row down under the pointer.
-  // At the very top the new one shows, as it did.
-  const anchor = useRef<{ key: string; offset: number } | null>(null);
-  const holdAnchor = () => {
+  // A conversation with a new message goes to the top. Below the top, the rows the agent looks at stay where they are,
+  // as the browser did before (it cannot for rows placed by the virtualizer): not one row down under the pointer, and
+  // not to the top with the row that got the message (see rowToKeep). At the very top the new one shows, as it did.
+  const held = useRef<HeldRow[]>([]);
+  const holdRows = useCallback(() => {
+    const view = scrollRef.current;
     // Rows' start and end count from the top of the scrolled content, as scrollTop does.
-    const at = scrollRef.current?.scrollTop ?? 0;
-    const row = at > 0 ? rows.getVirtualItems().find((r) => r.end > at) : undefined;
-    anchor.current = row ? { key: String(row.key), offset: at - row.start } : null;
-  };
+    const top = view?.scrollTop ?? 0;
+    held.current = [];
+    if (!view || top <= 0) return;
+    const bottom = top + view.clientHeight;
+    for (const r of rows.measurementsCache) {
+      if (r.start >= bottom) break;
+      if (r.end > top) held.current.push({ key: String(r.key), index: r.index, offset: top - r.start });
+    }
+  }, [rows]);
   useLayoutEffect(() => {
     const view = scrollRef.current;
-    const held = anchor.current;
-    if (!view || !held) return;
-    const i = visible.findIndex((v) => convKey(v.conversation) === held.key);
-    const row = i >= 0 ? rows.measurementsCache[i] : undefined;
-    if (!row) return;
-    const want = row.start + held.offset;
-    if (Math.abs(view.scrollTop - want) > 1) view.scrollTop = want;
-  }, [visible, rows]);
+    if (!view) return;
+    const at = new Map(visible.map((v, i) => [convKey(v.conversation), i]));
+    const keep = rowToKeep(held.current, (key) => at.get(key));
+    const row = keep && rows.measurementsCache[keep.index];
+    if (keep && row) {
+      const want = row.start + keep.offset;
+      if (Math.abs(view.scrollTop - want) > 1) view.scrollTop = want;
+    }
+    // Again from the new rows: a second change may come before the next scroll event.
+    holdRows();
+  }, [visible, rows, holdRows]);
 
   return (
     <aside className="flex w-[420px] shrink-0 flex-col border-r border-slate-200 bg-white">
@@ -254,7 +264,7 @@ export function ConversationList({
 
       <div
         ref={scrollRef}
-        onScroll={holdAnchor}
+        onScroll={holdRows}
         className="relative min-h-0 flex-1 overflow-y-auto bg-[#eceef1] pt-1.5 [overflow-anchor:none]"
       >
         {isLoading && <Hint text="Đang tải hội thoại…" />}
