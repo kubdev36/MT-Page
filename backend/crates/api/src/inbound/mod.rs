@@ -148,6 +148,8 @@ pub async fn receive(state: &AppState, req: &HttpRequest, body: &[u8], channel: 
                 },
                 Some(channel_id),
             ) => {
+                // Before the watermark looks up what it covers: that and the time recorded agree.
+                let at = on_our_clock(at, received_at, "receipt.clock_ahead", &trace_id);
                 if watermark {
                     let found = common::timing::pg(database::receipts::ids_up_to(
                         &state.pg,
@@ -225,6 +227,8 @@ pub async fn receive(state: &AppState, req: &HttpRequest, body: &[u8], channel: 
 /// it is kept as one we do not support, its data in `raw_payload`. Nor must a text too long: the inbox shows its
 /// beginning, the whole text stays in `raw_payload`.
 fn valid(mut message: MockWebhookRequest, now: DateTime<Utc>, trace_id: &str) -> Option<MockWebhookRequest> {
+    // Our clock behind the platform's: the message is kept, at our time, not dropped while the 200 says it was taken.
+    message.sent_at = on_our_clock(message.sent_at, now, "webhook.clock_ahead", trace_id);
     let first = match domain::validate_message(&message, now) {
         Ok(()) => return Some(message),
         Err(e) => e,
@@ -257,6 +261,17 @@ fn valid(mut message: MockWebhookRequest, now: DateTime<Utc>, trace_id: &str) ->
     }
     tracing::warn!(stage = "webhook.invalid", trace_id, error = %first, "message dropped");
     None
+}
+
+/// A platform's time ahead of ours taken as ours (domain::ahead_of_us); a warning when a clock is clearly wrong.
+fn on_our_clock(at: DateTime<Utc>, now: DateTime<Utc>, stage: &str, trace_id: &str) -> DateTime<Utc> {
+    let Some(ours) = domain::ahead_of_us(at, now) else {
+        return at;
+    };
+    if domain::far_ahead(at, now) {
+        tracing::warn!(stage, trace_id, at = %at, received_at = %now, "the platform's time is ahead of ours: ours kept");
+    }
+    ours
 }
 
 /// The first characters of a text too long, with a mark that the rest was left out.
@@ -303,5 +318,27 @@ mod tests {
         let mut bad = message("x".repeat(domain::MAX_CONTENT_CHARS + 1));
         bad.message_id = String::new();
         assert!(valid(bad, Utc::now(), "t").is_none(), "other faults still drop it");
+    }
+
+    #[test]
+    fn a_message_from_a_platform_whose_clock_is_ahead_is_kept_at_our_time() {
+        let now = Utc::now();
+        let mut ahead = message("chào shop".into());
+        ahead.sent_at = now + chrono::Duration::minutes(domain::MAX_FUTURE_SKEW_MINUTES + 10);
+        let kept = valid(ahead, now, "t").expect("kept, not dropped");
+        assert_eq!(kept.sent_at, now);
+
+        // A little ahead as well: kept as sent, it would come after a message sent later just past the line.
+        let mut close = message("chào shop".into());
+        close.sent_at = now + chrono::Duration::minutes(1);
+        assert_eq!(valid(close, now, "t").unwrap().sent_at, now);
+
+        let mut past = message("chào shop".into());
+        past.sent_at = now - chrono::Duration::seconds(3);
+        assert_eq!(
+            valid(past.clone(), now, "t").unwrap().sent_at,
+            past.sent_at,
+            "behind ours: as sent"
+        );
     }
 }

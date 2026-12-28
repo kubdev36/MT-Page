@@ -7,6 +7,7 @@
 # E: "seen" from Zalo marks our reply seen.
 # F: the customer gets the name they show on Zalo; the page notes when its last event came.
 # G: an event of an OA that is not connected is answered and dropped.
+# J: a message and a receipt whose time is ahead of our clock (ours behind) are kept, at our time, not dropped after the 200.
 # At the end the page is one of the configuration again, and the API runs without the Zalo webhook, as before.
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
@@ -121,6 +122,30 @@ try {
     $strayStored = Count "SELECT count(*) FROM messages WHERE external_message_id = '$($stray.messageId)'"
     $lost = (Invoke-RestMethod "$PlatformUrl/admin/zalo/state").counters.webhooksLost
     Write-Host "stored=$strayStored events Zalo lost=$lost"
+
+    Write-Step "J. Zalo's clock an hour ahead of ours"
+    # Signed as Zalo signs (see B), with the time of an event sent an hour ahead of our clock. The simulator always
+    # sends its own time now.
+    function Send-Ahead([string]$EventName, $Message) {
+        $at = [string]([DateTimeOffset]::UtcNow.AddHours(1).ToUnixTimeMilliseconds())
+        $body = (@{ app_id = $zaloEnv.ZALO_APP_ID; event_name = $EventName; sender = @{ id = $user }; recipient = @{ id = $oa }
+            message = $Message; timestamp = $at } | ConvertTo-Json -Compress)
+        $mac = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes("$($zaloEnv.ZALO_APP_ID)$body$at$($zaloEnv.ZALO_OA_SECRET_KEY)")) | ForEach-Object { $_.ToString("x2") })
+        $file = Join-Path ([IO.Path]::GetTempPath()) "$run-$EventName.json"
+        [IO.File]::WriteAllText($file, $body)
+        $status = & $Curl -s -o $NullOut -w "%{http_code}" -X POST "$ApiUrl/webhooks/zalo_oa" -H "Content-Type: application/json" `
+            -H "X-ZEvent-Signature: mac=$mac" --data-binary "@$file"
+        Remove-Item $file -ErrorAction SilentlyContinue
+        $status
+    }
+    $aheadStatus = Send-Ahead "user_send_text" @{ msg_id = "$run-ahead"; text = "Tu tuong lai $run" }
+    $storedJ = $aheadStatus -eq "200" -and (Wait-For { (Count "SELECT count(*) $inConversation AND m.external_message_id = '$run-ahead'") -eq 1 } 20)
+    $ourTime = Count "SELECT count(*) $inConversation AND m.external_message_id = '$run-ahead' AND m.sent_at BETWEEN now() - interval '2 minutes' AND now() + interval '1 minute'"
+    Write-Host "webhook=$aheadStatus stored=$storedJ at our time=$ourTime"
+    # And a receipt from that clock: kept too, at our time (no message of ours needed: a receipt is kept by its id).
+    $receiptStatus = Send-Ahead "user_received_message" @{ msg_ids = @("$run-ahead-r") }
+    $receiptJ = $receiptStatus -eq "200" -and (Count "SELECT count(*) FROM message_receipts WHERE channel_id = '$oa' AND provider_message_id = '$run-ahead-r' AND received_at BETWEEN now() - interval '2 minutes' AND now() + interval '1 minute'") -eq 1
+    Write-Host "receipt webhook=$receiptStatus kept at our time=$receiptJ"
     Write-Step "H. identical text from outside is retained for review, not mistaken for an echo"
     Invoke-Psql "UPDATE messages SET delivery_status = 'unknown', unsure_sent_at = now(), provider_message_id = NULL, provider_part_ids = '{}', delivery_dismissed = false WHERE external_message_id = 'out-$run-c'" | Out-Null
     $ambiguous = From-Customer @{ text = "Da con a $run"; adminId = "admin-1" }
@@ -163,6 +188,8 @@ $checks = [ordered]@{
     "G an OA not connected: answered, nothing stored"                  = ($strayStored -eq 0 -and $lost -eq 0)
     "H ambiguous identical text is durable and can be stored once"     = ($reviewed -and $retained)
     "I deferred event survives restart and is reconciled"              = ($deferred -and $reconciled)
+    "J a message timed ahead of our clock: kept, at our time"         = ($storedJ -and $ourTime -eq 1)
+    "J a receipt timed ahead of our clock: kept, at our time"         = $receiptJ
     "back as before: page of the configuration, webhook off"           = ($after -eq $before -and $closed -eq "404")
 }
 $pass = $true

@@ -90,6 +90,20 @@ fn validate_id(name: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A platform's time ahead of ours, by however little: Some(now) = take ours. One of the two clocks is wrong, most
+/// likely ours (a server whose clock drifted), and the event is real all the same: kept, not dropped, as a platform
+/// answered 200 does not send it again. Every time ahead, not only past MAX_FUTURE_SKEW_MINUTES: kept as sent up to
+/// that line and taken as ours past it, a message just past it would get a time before the one just before it, and
+/// fall below what staff have read.
+pub fn ahead_of_us(at: DateTime<Utc>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    (at > now).then_some(now)
+}
+
+/// Far enough ahead (past MAX_FUTURE_SKEW_MINUTES) that a clock is wrong, not merely a little off: worth a warning.
+pub fn far_ahead(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    at > now + chrono::Duration::minutes(MAX_FUTURE_SKEW_MINUTES)
+}
+
 fn validate_time(name: &str, at: DateTime<Utc>, now: DateTime<Utc>) -> Result<(), String> {
     if at > now + chrono::Duration::minutes(MAX_FUTURE_SKEW_MINUTES) {
         return Err(format!(
