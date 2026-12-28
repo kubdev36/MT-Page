@@ -84,8 +84,7 @@ switch ($Action) {
         $expectedMedia = [IO.Path]::GetFullPath((Join-Path $root "backend\media-stack"))
         if ($mediaTarget -ne $expectedMedia) { throw "refusing to clear unexpected media path: $mediaTarget" }
         Remove-Item -LiteralPath $mediaTarget -Recurse -Force -ErrorAction SilentlyContinue
-        Push-Location $Backend; try { & $ApiExe migrate | Out-Null } finally { Pop-Location }
-        if ($LASTEXITCODE) { throw "migrate failed" }
+        Invoke-Migrate
         Write-Step "start api + worker + mock platform"
         Start-Api | Out-Null
         Start-Worker | Out-Null
