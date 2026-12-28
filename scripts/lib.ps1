@@ -31,6 +31,21 @@ New-Item -ItemType Directory -Force $Logs | Out-Null
 
 function Write-Step($text) { Write-Host "`n==> $text" -ForegroundColor Cyan }
 
+# Migrations, tried a few times: a PostgreSQL container that just made its data directory restarts once after its
+# first start, and a connection made in between is reset. Throws with the last output when every try failed.
+function Invoke-Migrate {
+    Push-Location $Backend
+    try {
+        for ($try = 1; $try -le 5; $try++) {
+            $out = & $ApiExe migrate 2>&1
+            if (-not $LASTEXITCODE) { return }
+            Start-Sleep -Seconds 2
+        }
+    } finally { Pop-Location }
+    $out | Out-Host
+    throw "migrate failed"
+}
+
 # A command line for the system shell, e.g. "docker start x 2>&1": cmd on Windows, where PowerShell 5.1 would turn
 # the stderr lines of a native tool into red error records, sh elsewhere.
 function Invoke-Shell([string]$Command) {

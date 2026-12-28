@@ -15,8 +15,7 @@ Stop-Platform   # holds mtm-sim open, the build would fail to replace it
 if (-not $NoBuild) { Build-Release }
 
 Write-Step "migrate"
-& $ApiExe migrate | Out-Null
-if ($LASTEXITCODE) { throw "migrate failed" }
+Invoke-Migrate
 
 # Only the sticker picker needs them: no reason to stop without internet.
 if (-not $NoStickers) {

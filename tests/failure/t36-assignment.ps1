@@ -7,6 +7,8 @@
 # D: Bắt đầu / Ngừng nhận hội thoại and the presence report show in /assignment/people.
 # F: a leader not given the page of a conversation does not see its assignment, nor give it, nor split it, nor reach
 #    it through any other route that names it (404).
+# G: the messages of a new customer not stored yet (worker stopped, provisional id) are not for an agent who sees only
+#    their own conversations.
 # The setup found at the start is put back at the end.
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 # The API answers UTF-8; PowerShell 5.1 would read curl in the console code page and put the names of the
@@ -167,7 +169,28 @@ try {
     Write-Host "page $otherPage only: read=$offRead assign=$offAssign messages,notes,unpin,unmute=$($offOthers -join ',') split=$(@($offSplit.items)[0] | ConvertTo-Json -Compress); still with $stillAgent"
     $pageOk = $offRead -eq "404" -and $offAssign -eq "404" -and @($offSplit.items)[0].error -and -not @($offSplit.items)[0].conversation -and
         $stillAgent -eq $agentId -and -not ($offOthers | Where-Object { $_ -ne "404" })
+
+    Write-Step "G: a new customer's message not stored yet (provisional id): for those who see the whole page only"
+    Stop-Worker
+    $hook = Join-Path ([IO.Path]::GetTempPath()) "$run-hook.json"
+    [IO.File]::WriteAllText($hook, (@{
+        platform = "mock"; channelId = $Channel; messageId = "$run-pending"; senderId = "$run-pending"; conversationId = "$run-pending"
+        content = "hi"; sentAt = (Get-Date).ToUniversalTime().ToString("o")
+    } | ConvertTo-Json -Compress))
+    $null = & $Curl -s -o $NullOut -X POST -H "Content-Type: application/json" --data-binary "@$hook" "$ApiUrl/webhooks/mock"
+    $deadline = (Get-Date).AddSeconds(15)
+    do {
+        Start-Sleep -Milliseconds 300
+        $provisional = @(((Invoke-Api "GET" "/conversations?channels=$Channel").Body | ConvertFrom-Json).items | Where-Object { $_.externalConversationId -eq "$run-pending" })[0]
+    } while (-not $provisional -and (Get-Date) -lt $deadline)
+    $pendingId = if ($provisional) { $provisional.id } else { 0 }
+    $directorReads = @(((Invoke-Api "GET" "/conversations/$pendingId/messages?channels=$Channel").Body | ConvertFrom-Json).items).Count
+    $agentGets = Invoke-Api "GET" "/conversations/$pendingId/messages?channels=$Channel" $null $agent
+    $agentReads = @(($agentGets.Body | ConvertFrom-Json).items).Count
+    Write-Host "provisional id=$pendingId; the director reads $directorReads, the agent $agentReads ($($agentGets.Code))"
+    $pendingOk = $pendingId -lt 0 -and $directorReads -eq 1 -and $agentGets.Code -eq "200" -and $agentReads -eq 0
 } finally {
+    Restart-Worker
     # The setups saved above replaced the configurations found, so their ids are gone: they go back as new ones
     # (as restoreAssignment of the e2e tests does), or the save is refused as "deleted by someone else".
     foreach ($c in @($saved.configs)) {
@@ -189,6 +212,7 @@ $checks = [ordered]@{
     "D receiving and presence show in people"                      = $presenceOk
     "E the setup is put back"                                      = ($restored -eq "200")
     "F a page not given: its conversations 404 on every route"     = $pageOk
+    "G a message not stored yet: not for an agent who sees their own" = $pendingOk
 }
 $pass = $true
 foreach ($k in $checks.Keys) { Write-Host "$(if ($checks[$k]) { 'PASS' } else { 'FAIL' }) $k"; $pass = $pass -and $checks[$k] }

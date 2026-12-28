@@ -316,8 +316,14 @@ async fn messages(
     let id = path.into_inner();
 
     // Negative id = provisional conversation; empty once committed (the client switches to the real one).
+    // The route guard cannot look it up (it is not stored): as in the list, not yet stored means nobody has it yet,
+    // so only those who see the whole channel get its messages (Chia hội thoại).
     if id < 0 {
-        return match read_merge::pending_for_conversation(&state.pg, &state.pending, &scope, id).await {
+        let vis = match state.visibility(&me.0).await {
+            Ok(v) => v,
+            Err(e) => return db_error("messages.visibility", e),
+        };
+        return match read_merge::pending_for_conversation(&state.pg, &state.pending, &vis.whole(&scope), id).await {
             Ok(items) => HttpResponse::Ok().json(Page {
                 items,
                 next_cursor: None,
