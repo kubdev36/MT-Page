@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE apalis.jobs SET run_at = now() + make_interval(secs => $2)\n         WHERE id = $1 AND status IN ('Queued', 'Running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0502fd201849e530561ba3164a5479b0e809b604f947c88ec2c4065397c170ba"
+}

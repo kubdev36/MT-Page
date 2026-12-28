@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE apalis.jobs SET status = 'Pending', lock_by = NULL, lock_at = NULL,\n             run_at = now() + make_interval(secs => $2),\n             metadata = COALESCE(metadata, ''::hstore)\n                 || hstore($3, COALESCE(metadata -> $3, (extract(epoch FROM now()) * 1000)::bigint::text))\n         WHERE id = $1 AND status IN ('Queued', 'Running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8cfd89c85eeb3fc21448e3b63eef59f4cfe3c3915a513e4de8e08edbb25fd6bc"
+}

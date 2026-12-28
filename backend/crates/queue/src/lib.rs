@@ -155,6 +155,61 @@ pub async fn replay_failed(pool: &PgPool, id: Option<&str>, attempts: i32) -> Re
     Ok(done.rows_affected())
 }
 
+// A job waits without holding a worker slot (concurrency): instead of sleeping in its handler, it moves its own
+// `run_at`, which `apalis.get_jobs` and the lock of a fetched job both require to be past. apalis 1.2 does not touch
+// `run_at` when it records a result, so the job is fetched again only then. The handler runs these while its job is
+// `Queued` or `Running`; its Lock event, if not yet written, then no longer matches (`run_at` is ahead), and is
+// dropped anyway when written with the result.
+
+/// The failed attempt being finished is tried again only after `delay`. Then the handler returns its error, and
+/// apalis records `Failed` with one attempt more, as before. `false`: the job was not found running.
+pub async fn retry_after(pool: &PgPool, job_id: &str, delay: std::time::Duration) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE apalis.jobs SET run_at = now() + make_interval(secs => $2)
+         WHERE id = $1 AND status IN ('Queued', 'Running')",
+        job_id,
+        delay.as_secs_f64(),
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Key of the job's metadata (apalis keeps it as text) holding when it started to wait, in ms since 1970.
+const WAITING_SINCE: &str = "mtm_waiting_since_ms";
+
+/// Since when the job has been waiting ([`wait_again`]), `None` if it never has.
+pub async fn waiting_since(pool: &PgPool, job_id: &str) -> Result<Option<chrono::DateTime<chrono::Utc>>, sqlx::Error> {
+    let ms = sqlx::query_scalar!(
+        r#"SELECT (metadata -> $2)::bigint AS "ms" FROM apalis.jobs WHERE id = $1"#,
+        job_id,
+        WAITING_SINCE,
+    )
+    .fetch_optional(pool)
+    .await?
+    .flatten();
+    Ok(ms.and_then(chrono::DateTime::from_timestamp_millis))
+}
+
+/// Puts the job back as not started, to run again after `delay`, without an attempt more: waiting is not failing.
+/// The first time, notes when it started to wait. Then the handler returns `Ok`: apalis' record of that result looks
+/// for the job under this worker, finds it under none, and changes nothing. `false`: the job was not found running.
+pub async fn wait_again(pool: &PgPool, job_id: &str, delay: std::time::Duration) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE apalis.jobs SET status = 'Pending', lock_by = NULL, lock_at = NULL,
+             run_at = now() + make_interval(secs => $2),
+             metadata = COALESCE(metadata, ''::hstore)
+                 || hstore($3, COALESCE(metadata -> $3, (extract(epoch FROM now()) * 1000)::bigint::text))
+         WHERE id = $1 AND status IN ('Queued', 'Running')",
+        job_id,
+        delay.as_secs_f64(),
+        WAITING_SINCE,
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 /// Only one worker process cleans at a time.
 const CLEANUP_LOCK_KEY: i64 = 0x4D54_4D43_4C4E; // "MTMCLN"
 

@@ -21,7 +21,10 @@ pub const DB_RETRY_DELAYS: [Duration; 3] = [
 /// How long a message of the page waits for a reply of its conversation that is on its way: the platform's echo of
 /// our reply may come before the sender recorded the reply's id. Above the sender's lookups (about 14 s).
 const ECHO_WAIT: Duration = Duration::from_secs(20);
-const ECHO_POLL: Duration = Duration::from_millis(500);
+/// While it waits, it looks again after half the time waited so far, within these bounds. It does not hold a worker
+/// slot meanwhile (`queue::wait_again`).
+const ECHO_POLL_MIN: Duration = Duration::from_millis(500);
+const ECHO_POLL_MAX: Duration = Duration::from_secs(4);
 
 #[derive(Clone)]
 pub struct IngestDeps {
@@ -47,10 +50,22 @@ pub async fn handle_ingest(
     let result = ingest_once(envelope, &task_id, &deps).await;
     if result.is_err() {
         let wait = backoff(attempt.current());
-        tracing::warn!(stage = "job.backoff", job_id = %task_id, attempt = attempt.current(), wait_ms = wait.as_millis() as u64);
-        tokio::time::sleep(wait).await;
+        // The wait is the job's `run_at`, not a sleep holding a worker slot: after a PostgreSQL blip, the failed
+        // jobs must not keep the next customers' messages waiting.
+        let moved = queue::retry_after(&deps.pool, &task_id.to_string(), wait).await;
+        tracing::warn!(stage = "job.backoff", job_id = %task_id, attempt = attempt.current(), wait_ms = wait.as_millis() as u64,
+            in_slot = !matches!(moved, Ok(true)));
+        if !matches!(moved, Ok(true)) {
+            // PostgreSQL still unreachable: nothing can be stored anyway, so waiting here costs nothing.
+            tokio::time::sleep(wait).await;
+        }
     }
     result
+}
+
+/// Half the time waited so far, within the bounds.
+fn echo_poll(waited: Duration) -> Duration {
+    (waited / 2).clamp(ECHO_POLL_MIN, ECHO_POLL_MAX)
 }
 
 async fn ingest_once(envelope: MessageEnvelope, task_id: &TaskId, deps: &IngestDeps) -> Result<(), BoxDynError> {
@@ -108,31 +123,39 @@ async fn ingest_once(envelope: MessageEnvelope, task_id: &TaskId, deps: &IngestD
     Ok(())
 }
 
-/// A message the page sent (ADR-030): stored on its own, not in a batch. They are few, and one may have to wait.
+/// A message the page sent (ADR-030): stored on its own, not in a batch. They are few, and one may have to wait: the
+/// job is then put back to look again later ([`queue::wait_again`]), up to `ECHO_WAIT` from its first wait.
 async fn shop_message(pool: &PgPool, envelope: MessageEnvelope, task_id: &TaskId) -> Result<(), BoxDynError> {
-    let deadline = Instant::now() + ECHO_WAIT;
     let key = envelope.message_key();
-    loop {
-        match persist_shop_message(pool, &envelope).await {
-            Ok(ShopMessage::Wait) if Instant::now() < deadline => tokio::time::sleep(ECHO_POLL).await,
-            Ok(ShopMessage::Wait) => {
-                database::shop_review::defer(pool, &envelope, "reply_still_in_flight", None).await?;
-                tracing::warn!(stage = "shop_message.deferred", job_id = %task_id, trace_id = %envelope.trace_id,
-                    message_key = %key, "event saved for reconciliation while a reply is still in flight");
-                return Ok(());
-            }
-            Ok(outcome) => {
-                tracing::info!(stage = "shop_message.done", job_id = %task_id, trace_id = %envelope.trace_id,
-                    message_key = %key, ?outcome);
-                return Ok(());
-            }
-            Err(e) => {
-                tracing::error!(stage = "db.failed", job_id = %task_id, trace_id = %envelope.trace_id,
-                    message_key = %key, error = %e);
-                return Err(e.into());
-            }
-        }
+    let job_id = task_id.to_string();
+    let db_failed = |e: sqlx::Error| -> BoxDynError {
+        tracing::error!(stage = "db.failed", job_id = %task_id, trace_id = %envelope.trace_id,
+            message_key = %key, error = %e);
+        e.into()
+    };
+    let outcome = persist_shop_message(pool, &envelope).await.map_err(db_failed)?;
+    if outcome != ShopMessage::Wait {
+        tracing::info!(stage = "shop_message.done", job_id = %task_id, trace_id = %envelope.trace_id,
+            message_key = %key, ?outcome);
+        return Ok(());
     }
+    let since = queue::waiting_since(pool, &job_id).await.map_err(db_failed)?;
+    let waited = since.map_or(Duration::ZERO, |s| {
+        (chrono::Utc::now() - s).to_std().unwrap_or_default()
+    });
+    if waited >= ECHO_WAIT {
+        database::shop_review::defer(pool, &envelope, "reply_still_in_flight", None).await?;
+        tracing::warn!(stage = "shop_message.deferred", job_id = %task_id, trace_id = %envelope.trace_id,
+            message_key = %key, "event saved for reconciliation while a reply is still in flight");
+        return Ok(());
+    }
+    let poll = echo_poll(waited);
+    if !queue::wait_again(pool, &job_id, poll).await.map_err(db_failed)? {
+        return Err(format!("job {job_id} not found running, cannot put it back to wait").into());
+    }
+    tracing::info!(stage = "shop_message.wait", job_id = %task_id, trace_id = %envelope.trace_id,
+        message_key = %key, waited_ms = waited.as_millis() as u64, again_in_ms = poll.as_millis() as u64);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -148,5 +171,21 @@ mod tests {
         let covered: Duration = waits.iter().map(|&w| Duration::from_millis(w)).sum::<Duration>()
             + DB_RETRY_DELAYS.iter().sum::<Duration>() * 10;
         assert!(covered > Duration::from_secs(120), "{covered:?}");
+    }
+
+    #[test]
+    fn an_echo_looks_again_often_at_first_then_less() {
+        let ms = |s: f64| echo_poll(Duration::from_secs_f64(s)).as_millis() as u64;
+        assert_eq!(
+            [ms(0.0), ms(0.6), ms(2.0), ms(5.0), ms(19.0)],
+            [500, 500, 1000, 2500, 4000]
+        );
+        // About 10 looks over ECHO_WAIT, none holding a slot.
+        let (mut waited, mut looks) = (Duration::ZERO, 0);
+        while waited < ECHO_WAIT {
+            waited += echo_poll(waited);
+            looks += 1;
+        }
+        assert!((8..=14).contains(&looks), "{looks}");
     }
 }
