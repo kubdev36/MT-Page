@@ -62,25 +62,60 @@ test("thousands of conversations: only the rows in view are in the page, the one
   console.log(`rows of the run in the page after loading ${CONVERSATIONS}: ${inPage}`);
   expect(inPage).toBeLessThan(60);
 
-  // In the middle of the list, a conversation comes to the top: the row under the pointer does not move.
+  // The run's rows in the list's box, once the virtualizer has drawn them after a scroll: the one at the top edge
+  // (maybe partly out of sight), and one well inside (the virtualizer also keeps a few out of sight).
+  const inView = async () => {
+    let seen = { edge: "", inside: "" };
+    await expect(async () => {
+      seen = await list.evaluate((el, pattern) => {
+        const view = el.getBoundingClientRect();
+        const ours = [...el.querySelectorAll("button")]
+          .map((b) => ({ r: b.getBoundingClientRect(), name: b.textContent?.match(new RegExp(pattern))?.[0] ?? "" }))
+          .filter((b) => b.name && b.r.bottom > view.top + 1 && b.r.top < view.bottom)
+          .sort((x, y) => x.r.top - y.r.top);
+        const inside = ours.find((b) => b.r.top > view.top + 100 && b.r.bottom < view.bottom - 100);
+        return { edge: ours[0]?.name ?? "", inside: inside?.name ?? "" };
+      }, `${run}-c\\d{3}`);
+      expect(seen.edge).not.toBe("");
+      expect(seen.inside).not.toBe("");
+      expect(seen.inside).not.toBe(seen.edge);
+    }).toPass({ timeout: 10_000 });
+    return seen;
+  };
+  const rowOf = (name: string) => page.locator("aside").getByRole("button", { name: new RegExp(name) });
+  /** Where a row is now; null when it is not in the page (the virtualizer took it out). Does not wait for it. */
+  const yOf = async (name: string) =>
+    (await rowOf(name).count()) ? ((await rowOf(name).boundingBox({ timeout: 1_000 }).catch(() => null))?.y ?? null) : null;
+  const top = () => list.evaluate((el) => el.scrollTop);
+  /** Still in the page, within 2 px of where it was. */
+  const stillAt = async (name: string, y: number | null, what: string) => {
+    const now = await yOf(name);
+    expect(now, `${what}: still in view`).not.toBeNull();
+    expect(Math.abs(now! - y!), `${what}: moved`).toBeLessThanOrEqual(2);
+  };
+
+  // In the middle of the list, a new conversation comes to the top: the row under the pointer does not move.
   await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight / 2 }));
-  // A row well inside the list's box: the virtualizer also keeps a few above and below it, out of sight.
-  const name = await list.evaluate((el, pattern) => {
-    const view = el.getBoundingClientRect();
-    const row = [...el.querySelectorAll("button")].find((b) => {
-      const r = b.getBoundingClientRect();
-      return r.top > view.top + 100 && r.bottom < view.bottom - 100 && new RegExp(pattern).test(b.textContent ?? "");
-    });
-    return row?.textContent?.match(new RegExp(pattern))?.[0] ?? "";
-  }, `${run}-c\\d{3}`);
-  expect(name).not.toBe("");
-  const row = page.locator("aside").getByRole("button", { name: new RegExp(name) });
-  const before = (await row.boundingBox())!.y;
+  const { inside: name } = await inView();
+  const before = await yOf(name);
   const height = await list.evaluate((el) => el.scrollHeight);
   await inBatches(1, (api) => says(api, `${run}-new`, "Tin moi"));
   await expect.poll(() => list.evaluate((el) => el.scrollHeight)).toBeGreaterThan(height);
   await page.waitForTimeout(300);
-  expect(Math.abs((await row.boundingBox())!.y - before)).toBeLessThanOrEqual(2);
+  await stillAt(name, before, "the row looked at, after a new conversation came");
+
+  // The row at the top of the view gets a message and goes to the top of the list: the others stay, the list does
+  // not follow it up.
+  const { edge, inside } = await inView();
+  const was = await yOf(inside);
+  const scrolled = await top();
+  const edgeWas = await yOf(edge);
+  await inBatches(1, (api) => says(api, edge, "Tin moi nua"));
+  // Gone from where it was: at the top of the list, out of the view.
+  await expect.poll(() => yOf(edge)).not.toBe(edgeWas);
+  await page.waitForTimeout(300);
+  await stillAt(inside, was, "the row looked at, after the one above it got a message");
+  expect(Math.abs((await top()) - scrolled)).toBeLessThan(200);
 
   // A row far down opens its conversation.
   await openConversation(page, name);
