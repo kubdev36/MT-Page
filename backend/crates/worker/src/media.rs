@@ -23,10 +23,16 @@ const BUSY_POLL: Duration = Duration::from_millis(20);
 const ERROR_BACKOFF: Duration = Duration::from_secs(1);
 /// Downloads at the same time.
 const PARALLEL: usize = 16;
-/// Whole download. With `voice::TIMEOUT`, below `DOWNLOAD_LEASE_SECS`.
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45);
-/// With the delays below, about 20 minutes of platform outage.
-const MAX_ATTEMPTS: i32 = 12;
+/// Opening the connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Without a byte for this long, the download is given up: the link is dead, not slow.
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// Whole download, however steady: 50 MB in this time is about 60 KB/s. The claim is extended meanwhile.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// How often a download still going on extends its claim, well inside `DOWNLOAD_LEASE_SECS`.
+const LEASE_EVERY: Duration = Duration::from_secs(20);
+/// With the delays below, about 20 minutes of platform outage. Also checked when claiming (`claim_downloads`).
+const MAX_ATTEMPTS: i32 = rows::MAX_DOWNLOAD_ATTEMPTS;
 /// Enough of an image to recognize it.
 const HEAD_BYTES: usize = 16;
 const SAVE_ONLY: &str = "application/octet-stream";
@@ -48,8 +54,11 @@ enum DownloadError {
 
 impl Downloader {
     pub fn new(pool: PgPool, cfg: &AppConfig) -> anyhow::Result<Self> {
+        // No overall timeout here: a large file on a slow but steady link must finish. `DOWNLOAD_TIMEOUT` is
+        // checked between reads, so that a partial file is discarded.
         let http = reqwest::Client::builder()
-            .timeout(DOWNLOAD_TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(STALL_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
@@ -102,7 +111,7 @@ impl Downloader {
     }
 
     async fn process(&self, job: &DownloadJob) {
-        let recorded = match self.download(job).await {
+        let recorded = match self.download_leased(job).await {
             Ok((content_type, size)) => {
                 tracing::info!(stage = "media.stored", media_id = %job.id, attempt = job.attempts, content_type, bytes = size);
                 rows::mark_stored(&self.pool, &job.id, content_type, size as i64).await
@@ -122,7 +131,35 @@ impl Downloader {
         }
     }
 
-    async fn download(&self, job: &DownloadJob) -> Result<(&'static str, usize), DownloadError> {
+    /// [`Self::download`], extending the claim every `LEASE_EVERY` while it goes on.
+    async fn download_leased(&self, job: &DownloadJob) -> Result<(&'static str, usize), DownloadError> {
+        let work = self.download(job, tokio::time::Instant::now() + DOWNLOAD_TIMEOUT);
+        tokio::pin!(work);
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + LEASE_EVERY, LEASE_EVERY);
+        let mut leased = true;
+        loop {
+            tokio::select! {
+                done = &mut work => return done,
+                _ = tick.tick(), if leased => match rows::extend_lease(&self.pool, &job.id, job.attempts).await {
+                    Ok(true) => {}
+                    // Another worker has it (downloading twice is harmless): finish, but stop extending.
+                    Ok(false) => {
+                        tracing::warn!(stage = "media.lease_lost", media_id = %job.id, attempt = job.attempts);
+                        leased = false;
+                    }
+                    Err(e) => tracing::warn!(stage = "media.lease_error", media_id = %job.id, error = %e,
+                        "claim not extended, tried again shortly"),
+                },
+            }
+        }
+    }
+
+    /// Gives up at `deadline`, between two reads.
+    async fn download(
+        &self,
+        job: &DownloadJob,
+        deadline: tokio::time::Instant,
+    ) -> Result<(&'static str, usize), DownloadError> {
         use DownloadError::{Permanent, Transient};
         let url = Url::parse(&job.source_url).map_err(|e| Permanent(format!("invalid url: {e}")))?;
         if !host_allowed(&url, &self.allowed_hosts) {
@@ -131,11 +168,9 @@ impl Downloader {
                 url.host_str().unwrap_or("")
             )));
         }
-        let mut response = self
-            .http
-            .get(url)
-            .send()
+        let mut response = tokio::time::timeout_at(deadline, self.http.get(url).send())
             .await
+            .map_err(|_| too_long())?
             .map_err(|e| Transient(format!("request failed: {}", e.without_url())))?;
         let status = response.status();
         if !status.is_success() {
@@ -146,12 +181,12 @@ impl Downloader {
         }
         let disk = |e: std::io::Error| Transient(format!("cannot write the file: {e}"));
         if job.kind == "audio" {
-            let (bytes, content_type) = self.playable(job, read_voice(&mut response).await?).await;
+            let (bytes, content_type) = self.playable(job, read_voice(&mut response, deadline).await?).await;
             self.store.write(&job.id, &bytes).await.map_err(disk)?;
             return Ok((content_type, bytes.len()));
         }
         let mut writer = self.store.create(&job.id).await.map_err(disk)?;
-        match copy(&mut response, &mut writer, &job.kind).await {
+        match copy(&mut response, &mut writer, &job.kind, deadline).await {
             Ok(done) => writer.commit().await.map(|()| done).map_err(disk),
             Err(e) => {
                 writer.discard().await;
@@ -176,13 +211,27 @@ impl Downloader {
     }
 }
 
-async fn read_voice(response: &mut reqwest::Response) -> Result<Vec<u8>, DownloadError> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
+fn too_long() -> DownloadError {
+    DownloadError::Transient(format!("not done after {} min", DOWNLOAD_TIMEOUT.as_secs() / 60))
+}
+
+/// The next piece of the body, `None` at its end. A stall longer than `STALL_TIMEOUT` is an error of `chunk`.
+async fn next_chunk(
+    response: &mut reqwest::Response,
+    deadline: tokio::time::Instant,
+) -> Result<Option<impl std::ops::Deref<Target = [u8]>>, DownloadError> {
+    tokio::time::timeout_at(deadline, response.chunk())
         .await
-        .map_err(|e| DownloadError::Transient(format!("read failed: {}", e.without_url())))?
-    {
+        .map_err(|_| too_long())?
+        .map_err(|e| DownloadError::Transient(format!("read failed: {}", e.without_url())))
+}
+
+async fn read_voice(
+    response: &mut reqwest::Response,
+    deadline: tokio::time::Instant,
+) -> Result<Vec<u8>, DownloadError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = next_chunk(response, deadline).await? {
         if bytes.len() + chunk.len() > MAX_VOICE_BYTES {
             return Err(DownloadError::Permanent(format!("larger than {MAX_VOICE_BYTES} bytes")));
         }
@@ -196,6 +245,7 @@ async fn copy(
     response: &mut reqwest::Response,
     writer: &mut MediaWriter,
     kind: &str,
+    deadline: tokio::time::Instant,
 ) -> Result<(&'static str, usize), DownloadError> {
     use DownloadError::{Permanent, Transient};
     let limit = if matches!(kind, "file" | "video") {
@@ -204,11 +254,7 @@ async fn copy(
         MAX_IMAGE_BYTES
     };
     let (mut head, mut size) = (Vec::with_capacity(HEAD_BYTES), 0);
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| Transient(format!("read failed: {}", e.without_url())))?
-    {
+    while let Some(chunk) = next_chunk(response, deadline).await? {
         // Counted while reading: Content-Length may be missing or wrong.
         size += chunk.len();
         if size > limit {

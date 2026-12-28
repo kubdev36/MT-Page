@@ -329,7 +329,15 @@ async fn voice(state: Shared, name: web::Path<String>) -> HttpResponse {
     HttpResponse::Ok().content_type("audio/amr").body(bytes)
 }
 
-/// Any name is a small PDF, except `missing*` (404) and `big*` (one byte over the 50 MB the worker takes).
+/// `slow*`: this many bytes...
+const SLOW_BYTES: usize = 4 * 1024 * 1024;
+/// ...in pieces of this size...
+const SLOW_PIECE: usize = 16 * 1024;
+/// ...one every this long: 64 KB/s, so about 64 s, more than a claim lasts without being extended.
+const SLOW_EVERY: Duration = Duration::from_millis(250);
+
+/// Any name is a small PDF, except `missing*` (404), `big*` (one byte over the 50 MB the worker takes), `slow*`
+/// (4 MB at 64 KB/s) and `stall*` (one piece, then nothing more, the connection left open).
 #[get("/files/{name}")]
 async fn file(state: Shared, name: web::Path<String>) -> HttpResponse {
     if let Some(failure) = injected_failure(&state).await {
@@ -337,6 +345,28 @@ async fn file(state: Shared, name: web::Path<String>) -> HttpResponse {
     }
     if name.starts_with("missing") {
         return HttpResponse::NotFound().finish();
+    }
+    let stall = name.starts_with("stall");
+    if stall || name.starts_with("slow") {
+        let pieces = if stall { 1 } else { SLOW_BYTES / SLOW_PIECE };
+        let body = futures::stream::unfold(0, move |sent| async move {
+            if sent == pieces {
+                if stall {
+                    tokio::time::sleep(Duration::from_secs(3600)).await;
+                }
+                return None;
+            }
+            if sent > 0 {
+                tokio::time::sleep(SLOW_EVERY).await;
+            }
+            Some((
+                Ok::<_, actix_web::Error>(web::Bytes::from(vec![b'x'; SLOW_PIECE])),
+                sent + 1,
+            ))
+        });
+        return HttpResponse::Ok()
+            .content_type("application/octet-stream")
+            .streaming(body);
     }
     let bytes = if name.starts_with("big") {
         vec![0; 50 * 1024 * 1024 + 1]

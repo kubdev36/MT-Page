@@ -361,6 +361,67 @@ async fn a_claim_is_a_lease_that_expires() {
 
 #[tokio::test]
 #[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn a_long_download_keeps_its_claim_and_a_file_is_not_claimed_forever() {
+    let _guard = CLAIMS.lock().await;
+    let pool = pool().await;
+    let channel = unique("tries");
+    let scope = [channel.clone()];
+    persist_batch(&pool, &[image_message(&channel, 1, 1)]).await.unwrap();
+    let id = format!("{channel}-1-0");
+    let claim = || async {
+        media::claim_downloads(&pool, 10_000)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|j| j.id == id)
+            .map(|j| j.attempts)
+    };
+    let lease_runs_out = || async {
+        sqlx::query!("UPDATE media SET next_attempt_at = now() WHERE id = $1", id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+
+    // Still downloading when the lease would run out: extended, so nobody else takes the file.
+    assert_eq!(claim().await, Some(1));
+    lease_runs_out().await;
+    assert!(media::extend_lease(&pool, &id, 1).await.unwrap());
+    assert_eq!(claim().await, None, "extended");
+    // Too late: another worker took it meanwhile. The first one no longer extends the second one's claim.
+    lease_runs_out().await;
+    assert_eq!(claim().await, Some(2));
+    assert!(!media::extend_lease(&pool, &id, 1).await.unwrap());
+
+    // Each claim ends with the worker dying: no result is ever recorded.
+    for attempt in 3..=media::MAX_DOWNLOAD_ATTEMPTS {
+        lease_runs_out().await;
+        assert_eq!(claim().await, Some(attempt));
+    }
+    lease_runs_out().await;
+    assert_eq!(claim().await, None, "not claimed a 13th time");
+    assert!(matches!(
+        media::find(&pool, &scope, &id).await.unwrap(),
+        Some(MediaState::Failed)
+    ));
+    let error = sqlx::query_scalar!("SELECT last_error FROM media WHERE id = $1", id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        error.as_deref(),
+        Some("no result after 12 tries (the worker stopped during the download)")
+    );
+    // A worker still downloading that file in the end stores it all the same.
+    media::mark_stored(&pool, &id, "image/png", 10).await.unwrap();
+    assert!(matches!(
+        media::find(&pool, &scope, &id).await.unwrap(),
+        Some(MediaState::Stored { .. })
+    ));
+}
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
 async fn a_reply_uses_each_upload_once_and_only_from_its_channel() {
     let pool = pool().await;
     let channel = unique("reply");

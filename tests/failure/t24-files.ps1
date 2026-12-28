@@ -4,6 +4,8 @@
 # B: files that cannot be copied (404, over 50 MB, host not allowed) -> the message is kept, GET answers 410.
 # C: agent file replies through a flaky platform, each posted twice -> delivered once, byte for byte, with their names.
 # D: refused uploads: a type Zalo does not take 415, a program renamed to .pdf 415, over 5 MB 413.
+# F: a file that takes about 64 s (more than a claim lasts unextended) is stored whole on its first claim; one whose
+#    bytes stop coming is given up after 30 s and retried later.
 # E: Zalo-style API, 40 % of answers lost: a text and a file are two messages, in order, each received once. A file
 #    whose answer is lost is "unknown" (the history has only its kind) until the agent marks it.
 param([int]$Count = 20, [int]$Replies = 8)
@@ -97,6 +99,21 @@ try {
     $gone = @($badIds | Where-Object { (Get-Hash "$ApiUrl/media/$_") -eq "HTTP 410" }).Count
     Invoke-Psql "SELECT d.source_url || ' -> ' || d.last_error $ofRun '$run-bad%'" | Out-Host
 
+    Write-Step "F. a slow file (4 MB at 64 KB/s, about 64 s) and one that stops coming"
+    $slowSent = Send-Inbound "slow" "slow" "" @{ type = "file"; url = "$PlatformUrl/files/slow-$run.pdf"; name = "slow.pdf" }
+    $stallSent = Send-Inbound "stall" "slow" "" @{ type = "file"; url = "$PlatformUrl/files/stall-$run.pdf"; name = "stall.pdf" }
+    $deadline = (Get-Date).AddSeconds(150)
+    # The rows appear once the messages are stored: wait for a result, not for the end of "pending".
+    while ((Get-Date) -lt $deadline -and (Invoke-Psql "SELECT d.status $ofRun '$run-slow'") -notin "stored", "failed") { Start-Sleep 2 }
+    while ((Get-Date) -lt $deadline -and -not (Invoke-Psql "SELECT d.last_error $ofRun '$run-stall'")) { Start-Sleep 2 }
+    $slow = Invoke-Psql "SELECT d.status || ' ' || coalesce(d.size_bytes, 0) || ' ' || d.attempts $ofRun '$run-slow'"
+    $stall = Invoke-Psql "SELECT d.status || ' ' || d.attempts || ' ' || coalesce(d.last_error, '') $ofRun '$run-stall'"
+    # Not left retrying (30 s each) during the next tests.
+    $null = Invoke-Psql "UPDATE media d SET status = 'failed' FROM messages m WHERE m.id = d.message_id AND m.external_message_id = '$run-stall' AND d.status = 'pending'"
+    Write-Host "slow: $slow (status, bytes, claims) | stall: $stall"
+    $slowOk = $slowSent -eq "200" -and $slow -eq "stored 4194304 1"
+    $stallOk = $stallSent -eq "200" -and $stall -like "pending * read failed*"
+
     Write-Step "C. $Replies file replies, each posted twice, 30 % errors, 20 % lost answers"
     $conv = Invoke-Psql "SELECT id FROM conversations WHERE external_conversation_id = '$run-conv-0'"
     $hashes = @{}; $posted = 0
@@ -166,6 +183,7 @@ $checks = [ordered]@{
     "C delivered once each, in order, intact, with their names"  = ($delivered.Count -eq $Replies -and $intact -eq $Replies)
     "D refused: .xlsx 415, program named .pdf 415, too big 413"  = ($excel -eq "415" -and $fake -eq "415" -and $tooBig -eq "413")
     "E answers really lost"                                      = ($zalo.counters.lostResponses -gt 0)
+    "F slow file stored whole, claimed once; a stalled one retried" = ($slowOk -and $stallOk)
     "E text, then file, each received exactly once"              = ($sentE -eq $Replies -and $got.Count -eq 2 * $Replies -and $pairs -eq $Replies)
 }
 $pass = $true
