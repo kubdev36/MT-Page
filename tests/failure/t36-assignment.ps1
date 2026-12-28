@@ -5,7 +5,8 @@
 # C: the one allowed to split (leader) gives a conversation to the agent; a second try with the old version is refused (409);
 #    the history keeps who gave it; an agent without the right cannot give it away (403).
 # D: Bắt đầu / Ngừng nhận hội thoại and the presence report show in /assignment/people.
-# F: a leader not given the page of a conversation does not see its assignment, nor give it, nor split it (404).
+# F: a leader not given the page of a conversation does not see its assignment, nor give it, nor split it, nor reach
+#    it through any other route that names it (404).
 # The setup found at the start is put back at the end.
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 # The API answers UTF-8; PowerShell 5.1 would read curl in the console code page and put the names of the
@@ -159,9 +160,13 @@ try {
     if ($split.Code -ne "200") { throw "split answered $($split.Code) $($split.Body)" }
     $offSplit = $split.Body | ConvertFrom-Json
     $stillAgent = ((Invoke-Api "GET" "/conversations/$given/assignment").Body | ConvertFrom-Json).conversation.assigneeId
-    Write-Host "page $otherPage only: read=$offRead assign=$offAssign split=$(@($offSplit.items)[0] | ConvertTo-Json -Compress); still with $stillAgent"
+    # The guard checks the page of every route that names a conversation, also of one whose handler does not
+    # (taking away a pin or a mute).
+    $offOthers = @("GET /conversations/$given/messages", "GET /conversations/$given/notes", "DELETE /conversations/$given/pin", "DELETE /conversations/$given/mute") |
+        ForEach-Object { $m, $p = $_ -split " "; (Invoke-Api $m $p $null $leader).Code }
+    Write-Host "page $otherPage only: read=$offRead assign=$offAssign messages,notes,unpin,unmute=$($offOthers -join ',') split=$(@($offSplit.items)[0] | ConvertTo-Json -Compress); still with $stillAgent"
     $pageOk = $offRead -eq "404" -and $offAssign -eq "404" -and @($offSplit.items)[0].error -and -not @($offSplit.items)[0].conversation -and
-        $stillAgent -eq $agentId
+        $stillAgent -eq $agentId -and -not ($offOthers | Where-Object { $_ -ne "404" })
 } finally {
     # The setups saved above replaced the configurations found, so their ids are gone: they go back as new ones
     # (as restoreAssignment of the e2e tests does), or the save is refused as "deleted by someone else".
@@ -183,7 +188,7 @@ $checks = [ordered]@{
     "C leader assigns; old version 409; history; agent cannot"     = $assignOk
     "D receiving and presence show in people"                      = $presenceOk
     "E the setup is put back"                                      = ($restored -eq "200")
-    "F a page not given: its conversations 404, cannot be split"   = $pageOk
+    "F a page not given: its conversations 404 on every route"     = $pageOk
 }
 $pass = $true
 foreach ($k in $checks.Keys) { Write-Host "$(if ($checks[$k]) { 'PASS' } else { 'FAIL' }) $k"; $pass = $pass -and $checks[$k] }

@@ -164,6 +164,20 @@ pub async fn message_owner(
     .map(|r| (r.channel_id, r.assignee_id, r.team_id)))
 }
 
+/// [`owner`] of the conversation of an appointment (Lịch hẹn).
+pub async fn appointment_owner(
+    pool: &PgPool,
+    appointment_id: i64,
+) -> Result<Option<(String, Option<i64>, Option<i64>)>, sqlx::Error> {
+    Ok(sqlx::query!(
+        "SELECT c.channel_id, c.assignee_id, c.team_id FROM appointments a JOIN conversations c ON c.id = a.conversation_id WHERE a.id = $1",
+        appointment_id
+    )
+    .fetch_optional(pool)
+    .await?
+    .map(|r| (r.channel_id, r.assignee_id, r.team_id)))
+}
+
 /// [`owner`] of the conversation a stored file is in, through its message or its note. `None` for a file of a
 /// quick message, one uploaded and not sent yet, or an unknown id.
 pub async fn media_owner(

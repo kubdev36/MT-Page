@@ -62,6 +62,17 @@ jobs:
         run: cargo build --workspace --all-targets --locked
       - name: Clippy (warnings fail)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The build above reads the schema cached in .sqlx/: it misses a query whose SQL is unchanged while a
+      # migration changed its columns' types or nullability. Checked against an empty database with only the
+      # migrations, as README.md says to make the cache (sqlx-cli is kept in ~/.cargo/bin by rust-cache).
+      - name: SQL cache matches the migrations (.sqlx)
+        env:
+          DATABASE_URL: postgres://poc:poc@127.0.0.1:55432/mtmpage_sqlx
+        run: |
+          cargo install sqlx-cli --version =0.9.1 --locked --no-default-features --features postgres,rustls
+          PGPASSWORD=poc psql -h 127.0.0.1 -p 55432 -U poc -d mtmpage -c "CREATE DATABASE mtmpage_sqlx"
+          ./target/debug/mtm-api migrate
+          cargo sqlx prepare --workspace --check -- --all-targets
       - name: Test (unit and integration)
         run: cargo test --workspace --locked -- --include-ignored
 
