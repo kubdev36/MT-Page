@@ -6,9 +6,12 @@ use std::time::Duration;
 use contracts::{AttachmentDto, AttachmentKind, MessageEnvelope};
 use sqlx::{PgPool, Postgres, Transaction};
 
-/// A claimed download is retried after this if nobody recorded its result (worker died).
-/// Must stay well above the download timeout.
+/// A claimed download is retried after this if nobody recorded its result (worker died). The worker extends it
+/// while the download goes on ([`extend_lease`]), so a large file on a slow link is not taken by a second worker.
 pub const DOWNLOAD_LEASE_SECS: u64 = 60;
+/// Claims of one file, the last included. A file still pending after that many (the worker died each time, or its
+/// task panicked, before recording a result) is failed at the next claim instead of being tried forever.
+pub const MAX_DOWNLOAD_ATTEMPTS: i32 = 12;
 
 /// Schedules the downloads of newly stored messages, in the message transaction.
 pub(crate) async fn insert_pending(
@@ -65,20 +68,46 @@ pub struct DownloadJob {
     pub attempts: i32,
 }
 
+/// Up to `limit` downloads that are due, each leased for [`DOWNLOAD_LEASE_SECS`]. In the same statement, a due file
+/// already claimed [`MAX_DOWNLOAD_ATTEMPTS`] times is failed: its last claim ended without a result.
 pub async fn claim_downloads(pool: &PgPool, limit: i64) -> Result<Vec<DownloadJob>, sqlx::Error> {
     sqlx::query_as!(
         DownloadJob,
-        r#"UPDATE media SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $2)
+        r#"WITH exhausted AS (
+             UPDATE media SET status = 'failed',
+                 last_error = 'no result after ' || attempts || ' tries (the worker stopped during the download)'
+             WHERE id IN (
+                 SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now() AND attempts >= $3
+                 FOR UPDATE SKIP LOCKED
+             )
+         )
+         UPDATE media SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $2)
          WHERE id IN (
-             SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now()
+             SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now() AND attempts < $3
              ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED
          )
          RETURNING id, source_url AS "source_url!", kind AS "kind!", attempts"#,
         limit,
         DOWNLOAD_LEASE_SECS as f64,
+        MAX_DOWNLOAD_ATTEMPTS,
     )
     .fetch_all(pool)
     .await
+}
+
+/// Keeps the claim of a download that is still going on. `false`: the claim is no longer this one (it ran out and
+/// another worker took the file, or a result was recorded).
+pub async fn extend_lease(pool: &PgPool, id: &str, attempts: i32) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE media SET next_attempt_at = now() + make_interval(secs => $3)
+         WHERE id = $1 AND status = 'pending' AND attempts = $2",
+        id,
+        attempts,
+        DOWNLOAD_LEASE_SECS as f64,
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// Call after the file is on disk. Harmless if a second worker downloaded it too.

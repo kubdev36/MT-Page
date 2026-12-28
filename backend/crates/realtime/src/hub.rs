@@ -1,6 +1,9 @@
 //! In-process fan-out: one event, serialized once, shared by all WebSocket sessions.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use contracts::{Audience, RealtimeEvent};
 use tokio::sync::broadcast;
@@ -22,6 +25,9 @@ pub struct HubMessage {
 #[derive(Clone)]
 pub struct Hub {
     tx: broadcast::Sender<HubMessage>,
+    /// Counts the events after which what people see may be different: the split's settings changed, or events
+    /// were missed (resync). Moved before the sockets get the event, so whoever reads it then reads the new setup.
+    assignment_changes: Arc<AtomicU64>,
 }
 
 impl Default for Hub {
@@ -33,7 +39,15 @@ impl Default for Hub {
 impl Hub {
     pub fn new() -> Self {
         let (tx, _) = broadcast::channel(HUB_CAPACITY);
-        Self { tx }
+        Self {
+            tx,
+            assignment_changes: Arc::default(),
+        }
+    }
+
+    /// See `assignment_changes`: a setup read at another count is not the current one.
+    pub fn assignment_changes(&self) -> u64 {
+        self.assignment_changes.load(Ordering::Acquire)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<HubMessage> {
@@ -41,6 +55,12 @@ impl Hub {
     }
 
     pub fn publish(&self, event: &RealtimeEvent) {
+        if matches!(
+            event,
+            RealtimeEvent::AssignmentChanged { .. } | RealtimeEvent::Resync { .. }
+        ) {
+            self.assignment_changes.fetch_add(1, Ordering::AcqRel);
+        }
         match serde_json::to_string(event) {
             Ok(json) => {
                 // Err only means no WebSocket is connected.
@@ -90,7 +110,9 @@ mod tests {
         assert_eq!(m.audience, Audience::Channel);
         assert!(!m.assignment_changed);
 
+        let before = hub.assignment_changes();
         hub.publish(&RealtimeEvent::AssignmentChanged { event_id: "e1".into() });
+        assert_eq!(hub.assignment_changes(), before + 1);
         let m = rx.recv().await.unwrap();
         assert!(
             m.assignment_changed,

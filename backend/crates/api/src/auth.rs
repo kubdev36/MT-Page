@@ -296,11 +296,13 @@ pub fn required_right(method: &str, path: &str) -> Need {
     }
 }
 
-/// What a request is about, when it names a stored conversation, message or file.
+/// What a request is about, when it names a stored conversation, message, appointment or file.
 #[derive(Debug, PartialEq)]
 enum About {
     Conversation(i64),
     Message(i64),
+    /// Lịch hẹn: hidden with its conversation.
+    Appointment(i64),
     /// A stored file: hidden with the conversation of its message or note.
     Media(String),
     /// An id that is not plain digits once decoded, e.g. `1%2B` or `%2D`: no client of ours writes one; refused for
@@ -308,8 +310,8 @@ enum About {
     Unreadable,
 }
 
-/// `/conversations/{id}/...`, `/messages/{id}/...` or `/media/{id}`, in the path as the router reads it. What it
-/// leaves encoded (`%2F`, `%25`, `%2B`) is refused: an id is plain digits.
+/// `/conversations/{id}/...`, `/messages/{id}/...`, `/appointments/{id}...` or `/media/{id}`, in the path as the
+/// router reads it. What it leaves encoded (`%2F`, `%25`, `%2B`) is refused: an id is plain digits.
 fn about_in_path(path: &str) -> Option<About> {
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     // Only plain digits, with a minus for the provisional conversations (not yet stored, nothing to check).
@@ -324,25 +326,35 @@ fn about_in_path(path: &str) -> Option<About> {
         // Every route under these with a third part has the id second (`/conversations/search` has two parts).
         ["conversations", s, _, ..] => id(s, About::Conversation),
         ["messages", s, _, ..] => id(s, About::Message),
+        // `/appointments/{id}` has two parts, like the lists `/appointments/waiting` and `/appointments/open`: a
+        // part starting with a letter is a list.
+        ["appointments", s, ..] if !s.starts_with(|c: char| c.is_ascii_alphabetic()) => id(s, About::Appointment),
         ["media", s] if s.contains('%') => Some(About::Unreadable),
         ["media", s] if !s.is_empty() => Some(About::Media(s.to_string())),
         _ => None,
     }
 }
 
+/// The conversation `about` names is not there for `staff`: on a page they are not given (Phân quyền page), or one
+/// Chia hội thoại does not show them. Checked here for every route that names one, so a handler that forgets
+/// `state.scope` still shows nothing of a page someone does not work on.
 async fn hidden(state: &AppState, staff: &Staff, about: About) -> Result<bool, sqlx::Error> {
     let vis = state.visibility(staff).await?;
-    if vis.all {
+    // Every page and everything on them: no query. A page no longer connected is left to the handlers' scope.
+    if vis.all && staff.pages.is_none() {
         return Ok(false);
     }
     let owner = match about {
         About::Conversation(id) => database::assignment::owner(&state.pg, id).await?,
         About::Message(id) => database::assignment::message_owner(&state.pg, id).await?,
+        About::Appointment(id) => database::assignment::appointment_owner(&state.pg, id).await?,
         About::Media(id) => database::assignment::media_owner(&state.pg, &id).await?,
         About::Unreadable => return Ok(true),
     };
     Ok(match owner {
-        Some((channel, assignee, team)) => !vis.sees(&channel, assignee, team),
+        Some((channel, assignee, team)) => {
+            !state.allowed_pages(staff).contains(&channel) || !vis.sees(&channel, assignee, team)
+        }
         // The handler says it is not there.
         None => false,
     })
@@ -857,6 +869,13 @@ mod tests {
         assert_eq!(about("/conversations/5/messages"), Some(About::Conversation(5)));
         assert_eq!(about("/conversations/5/notes/9"), Some(About::Conversation(5)));
         assert_eq!(about("/messages/7/retry"), Some(About::Message(7)));
+        assert_eq!(about("/appointments/4"), Some(About::Appointment(4)));
+        assert_eq!(about("/appointments/4/done"), Some(About::Appointment(4)));
+        assert_eq!(about("/appointments/%34/cancel"), Some(About::Unreadable));
+        assert_eq!(about("/appointments/-4"), None);
+        assert_eq!(about("/appointments/waiting"), None);
+        assert_eq!(about("/appointments/open"), None);
+        assert_eq!(about("/appointments"), None);
         assert_eq!(about("/conversations"), None);
         assert_eq!(about("/conversations/0/messages"), None);
         // Provisional (not stored yet): nothing to check.

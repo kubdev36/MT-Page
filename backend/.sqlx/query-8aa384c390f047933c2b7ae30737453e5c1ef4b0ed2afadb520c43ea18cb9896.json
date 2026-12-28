@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE media SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $2)\n         WHERE id IN (\n             SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now()\n             ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED\n         )\n         RETURNING id, source_url AS \"source_url!\", kind AS \"kind!\", attempts",
+  "query": "WITH exhausted AS (\n             UPDATE media SET status = 'failed',\n                 last_error = 'no result after ' || attempts || ' tries (the worker stopped during the download)'\n             WHERE id IN (\n                 SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now() AND attempts >= $3\n                 FOR UPDATE SKIP LOCKED\n             )\n         )\n         UPDATE media SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $2)\n         WHERE id IN (\n             SELECT id FROM media WHERE status = 'pending' AND next_attempt_at <= now() AND attempts < $3\n             ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED\n         )\n         RETURNING id, source_url AS \"source_url!\", kind AS \"kind!\", attempts",
   "describe": {
     "columns": [
       {
@@ -51,7 +51,8 @@
     "parameters": {
       "Left": [
         "Int8",
-        "Float8"
+        "Float8",
+        "Int4"
       ]
     },
     "nullable": [
@@ -61,5 +62,5 @@
       false
     ]
   },
-  "hash": "7f8047b8621dfc14de73dfce9a7ea43a9133ec6f2f86b4718e3eddff75943787"
+  "hash": "8aa384c390f047933c2b7ae30737453e5c1ef4b0ed2afadb520c43ea18cb9896"
 }

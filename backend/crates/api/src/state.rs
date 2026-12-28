@@ -1,10 +1,13 @@
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use common::AppConfig;
+use contracts::{AssignmentConfigDto, AssignmentSettings};
 use database::{
     assignment::{self, Visibility},
     staff::Staff,
@@ -29,17 +32,37 @@ pub struct AppState {
     pub outbound_waker: QueueWaker,
     pub media: MediaStore,
     pub sessions: crate::auth::SessionCache,
-    pub visibility: VisibilityCache,
+    pub assignment: AssignmentCache,
     /// The connected pages (ADR-030).
     pub channels: Arc<crate::channels::Channels>,
 }
 
-/// What each person sees (Chia hội thoại), found again at most every VISIBILITY_FOR: one or two queries less per request.
-/// So a change of the settings reaches another API instance up to this late; this one forgets at once.
+/// The split's settings and configurations (Chia hội thoại): the same for everyone, so read once (7 queries) and what
+/// each person sees is worked out from them in memory. Read again after it changes: saved here, or an
+/// `assignment.changed` event from another API instance (the hub counts them, see [`Hub::assignment_changes`]),
+/// or events missed. At the latest after SETUP_FOR, in case an event is lost.
 #[derive(Default)]
-pub struct VisibilityCache(Mutex<HashMap<i64, (Instant, Arc<Visibility>)>>);
+pub struct AssignmentCache {
+    /// Held while the setup is read: when it changes, one request reads it again and the others wait for that,
+    /// not one read per WebSocket.
+    loaded: tokio::sync::Mutex<Option<Loaded>>,
+    /// Saved on this instance.
+    saved: AtomicU64,
+}
 
-const VISIBILITY_FOR: Duration = Duration::from_secs(3);
+struct Loaded {
+    at: Instant,
+    /// The (hub, saved) counts when it was read.
+    changes: (u64, u64),
+    setup: Arc<Setup>,
+}
+
+struct Setup {
+    settings: AssignmentSettings,
+    configs: Vec<AssignmentConfigDto>,
+}
+
+const SETUP_FOR: Duration = Duration::from_secs(10);
 
 impl AppState {
     /// The pages `staff` may work on (Phân quyền page), of the connected ones.
@@ -64,36 +87,53 @@ impl AppState {
         Ok(scope)
     }
 
-    /// See [`VisibilityCache`].
+    /// What `staff` sees, with the rights they have now: from the setup of [`AssignmentCache`], no query while it is
+    /// current.
     pub async fn visibility(&self, staff: &Staff) -> Result<Arc<Visibility>, sqlx::Error> {
-        if let Some((at, v)) = self
-            .visibility
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&staff.id)
-            && at.elapsed() < VISIBILITY_FOR
-        {
-            return Ok(v.clone());
+        if staff.can(assignment::VIEW_ALL) {
+            return Ok(Arc::new(Visibility::everything(staff.id)));
         }
-        let v = Arc::new(
-            assignment::visibility(
-                &self.pg,
-                staff.id,
-                staff.can(assignment::VIEW_ALL),
-                &self.channels.ids(),
-            )
-            .await?,
-        );
-        let mut map = self.visibility.0.lock().unwrap_or_else(|e| e.into_inner());
-        if map.len() > 10_000 {
-            map.clear();
-        }
-        map.insert(staff.id, (Instant::now(), v.clone()));
-        Ok(v)
+        let setup = self.assignment_setup().await?;
+        Ok(Arc::new(assignment::visibility_with(
+            &setup.settings,
+            &setup.configs,
+            staff.id,
+            false,
+            &self.channels.ids(),
+        )))
     }
 
-    pub fn forget_visibility(&self) {
-        self.visibility.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    async fn assignment_setup(&self) -> Result<Arc<Setup>, sqlx::Error> {
+        let mut loaded = self.assignment.loaded.lock().await;
+        // Counted before reading: a change while it is read leaves it at the old count, so it is read again.
+        let changes = (
+            self.hub.assignment_changes(),
+            self.assignment.saved.load(Ordering::Acquire),
+        );
+        if let Some(l) = loaded.as_ref()
+            && l.changes == changes
+            && l.at.elapsed() < SETUP_FOR
+        {
+            return Ok(l.setup.clone());
+        }
+        let settings = assignment::settings(&self.pg).await?;
+        // With the split off everyone sees everything: the configurations are not needed.
+        let configs = if settings.enabled {
+            assignment::configs(&self.pg).await?
+        } else {
+            Vec::new()
+        };
+        let setup = Arc::new(Setup { settings, configs });
+        *loaded = Some(Loaded {
+            at: Instant::now(),
+            changes,
+            setup: setup.clone(),
+        });
+        Ok(setup)
+    }
+
+    /// The split's settings were saved here: read at once, not when the event comes back.
+    pub fn assignment_saved(&self) {
+        self.assignment.saved.fetch_add(1, Ordering::AcqRel);
     }
 }

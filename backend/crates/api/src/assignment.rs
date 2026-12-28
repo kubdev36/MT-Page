@@ -71,7 +71,7 @@ async fn put_setup(state: web::Data<AppState>, me: Me, body: web::Json<Assignmen
     }
     match assignment::save(&state.pg, &body, &state.channels.ids()).await {
         Ok(Save::Saved) => {
-            state.forget_visibility();
+            state.assignment_saved();
             setup_answer(&state).await
         }
         Ok(Save::Invalid(why)) => invalid(&why),
