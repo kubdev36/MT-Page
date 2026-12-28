@@ -144,9 +144,22 @@ $noCookie = Open-Socket $null "http://${apiHost}:3000"
 $otherPort = Open-Socket $withNew.Token "http://${apiHost}:3002"
 $good = Open-Socket $withNew.Token "http://${apiHost}:3000"
 Write-Host "foreign page=$($foreign.State) other program on this host=$($otherPort.State) no cookie=$($noCookie.State) web app=$($good.State)"
+# The page's heartbeat (apps/web lib/heartbeat): "ping" is answered "pong", whatever else comes first.
+$buffer = New-Object 'System.ArraySegment[byte]' -ArgumentList (, (New-Object byte[] 65536))
+$pong = $false
+if ($good.State -eq "Open") {
+    $ping = [Text.Encoding]::UTF8.GetBytes("ping")
+    $good.SendAsync((New-Object 'System.ArraySegment[byte]' -ArgumentList (, $ping)), "Text", $true, [Threading.CancellationToken]::None).Wait(5000) | Out-Null
+    $until = (Get-Date).AddSeconds(5)
+    while (-not $pong -and (Get-Date) -lt $until) {
+        $task = $good.ReceiveAsync($buffer, [Threading.CancellationToken]::None)
+        if (-not $task.Wait(5000)) { break }
+        $pong = [Text.Encoding]::UTF8.GetString($buffer.Array, 0, $task.Result.Count) -eq '{"type":"pong"}'
+    }
+}
+Write-Host "ping answered: $pong"
 $null = Invoke-StaffCli @("lock", $user)
 # The server checks every 30 s: read until it closes.
-$buffer = New-Object 'System.ArraySegment[byte]' -ArgumentList (, (New-Object byte[] 65536))
 $deadline = (Get-Date).AddSeconds(45)
 $closeCode = $null
 $started = Get-Date
@@ -161,7 +174,7 @@ while ((Get-Date) -lt $deadline -and $good.State -eq "Open") {
     }
 }
 Write-Host "after the lock: state=$($good.State) close code=$closeCode"
-$socketChecks = $foreign.State -ne "Open" -and $otherPort.State -ne "Open" -and $noCookie.State -ne "Open" -and $closeCode -eq 4401
+$socketChecks = $foreign.State -ne "Open" -and $otherPort.State -ne "Open" -and $noCookie.State -ne "Open" -and $closeCode -eq 4401 -and $pong
 $null = Invoke-StaffCli @("unlock", $user)
 
 Write-Step "G forged address, other site"
@@ -341,7 +354,7 @@ $checks = [ordered]@{
     "C logout, lock and new password end the session"        = $ended
     "D 10 wrong passwords block that username for a while"   = $throttled
     "E a note records who wrote it"                          = $byName
-    "F socket: cookie and same host; closed by a lock"       = $socketChecks
+    "F socket: cookie and same host; answers ping; closed by a lock" = $socketChecks
     "G forged address ignored, other sites refused"          = $guarded
     "H Vietnamese password signs in; parallel guesses limited" = $limited
     "I wrong passwords through Next do not keep everyone out" = $notEveryone

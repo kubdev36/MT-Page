@@ -35,6 +35,9 @@ pub enum Found {
     No,
     /// Several new messages look like it.
     Ambiguous,
+    /// A new photo, file or sticker of the page is there, but the history cannot tell it from one sent from the
+    /// platform's own app at the same time: only the kind can be compared. Left to the agent, never taken as sent.
+    Unsure,
 }
 
 /// What the sender does when the answer to a request is lost.

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Download, Loader2, MicOff, Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { type AttachmentDto, mediaUrl } from "@/lib/api";
+import { type AttachmentDto, mediaUrl, FILE_TIMEOUT_MS } from "@/lib/api";
 import { clockTime, playTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { pauseOthers, useMediaStatus } from "./playback";
@@ -141,7 +141,7 @@ export function MessageVoice({ attachment, sentAt }: { attachment: AttachmentDto
 
 /** Duration, and how loud each part is (0 to 1). `null` = the browser cannot play it. */
 async function readSound(src: string) {
-  const response = await fetch(src);
+  const response = await fetch(src, { signal: AbortSignal.timeout(FILE_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const bytes = await response.arrayBuffer();
   // Low rate: enough to draw, little memory.

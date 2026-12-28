@@ -233,7 +233,8 @@ fn part<'a>(text: &'a str, attachments: &'a [AttachmentDto], n: usize) -> Part<'
     }
 }
 
-/// `known` = ids that already belong to another reply.
+/// `known` = ids that already belong to another reply. A text is found by its words; a photo, file or sticker only
+/// by its kind, which one sent from the OA's Zalo app would share: [`Found::Unsure`], left to the agent.
 fn find_part(part: &Part, items: &[HistoryItem], known: &[String]) -> Found {
     // Photos, files and stickers are compared by kind only: the docs do not say what else the history has of them.
     let same = |i: &&HistoryItem| match part.attachment.map(|a| a.kind) {
@@ -256,6 +257,8 @@ fn find_part(part: &Part, items: &[HistoryItem], known: &[String]) -> Found {
         .filter(same);
     match (matches.next(), matches.next()) {
         (None, _) => Found::No,
+        // A photo sent from the OA's own Zalo app meanwhile would look the same: not taken as this one.
+        (Some(_), _) if part.attachment.is_some() => Found::Unsure,
         (Some(one), None) => Found::Yes(one.id.clone()),
         _ => Found::Ambiguous,
     }
@@ -371,7 +374,8 @@ mod tests {
     }
 
     #[test]
-    fn a_file_is_not_mistaken_for_a_photo() {
+    fn a_photo_file_or_sticker_is_never_taken_as_sent() {
+        // Only the kind can be compared: one sent from the OA's Zalo app meanwhile would look the same.
         let file = attachment("f1", AttachmentKind::File);
         let part = Part {
             text: "",
@@ -382,8 +386,18 @@ mod tests {
             item("t", true, Other, ""),
             item("f", true, File, ""),
         ];
-        assert_eq!(find_part(&part, &items, &[]), Found::Yes("f".into()));
+        assert_eq!(find_part(&part, &items, &[]), Found::Unsure);
+        // Nothing of its kind: not a photo, not a text.
         assert_eq!(find_part(&part, &items[..2], &[]), Found::No);
+        // A file of another reply is not this one.
+        assert_eq!(find_part(&part, &items, &["f".into()]), Found::No);
+
+        let image = attachment("i1", AttachmentKind::Image);
+        let part = Part {
+            text: "Dạ đây ạ",
+            attachment: Some(&image),
+        };
+        assert_eq!(find_part(&part, &items, &[]), Found::Unsure);
 
         let sticker = attachment("s1", AttachmentKind::Sticker);
         let part = Part {
@@ -392,8 +406,12 @@ mod tests {
         };
         assert_eq!(find_part(&part, &items, &[]), Found::No);
         assert_eq!(
-            find_part(&part, &[item("s", true, Sticker, "")], &[]),
-            Found::Yes("s".into())
+            find_part(
+                &part,
+                &[item("s", true, Sticker, ""), item("s2", true, Sticker, "")],
+                &[]
+            ),
+            Found::Unsure
         );
     }
 

@@ -316,6 +316,12 @@ impl Sender {
                 self.unknown(job, &format!("có nhiều tin giống nhau trong lịch sử {name}"))
                     .await
             }
+            Found::Unsure => {
+                let reason = format!(
+                    "lịch sử {name} có ảnh, file hoặc sticker mới của page, nhưng không biết là tin này hay tin gửi từ app {name}"
+                );
+                self.unknown(job, &reason).await
+            }
             Found::No => {
                 let checks = job.delivery_checks + 1;
                 match CHECK_DELAYS.get(checks as usize) {

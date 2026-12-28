@@ -1,6 +1,6 @@
 import { ImageOff } from "lucide-react";
 import { useEffect, useState } from "react";
-import { type AttachmentDto, mediaUrl } from "@/lib/api";
+import { type AttachmentDto, mediaUrl, REQUEST_TIMEOUT_MS } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 /** An inbound image shows up in the chat before the worker has copied it from the platform. */
@@ -73,7 +73,7 @@ export function useRetriedImage(attachment: AttachmentDto) {
       // <img> does not say why. 410 = the worker gave up on it (404 link, not an image, host not allowed): no use
       // waiting. 404 = not copied yet: try again later.
       if (attachment.localUrl) return setState(next);
-      fetch(src, { method: "HEAD", cache: "no-store" })
+      fetch(src, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
         .then((r) => setState(r.status === 410 ? "failed" : next))
         .catch(() => setState(next));
     },

@@ -1316,6 +1316,21 @@ pub enum RealtimeEvent {
         #[serde(default)]
         team_id: Option<i64>,
     },
+    /// Someone read the conversation (unread is one count for the whole shop): set it to 0 on every screen, unless
+    /// the screen has a message newer than `last_message_at`, which came after this read and is still unread.
+    #[serde(rename = "conversation.read", rename_all = "camelCase")]
+    ConversationRead {
+        event_id: String,
+        channel_id: String,
+        conversation_id: i64,
+        /// The last message when it was read.
+        last_message_at: Option<DateTime<Utc>>,
+        /// Who had the conversation (Chia hội thoại): only they, and those who see the whole channel, get the event.
+        #[serde(default)]
+        assignee_id: Option<i64>,
+        #[serde(default)]
+        team_id: Option<i64>,
+    },
     /// The customer's details changed (a staff member, or a phone or email the customer wrote): `conversation`
     /// carries the new name and phone; load the customer again.
     #[serde(rename = "customer.updated", rename_all = "camelCase")]
@@ -1361,7 +1376,8 @@ impl RealtimeEvent {
             | Self::ConversationLabels { channel_id, .. }
             | Self::CustomerUpdated { channel_id, .. }
             | Self::ConversationAssignment { channel_id, .. }
-            | Self::ConversationNotes { channel_id, .. } => Some(channel_id),
+            | Self::ConversationNotes { channel_id, .. }
+            | Self::ConversationRead { channel_id, .. } => Some(channel_id),
             Self::AssignmentChanged { .. }
             | Self::AppointmentsChanged { .. }
             | Self::LabelsChanged { .. }
@@ -1403,6 +1419,9 @@ impl RealtimeEvent {
                 assignee_id, team_id, ..
             }
             | Self::ConversationNotes {
+                assignee_id, team_id, ..
+            }
+            | Self::ConversationRead {
                 assignee_id, team_id, ..
             } => Audience::Owners {
                 staff: assignee_id.iter().copied().collect(),

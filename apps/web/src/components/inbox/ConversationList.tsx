@@ -14,6 +14,7 @@ import { relativeTime } from "@/lib/format";
 import { readAssignees } from "@/lib/assignee-filter";
 import { personName, useAssignmentMe, usePeople } from "@/lib/assignment";
 import type { AppointmentTab } from "@/lib/api";
+import { explain } from "@/lib/errors";
 import { timeDate } from "@/lib/appointments";
 import { DueNotices, useAppointmentMarks } from "./Appointments";
 
@@ -209,7 +210,7 @@ export function ConversationList({
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-[#eceef1] pt-1.5">
         {isLoading && <Hint text="Đang tải hội thoại…" />}
-        {error && <Hint text={`Lỗi: ${error.message}`} />}
+        {error && <Hint text={`${explain(error, "Chưa tải được danh sách hội thoại.")}`} />}
         {text && !searching && search.error && <Hint text="Chưa tìm được trong tin cũ. Hãy gõ cụ thể hơn hoặc thử lại." />}
         {text && [...text].length < MIN_MESSAGE_CHARS && (
           <p className="px-3 py-2 text-xs text-slate-500">Gõ từ {MIN_MESSAGE_CHARS} ký tự để tìm cả trong nội dung tin.</p>

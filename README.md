@@ -11,7 +11,7 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 **Chiều gửi (trả lời):** UI → API lưu tin trả lời + lịch gửi + event trong một transaction → worker gửi tới nền tảng (giả lập bằng `mtm-sim platform`) → trạng thái Đang gửi / Đã gửi / Gửi lỗi về UI qua outbox.
 
 - Không mất tin: chính dòng `messages` là hàng đợi gửi; worker chết thì sau 30 s việc gửi được nhận lại.
-- Không trùng: mã tin do client tạo (bấm 2 lần vẫn 1 tin); mỗi lần gửi mang cùng `Idempotency-Key`, nền tảng giữ một bản. Zalo không có khóa này: khi mất phản hồi, worker tra lịch sử chứ không gửi lại; không thấy thì hiện "Chưa rõ đã gửi" để nhân viên chọn.
+- Không trùng: mã tin do client tạo (bấm 2 lần vẫn 1 tin); mỗi lần gửi mang cùng `Idempotency-Key`, nền tảng giữ một bản. Zalo không có khóa này: khi mất phản hồi, worker tra lịch sử chứ không gửi lại; không thấy thì hiện "Chưa rõ đã gửi" để nhân viên chọn. Lịch sử chỉ cho so được chữ: ảnh, file, sticker mất phản hồi luôn hiện "Chưa rõ đã gửi", vì ảnh shop gửi cùng lúc từ app Zalo (hay hộp thư của Page Facebook) trông giống hệt. Nhân viên xem trên nền tảng rồi bấm "Đã gửi" (phần còn lại của tin được gửi tiếp) hoặc "Gửi lại".
 - Thử lại tự động khi nền tảng lỗi tạm thời (1, 2, 4 … 30 s, tối đa `OUTBOUND_MAX_ATTEMPTS` lần); lỗi 4xx thì đánh dấu lỗi ngay; nhân viên bấm "Thử lại" để gửi lại tin lỗi.
 - Giữ thứ tự trong từng hội thoại: tin sau chỉ được gửi khi tin trước đã gửi xong hoặc đã lỗi hẳn.
 
@@ -130,7 +130,7 @@ Mọi API và WebSocket đều cần đăng nhập (ADR-027), trừ webhook và 
 | `mtm-api staff lock <tên>` / `unlock <tên>` | Khóa, mở khóa; khóa thì bị đăng xuất ngay, WebSocket đang mở bị đóng trong vòng 30 giây |
 | `mtm-api staff list` | Danh sách, lần dùng gần nhất |
 
-Phiên đăng nhập hết khi không dùng 12 giờ, và dài nhất 7 ngày. API nhớ phiên 5 giây để không hỏi DB ở mọi request, nên khóa hay đổi mật khẩu có hiệu lực chậm nhất sau 5 giây. Yêu cầu POST, PUT, DELETE từ trang của site khác bị từ chối (403). Sai mật khẩu 10 lần trong 15 phút thì tên đó bị chặn 15 phút (50 lần với một địa chỉ IP). Tên trong ghi chú, lịch sử nhãn và từ khóa {STAFF_NAME} là tên hiển thị của người đăng nhập. Demo có sẵn tài khoản `lan` và `minh`, mật khẩu `demo-2026`. Test và `mtm-sim` dùng tài khoản `tester` (tạo tự động, xem `Connect-Api` trong `scripts/lib.ps1`).
+Phiên đăng nhập hết khi không dùng 12 giờ, và dài nhất 7 ngày. API nhớ phiên 5 giây để không hỏi DB ở mọi request, nên khóa hay đổi mật khẩu có hiệu lực chậm nhất sau 5 giây. Yêu cầu POST, PUT, DELETE từ trang của site khác bị từ chối (403). Sai mật khẩu 10 lần trong 15 phút thì tên đó bị chặn 15 phút ở địa chỉ IP đó; ở địa chỉ khác vẫn đăng nhập được (50 lần với một địa chỉ IP, mọi tên; 100 lần với một tên, mọi địa chỉ). Khi không biết địa chỉ (chưa đặt `TRUSTED_PROXIES`) thì chặn tên đó ở mọi nơi. Tên trong ghi chú, lịch sử nhãn và từ khóa {STAFF_NAME} là tên hiển thị của người đăng nhập. Demo có sẵn tài khoản `lan` và `minh`, mật khẩu `demo-2026`. Test và `mtm-sim` dùng tài khoản `tester` (tạo tự động, xem `Connect-Api` trong `scripts/lib.ps1`).
 
 ## Kết nối page
 

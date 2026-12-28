@@ -15,7 +15,7 @@ import { openDrafts } from "@/lib/drafts";
 import { useMe } from "@/lib/me";
 import { matchesAssignees } from "@/lib/assignee-filter";
 import { useAssignmentMe, usePresence } from "@/lib/assignment";
-import { api, type ConversationDto, convKey, type MessageDto, needsAttention, sortConversations } from "@/lib/api";
+import { api, type ConversationDto, convKey, HttpError, type MessageDto, needsAttention, sortConversations } from "@/lib/api";
 import { type LabelFilter, type LabelMatch, matchesLabels, useLabels, withLabels } from "@/lib/labels";
 import { useMarks } from "@/lib/marks";
 import { workPages } from "@/lib/pages";
@@ -42,7 +42,7 @@ export default function InboxPage() {
   const tabVisible = useSyncExternalStore(onVisibility, () => !document.hidden, () => false);
   // Tắt thông báo: no sound for those. Channel + external id: a message may come before its conversation is stored.
   const mutedKeys = useRef<ReadonlySet<string>>(new Set());
-  const { status, lastEventAt } = useRealtime((m: MessageDto) => {
+  const { status } = useRealtime((m: MessageDto) => {
     if ((!tabVisible || convKey(m) !== selectedKey) && !mutedKeys.current.has(convKey(m))) alertNewMessage();
   });
   const [channel, setChannel] = useState("all");
@@ -90,6 +90,9 @@ export default function InboxPage() {
   const unreadCount = useQuery({ queryKey: qk.unreadCount, queryFn: api.unreadCount });
   const { mutate: markRead } = useMutation({
     mutationFn: api.markRead,
+    // Not read on the server, it would stay bold here and on every other screen: a bad line or a busy server gets
+    // a few more tries. Refused (out of scope, gone): nothing to do.
+    retry: (failures, e) => failures < 3 && e instanceof HttpError && e.retryable,
     onSuccess: (conv) => {
       applyRead(qc, conv);
       // Also when it is not in the loaded list.
@@ -165,7 +168,6 @@ export default function InboxPage() {
         channel={channel}
         onChannel={setChannel}
         status={status}
-        lastEventAt={lastEventAt}
       />
       <div className="flex min-h-0 flex-1">
         <SideBar

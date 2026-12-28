@@ -144,6 +144,22 @@ export function withRead(data: ConversationPages, conv: ConversationDto): Conver
 }
 
 /**
+ * Someone read the conversation on another screen (conversation.read): no longer unread here either, unless this
+ * list has a message newer than the one read, which came after and is still unread. Times compared as instants: the
+ * event writes them as PostgreSQL does (+00:00), REST as serde does (Z).
+ */
+export function withReadElsewhere(data: ConversationPages, read: { conversationId: number; lastMessageAt: string | null }): ConversationPages {
+  const readUpTo = read.lastMessageAt == null ? null : Date.parse(read.lastMessageAt);
+  return mapItems(data, (c) =>
+    c.id === read.conversationId &&
+    c.unreadCount > 0 &&
+    (c.lastMessageAt == null || (readUpTo != null && Date.parse(c.lastMessageAt) <= readUpTo))
+      ? { ...c, unreadCount: 0 }
+      : c,
+  );
+}
+
+/**
  * Might the server have taken a phone or email from this text (domain::contacts)? Loose on purpose: a miss would
  * leave the customer details stale, a false hit costs one request.
  */

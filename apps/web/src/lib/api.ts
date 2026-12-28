@@ -264,6 +264,8 @@ export type RealtimeEvent =
   | { type: "customer.updated"; eventId: string; channelId: string; conversation: ConversationDto }
   // A note was added or deleted.
   | { type: "conversation.notes"; eventId: string; channelId: string; conversationId: number }
+  // Someone read it (unread is one count for the shop). lastMessageAt: the last message when it was read.
+  | { type: "conversation.read"; eventId: string; channelId: string; conversationId: number; lastMessageAt: string | null }
   // Labels or groups were edited: load them again.
   | { type: "labels.changed"; eventId: string }
   | { type: "quick_messages.changed"; eventId: string }
@@ -310,10 +312,13 @@ export class HttpError extends Error {
   readonly status: number;
   /** With 409 from the label settings: what is in use already. */
   readonly conflict?: "name" | "shortcut" | "channel";
-  constructor(status: number, message: string, conflict?: "name" | "shortcut" | "channel") {
+  /** The sentence the server wrote for the person (its `message`), when it wrote one: see lib/errors. */
+  readonly said?: string;
+  constructor(status: number, message: string, conflict?: "name" | "shortcut" | "channel", said?: string) {
     super(message);
     this.status = status;
     this.conflict = conflict;
+    this.said = said;
   }
   /** Worth retrying with the same request: no answer, conversation not stored yet (409), server busy. */
   get retryable() {
@@ -321,26 +326,62 @@ export class HttpError extends Error {
   }
 }
 
-async function http<T>(path: string, init?: RequestInit): Promise<T> {
-  let res: Response;
+/** How long a request may take, its answer read, before it counts as no answer. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+/** A whole file, up (a picture of up to 10 MB, MAX_IMAGE_BYTES) or down (a voice message), on a slow line. */
+export const FILE_TIMEOUT_MS = 180_000;
+/** Storing a reply: the API only writes it down (the worker sends it later), so a slow answer means a bad line. */
+export const REPLY_TIMEOUT_MS = 15_000;
+
+/** The answer of one request, its body read: null for 204. */
+export type Answer = { status: number; statusText: string; body: unknown };
+
+/**
+ * One request, given `ms` to answer and to send its body. A line that hangs (Wi-Fi going, a proxy holding the
+ * connection) would otherwise keep the request open for minutes: a reply would stay "sending", and the ones after it
+ * wait behind it (lib/replies). Out of time, or no answer: HttpError 0, which callers retry with the same request.
+ * Stopped by the caller's own signal (React Query cancelling a search): that AbortError, as fetch gives it.
+ */
+export async function fetchWithin(url: string, init: RequestInit | undefined, ms: number, get: typeof fetch = fetch): Promise<Answer> {
+  const own = init?.signal ?? undefined;
+  const timeout = AbortSignal.timeout(ms);
+  const signal = own ? AbortSignal.any([own, timeout]) : timeout;
   try {
-    res = await fetch(`/api${path}`, init);
+    const res = await get(url, { ...init, signal });
+    const text = res.status === 204 ? "" : await res.text();
+    let body: unknown = null;
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        // Not ours (a proxy's error page): only the status says something.
+        body = {};
+      }
+    }
+    return { status: res.status, statusText: res.statusText, body };
   } catch (e) {
-    throw new HttpError(0, `network error: ${(e as Error).message}`);
+    if (own?.aborted) throw e;
+    if (timeout.aborted) throw new HttpError(0, "Máy chủ không trả lời. Kiểm tra mạng rồi thử lại.");
+    throw new HttpError(0, `Không kết nối được máy chủ (${(e as Error).message}). Kiểm tra mạng rồi thử lại.`);
   }
+}
+
+async function http<T>(path: string, init?: RequestInit, ms = REQUEST_TIMEOUT_MS): Promise<T> {
+  const res = await fetchWithin(`/api${path}`, init, ms);
   if (res.status === 401 && path !== "/auth/login") toLogin();
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
+  if (res.status < 200 || res.status > 299) {
+    const body = (res.body ?? {}) as { message?: string; error?: string; conflict?: HttpError["conflict"] };
     if (pageRefused(res.status, body.error) && typeof window !== "undefined")
       reloadForPages(window.sessionStorage, Date.now(), () => window.location.reload());
     throw new HttpError(
       res.status,
       body.message ?? `${res.status} ${body.error ?? res.statusText}`,
       body.conflict,
+      typeof body.message === "string" ? body.message : undefined,
     );
   }
   if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
+  return res.body as T;
 }
 
 const withBody = (method: "POST" | "PUT", body: unknown): RequestInit => ({
@@ -753,13 +794,13 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ clientMessageId, content, ...(attachmentIds.length > 0 && { attachmentIds }), stickerId, quoteMessageId }),
-    }),
+    }, REPLY_TIMEOUT_MS),
   upload: (conversationId: number, file: File, type: "image" | "file") =>
     http<{ id: string }>(`/conversations/${conversationId}/media?${scope()}&type=${type}&name=${encodeURIComponent(file.name)}`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
       body: file,
-    }),
+    }, FILE_TIMEOUT_MS),
   retryReply: (messageId: number) => http<MessageDto>(`/messages/${messageId}/retry?${scope()}`, { method: "POST" }),
   /** An "unknown" reply the agent has seen in the platform's own app. */
   confirmSent: (messageId: number) =>
@@ -840,7 +881,7 @@ export const mediaUrl = (id: string, attempt = 0) =>
 
 export async function fileStatus(id: string): Promise<"ready" | "waiting" | "gone" | "error"> {
   try {
-    const { ok, status } = await fetch(mediaUrl(id), { method: "HEAD", cache: "no-store" });
+    const { ok, status } = await fetch(mediaUrl(id), { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     return ok ? "ready" : status === 404 ? "waiting" : status === 410 ? "gone" : "error";
   } catch {
     return "error";

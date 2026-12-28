@@ -1,5 +1,6 @@
 import { Check, CheckCheck, CircleAlert, Clock, Reply } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
+import { memo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { type ConversationDto, type DeliveryDto, type MessageDto, type QuotedMessage, stickerUrl } from "@/lib/api";
 import { usePeople } from "@/lib/assignment";
@@ -19,8 +20,11 @@ import { MessageVideo } from "./MessageVideo";
 import { MessageVoice } from "./MessageVoice";
 import { StaffAvatar } from "./StaffAvatar";
 
-/** One message: its text and attachments, who sent it, and for a reply what became of it. */
-export function MessageBubble({
+/**
+ * One message: its text and attachments, who sent it, and for a reply what became of it. Drawn again only when what
+ * it shows changes (see sameBubble): a new message or a list update must not redraw every bubble of the chat.
+ */
+export const MessageBubble = memo(function MessageBubble({
   message: m,
   conversation,
   first,
@@ -29,19 +33,10 @@ export function MessageBubble({
   quoted,
   onQuote,
   onOpenQuoted,
-}: {
-  message: MessageDto;
-  conversation: ConversationDto;
-  /** Opens / closes a group of messages of one sender (see layoutMessages). */
-  first: boolean;
-  last: boolean;
-  showDelivery: boolean;
-  quoted?: QuotedMessage;
-  onQuote: () => void;
-  onOpenQuoted: (messageKey: string) => void;
-}) {
+}: BubbleProps) {
   const qc = useQueryClient();
   const people = usePeople();
+  const act = useReplyAction();
   const inbound = m.direction === "inbound";
   const delivery = m.delivery;
   const failed = delivery?.status === "failed";
@@ -68,7 +63,7 @@ export function MessageBubble({
       className={cn("group rounded-lg", first ? "mt-3" : "mt-1.5")}
     >
       <div className={cn("flex items-end gap-2", inbound ? "justify-start" : "justify-end")}>
-        {inbound ? avatar : <MessageMeta message={m} onQuote={onQuote} />}
+        {inbound ? avatar : <MessageMeta message={m} onQuote={() => onQuote(m)} />}
         <div
           title={`${clockTime(m.sentAt)} · ${info} · trace ${m.traceId}`}
           className={cn("flex max-w-[65%] shrink-0 flex-col gap-1", inbound ? "items-start" : "items-end", failed && "opacity-70")}
@@ -120,7 +115,7 @@ export function MessageBubble({
           ))}
           {files.length > 0 && <MessageFiles files={files} inbound={inbound} sentAt={m.sentAt} />}
         </div>
-        {inbound ? <MessageMeta message={m} onQuote={onQuote} /> : avatar}
+        {inbound ? <MessageMeta message={m} onQuote={() => onQuote(m)} /> : avatar}
       </div>
       {delivery?.status === "unknown" ? (
         <div title={delivery.error ?? undefined} className="mt-1 mr-10 flex items-center justify-end gap-2 text-xs text-amber-700">
@@ -128,13 +123,13 @@ export function MessageBubble({
             <CircleAlert className="size-3" />
             Chưa rõ đã gửi
           </span>
-          <button onClick={() => retryReply(qc, conversation, m)} className="font-medium hover:underline">
+          <button onClick={() => act.run(() => retryReply(qc, conversation, m))} disabled={act.busy} className="font-medium hover:underline disabled:opacity-50">
             Gửi lại
           </button>
-          <button onClick={() => confirmSent(qc, conversation, m)} className="font-medium hover:underline">
+          <button onClick={() => act.run(() => confirmSent(qc, conversation, m))} disabled={act.busy} className="font-medium hover:underline disabled:opacity-50">
             Đánh dấu đã gửi
           </button>
-          <DismissButton message={m} onClick={() => dismissReply(qc, conversation, m)} />
+          <DismissButton message={m} busy={act.busy} onClick={() => act.run(() => dismissReply(qc, conversation, m))} />
         </div>
       ) : failed ? (
         <div title={delivery?.error ?? undefined} className="mt-1 mr-10 flex items-center justify-end gap-2 text-xs text-red-600">
@@ -142,26 +137,83 @@ export function MessageBubble({
             <CircleAlert className="size-3" />
             Gửi lỗi
           </span>
-          <button onClick={() => retryReply(qc, conversation, m)} className="font-medium hover:underline">
+          <button onClick={() => act.run(() => retryReply(qc, conversation, m))} disabled={act.busy} className="font-medium hover:underline disabled:opacity-50">
             Thử lại
           </button>
-          <DismissButton message={m} onClick={() => dismissReply(qc, conversation, m)} />
+          <DismissButton message={m} busy={act.busy} onClick={() => act.run(() => dismissReply(qc, conversation, m))} />
         </div>
       ) : (
         showDelivery && delivery && <DeliveryLine delivery={delivery} />
       )}
+      {act.failed && (delivery?.status === "unknown" || failed) && (
+        <p role="alert" className="mt-1 mr-10 text-right text-xs text-red-600">
+          {act.failed}
+        </p>
+      )}
     </div>
+  );
+}, sameBubble);
+
+type BubbleProps = {
+  message: MessageDto;
+  conversation: ConversationDto;
+  /** Opens / closes a group of messages of one sender (see layoutMessages). */
+  first: boolean;
+  last: boolean;
+  showDelivery: boolean;
+  quoted?: QuotedMessage;
+  /** Both stable (setters): sameBubble does not compare them. */
+  onQuote: (m: MessageDto) => void;
+  onOpenQuoted: (messageKey: string) => void;
+};
+
+/**
+ * What a bubble shows: the message (a new object whenever it changed), its place in a group, the customer it names,
+ * and the message it quotes (found anew on every draw, so compared by what it holds). Not the callbacks (stable),
+ * nor the rest of the conversation: a new copy of it comes with every list update, and its buttons only need its id.
+ */
+function sameBubble(a: BubbleProps, b: BubbleProps) {
+  return (
+    a.message === b.message &&
+    a.first === b.first &&
+    a.last === b.last &&
+    a.showDelivery === b.showDelivery &&
+    a.conversation.id === b.conversation.id &&
+    a.conversation.externalCustomerId === b.conversation.externalCustomerId &&
+    a.conversation.customerName === b.conversation.customerName &&
+    (a.quoted === b.quoted || JSON.stringify(a.quoted) === JSON.stringify(b.quoted))
   );
 }
 
+/**
+ * A button of a reply that failed or may not have gone: one press at a time, and when it does not work, why, under the
+ * buttons (they stay, nothing changed on the server).
+ */
+function useReplyAction() {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const run = async (action: () => Promise<string | null>) => {
+    if (busy) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      setFailed(await action());
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, failed, run };
+}
+
 /** The conversation is marked in the list until the reply is sent or the agent says it needs nothing more. */
-function DismissButton({ message: m, onClick }: { message: MessageDto; onClick: () => void }) {
+function DismissButton({ message: m, busy, onClick }: { message: MessageDto; busy: boolean; onClick: () => void }) {
   if (m.delivery?.dismissed) return <span className="text-slate-500">Đã bỏ qua</span>;
   return (
     <button
       onClick={onClick}
+      disabled={busy}
       title={m.id == null ? "Xóa tin này, không gửi nữa" : "Không nhắc tin này nữa"}
-      className="text-slate-600 hover:underline"
+      className="text-slate-600 hover:underline disabled:opacity-50"
     >
       Bỏ qua
     </button>

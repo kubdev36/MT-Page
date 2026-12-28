@@ -189,6 +189,21 @@ function Invoke-Psql([string]$Sql) {
     docker exec $Pg psql -U poc -d $DbName -tAc $Sql
 }
 
+# Plays the agent who looked on the platform: every reply part left "unknown" (a lost answer the history cannot settle,
+# such as a photo) is marked as arrived, until none is sending or unknown. Returns how many times that was needed.
+# Only for tests where the platform did keep each message whose answer it lost.
+function Confirm-Unknown([string]$Like, [int]$Seconds) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    $confirmed = 0
+    while ((Get-Date) -lt $deadline) {
+        $unknown = @(Invoke-Psql "SELECT id FROM messages WHERE external_message_id LIKE 'out-$Like' AND delivery_status = 'unknown'") | Where-Object { $_ }
+        foreach ($id in $unknown) { Invoke-RestMethod -Method Post "$ApiUrl/messages/$id/confirm-sent" | Out-Null; $confirmed++ }
+        if (-not $unknown -and [int](Invoke-Psql "SELECT count(*) FROM messages WHERE external_message_id LIKE 'out-$Like' AND delivery_status = 'sending'") -eq 0) { break }
+        Start-Sleep 1
+    }
+    $confirmed
+}
+
 function Get-Median([double[]]$Values) {
     $s = @($Values | Where-Object { -not [double]::IsNaN($_) } | Sort-Object)
     if ($s.Count -eq 0) { return [double]::NaN }
