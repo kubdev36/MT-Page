@@ -67,6 +67,9 @@ export function useRetriedImage(attachment: AttachmentDto) {
   const src = attachment.localUrl ?? mediaUrl(attachment.id, attempt);
   const image = {
     src,
+    // Older pages of a long chat bring many pictures far above the view: each only when the agent scrolls near it.
+    // Its box has its size while it loads (the placeholder), so the browser knows where it is.
+    loading: "lazy" as const,
     onLoad: () => setState("loaded"),
     onError: () => {
       const next = (attempt + 1) % MAX_TRIES === 0 ? "failed" : "waiting";

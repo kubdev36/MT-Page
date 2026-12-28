@@ -127,5 +127,5 @@ function Picture({ attachment, fallback }: { attachment: AttachmentDto; fallback
   if (state === "failed") return fallback;
   if (state === "waiting") return <span className="size-full animate-pulse bg-slate-200" />;
   // eslint-disable-next-line @next/next/no-img-element -- already served by our API, nothing to optimise
-  return <img {...image} alt="" loading="lazy" className={cn("size-full object-contain", state !== "loaded" && "opacity-0")} />;
+  return <img {...image} alt="" className={cn("size-full object-contain", state !== "loaded" && "opacity-0")} />;
 }

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { BellOff, ChevronDown, CircleAlert, CornerUpLeft, Hourglass, Inbox, Mail, Phone, Pin, Search, Settings, Users, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { api, type ConversationDto, convKey, customerLabel, type Person, type SearchHit } from "@/lib/api";
 import { useDrafts } from "@/lib/drafts";
@@ -20,6 +21,8 @@ import { DueNotices, useAppointmentMarks } from "./Appointments";
 
 /** Shorter texts only look at customers: they are in nearly every message. Same as the backend. */
 const MIN_MESSAGE_CHARS = 3;
+/** A row with a label line, before it is measured. */
+const ROW_HEIGHT = 112;
 
 export function ConversationList({
   items,
@@ -129,6 +132,47 @@ export function ConversationList({
   }, [items, loaded, accepts, text, searched, search.data, labels.states]);
   const searching = text !== "" && (searched !== text || search.isFetching);
 
+  // Only the rows in view (and a few around) are in the page: an agent who scrolled far down has thousands loaded.
+  // The hints above the rows move them down: the virtualizer is told where they start.
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const [rowsTop, setRowsTop] = useState(0);
+  // What shows a hint above the rows.
+  useLayoutEffect(() => {
+    setRowsTop(rowsRef.current?.offsetTop ?? 0);
+  }, [isLoading, error, text, searching, search.error, visible.length]);
+  const rowKey = useCallback((i: number) => convKey(visible[i].conversation), [visible]);
+  // The React Compiler is not on: nothing here is memoized behind the virtualizer's back.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const rows = useVirtualizer({
+    count: visible.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    getItemKey: rowKey,
+    overscan: 6,
+    scrollMargin: rowsTop,
+  });
+
+  // A conversation with a new message goes to the top. Below the top, the row the agent looks at stays where it is,
+  // as the browser did before (it cannot for rows placed by the virtualizer): not one row down under the pointer.
+  // At the very top the new one shows, as it did.
+  const anchor = useRef<{ key: string; offset: number } | null>(null);
+  const holdAnchor = () => {
+    // Rows' start and end count from the top of the scrolled content, as scrollTop does.
+    const at = scrollRef.current?.scrollTop ?? 0;
+    const row = at > 0 ? rows.getVirtualItems().find((r) => r.end > at) : undefined;
+    anchor.current = row ? { key: String(row.key), offset: at - row.start } : null;
+  };
+  useLayoutEffect(() => {
+    const view = scrollRef.current;
+    const held = anchor.current;
+    if (!view || !held) return;
+    const i = visible.findIndex((v) => convKey(v.conversation) === held.key);
+    const row = i >= 0 ? rows.measurementsCache[i] : undefined;
+    if (!row) return;
+    const want = row.start + held.offset;
+    if (Math.abs(view.scrollTop - want) > 1) view.scrollTop = want;
+  }, [visible, rows]);
+
   return (
     <aside className="flex w-[420px] shrink-0 flex-col border-r border-slate-200 bg-white">
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-slate-300 bg-slate-100 px-2">
@@ -208,7 +252,11 @@ export function ConversationList({
         </div>
       )}
 
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-[#eceef1] pt-1.5">
+      <div
+        ref={scrollRef}
+        onScroll={holdAnchor}
+        className="relative min-h-0 flex-1 overflow-y-auto bg-[#eceef1] pt-1.5 [overflow-anchor:none]"
+      >
         {isLoading && <Hint text="Đang tải hội thoại…" />}
         {error && <Hint text={`${explain(error, "Chưa tải được danh sách hội thoại.")}`} />}
         {text && !searching && search.error && <Hint text="Chưa tìm được trong tin cũ. Hãy gõ cụ thể hơn hoặc thử lại." />}
@@ -218,7 +266,9 @@ export function ConversationList({
         {!isLoading && !error && visible.length === 0 && !searching && !(text && search.error) && (
           <Hint text={text ? "Không tìm thấy" : "Không có hội thoại nào"} icon />
         )}
-        {visible.map(({ conversation: c, message }) => {
+        <div ref={rowsRef} className="relative w-full" style={{ height: rows.getTotalSize() }}>
+        {rows.getVirtualItems().map((row) => {
+          const { conversation: c, message } = visible[row.index];
           const key = convKey(c);
           const unread = c.unreadCount > 0;
           const active = selected === key;
@@ -229,11 +279,18 @@ export function ConversationList({
           const replier = c.lastStaffId;
           const alarm = appointmentMarks.get(c.id);
           return (
+            // The gap below a row is padding of its box: the virtualizer measures the box, margins outside it.
+            <div
+              key={row.key}
+              ref={rows.measureElement}
+              data-index={row.index}
+              className="absolute top-0 left-0 w-full pb-1.5"
+              style={{ transform: `translateY(${row.start - rowsTop}px)` }}
+            >
             <button
-              key={key}
               onClick={() => onSelect(c, message?.messageKey)}
               className={cn(
-                "mb-1.5 flex w-full gap-3 border-l-4 py-3 pr-3 pl-2.5 text-left",
+                "flex w-full gap-3 border-l-4 py-3 pr-3 pl-2.5 text-left",
                 unread ? "bg-[#e4e7ec]" : "bg-white hover:bg-slate-50",
                 active ? "border-l-[#3b6fcf]" : unread ? "border-l-[#8fb04a]" : "border-l-transparent",
               )}
@@ -320,8 +377,10 @@ export function ConversationList({
                 {replier != null && <StaffAvatar person={people.byId.get(replier)} id={replier} size={20} hint="Người trả lời gần nhất" />}
               </div>
             </button>
+            </div>
           );
         })}
+        </div>
         {searching && <Hint text="Đang tìm trong tin cũ…" />}
         {hasMore && !text && (
           <div ref={sentinelRef}>
