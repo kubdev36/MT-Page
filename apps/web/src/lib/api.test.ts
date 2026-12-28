@@ -1,7 +1,7 @@
 // What the web UI and the backend must agree on (api.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { HttpError, isNewer, messagePreview, needsAttention, provisionalId, socketUrl } from "./api.ts";
+import { fetchWithin, HttpError, isNewer, messagePreview, needsAttention, provisionalId, socketUrl } from "./api.ts";
 import { msg, reply } from "./testing.ts";
 
 test("a provisional conversation id is the backend's (contracts::provisional_conversation_id)", () => {
@@ -67,4 +67,51 @@ test("the socket goes to port 3001 of the page's host, or where NEXT_PUBLIC_WS_U
   assert.equal(socketUrl("/ws", prod), "wss://chat.example.vn/ws");
   assert.equal(socketUrl("/ws", { ...prod, host: "chat.example.vn:8443" }), "wss://chat.example.vn:8443/ws");
   assert.equal(socketUrl("wss://api.example.vn/ws", prod), "wss://api.example.vn/ws");
+});
+
+/** A fetch that never answers, but stops when its signal says so, as the browser's does. */
+const hanging: typeof fetch = (_url, init) =>
+  new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+
+test("a request that hangs ends as no answer (0, retried as is), not as a reply sending for ever", async () => {
+  const started = Date.now();
+  await assert.rejects(fetchWithin("/api/x", { method: "POST" }, 50, hanging), (e) => {
+    assert.ok(e instanceof HttpError);
+    assert.equal(e.status, 0);
+    assert.equal(e.retryable, true);
+    return true;
+  });
+  assert.ok(Date.now() - started < 2_000);
+});
+
+test("an answer whose body never ends counts as no answer too", async () => {
+  const slowBody: typeof fetch = async (_url, init) =>
+    ({ status: 200, statusText: "OK", text: () => hanging("", init) as unknown as Promise<string> }) as Response;
+  await assert.rejects(fetchWithin("/api/x", undefined, 50, slowBody), (e) => e instanceof HttpError && e.status === 0);
+});
+
+test("stopped by the caller (a search cancelled): its AbortError, not a network error", async () => {
+  const own = new AbortController();
+  const pending = fetchWithin("/api/x", { signal: own.signal }, 10_000, hanging);
+  own.abort();
+  await assert.rejects(pending, (e) => !(e instanceof HttpError) && (e as Error).name === "AbortError");
+});
+
+test("no connection at all: 0, with a sentence for the agent", async () => {
+  const down: typeof fetch = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  await assert.rejects(fetchWithin("/api/x", undefined, 1_000, down), (e) => {
+    assert.ok(e instanceof HttpError && e.status === 0);
+    assert.match(e.message, /Kiểm tra mạng/);
+    return true;
+  });
+});
+
+test("the answer comes back read: JSON, nothing for 204, and a proxy's page as an empty body", async () => {
+  const answering = (status: number, text: string): typeof fetch => async () =>
+    ({ status, statusText: "x", text: async () => text }) as Response;
+  assert.deepEqual((await fetchWithin("/api/x", undefined, 1_000, answering(200, '{"a":1}'))).body, { a: 1 });
+  assert.equal((await fetchWithin("/api/x", undefined, 1_000, answering(204, ""))).body, null);
+  assert.deepEqual((await fetchWithin("/api/x", undefined, 1_000, answering(502, "<html>Bad gateway</html>"))).body, {});
 });

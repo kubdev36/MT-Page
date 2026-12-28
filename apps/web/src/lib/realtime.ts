@@ -1,7 +1,7 @@
 "use client";
 
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   type AssignmentMe,
   api,
@@ -13,6 +13,7 @@ import {
   toLogin,
   wsUrl,
 } from "./api";
+import { HEARTBEAT_MS, reconnectDelay, silent } from "./heartbeat";
 import { noteLabels } from "./labels";
 import { workPages } from "./pages";
 import { change, replayAfterFetch } from "./replay";
@@ -28,6 +29,7 @@ import {
   withCustomer,
   withPendingMessage,
   withRead,
+  withReadElsewhere,
   withStoredMessage,
 } from "./timeline";
 
@@ -131,6 +133,14 @@ export function applyRead(qc: QueryClient, conv: ConversationDto) {
   }
 }
 
+/** Read on another screen: in every list that shows it, and the counter of unread conversations. */
+function applyReadElsewhere(qc: QueryClient, read: { conversationId: number; lastMessageAt: string | null }) {
+  for (const queryKey of [qk.conversations, qk.byLabel]) {
+    qc.setQueriesData<ConversationPages>({ queryKey }, (old) => (old ? withReadElsewhere(old, read) : old));
+  }
+  refreshUnreadCount(qc);
+}
+
 /** The customer's name or phone changed: in every list, and their details are loaded again. */
 export function applyCustomer(qc: QueryClient, conv: ConversationDto) {
   change<ConversationPages>(qc, qk.conversations, (old) => withCustomer(old, conv));
@@ -143,10 +153,29 @@ export function applyCustomer(qc: QueryClient, conv: ConversationDto) {
  * a message backwards (any order is fine); after a reconnect or `resync` we refetch over REST, because Redis
  * Pub/Sub does not replay what was missed.
  */
+/**
+ * When the last event came, for the realtime badge only: kept out of React state, so an event redraws what it
+ * changes (through the query cache) and the badge, not the whole page that holds the socket.
+ */
+let lastEventAt: number | null = null;
+const lastEventListeners = new Set<() => void>();
+function noteEvent() {
+  lastEventAt = Date.now();
+  for (const l of lastEventListeners) l();
+}
+export const useLastEventAt = () =>
+  useSyncExternalStore(
+    (l) => {
+      lastEventListeners.add(l);
+      return () => lastEventListeners.delete(l);
+    },
+    () => lastEventAt,
+    () => null,
+  );
+
 export function useRealtime(onInbound: (message: MessageDto) => void) {
   const qc = useQueryClient();
   const [status, setStatus] = useState<WsStatus>("connecting");
-  const [lastEventAt, setLastEventAt] = useState<number | null>(null);
   const attempt = useRef(0);
   const inbound = useRef(onInbound);
   useEffect(() => {
@@ -168,21 +197,57 @@ export function useRealtime(onInbound: (message: MessageDto) => void) {
       return true;
     };
 
+    // The heartbeat of the socket open now (see lib/heartbeat).
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let lastPingAt: number | null = null;
+    let lastHeardAt = 0;
+    let pongSeen = false;
+
     const connect = () => {
       setStatus(attempt.current === 0 ? "connecting" : "reconnecting");
-      ws = new WebSocket(
+      const socket = new WebSocket(
         `${wsUrl()}?channels=${encodeURIComponent(workPages().join(","))}`,
       );
-      ws.onopen = () => {
+      ws = socket;
+      lastPingAt = null;
+      clearInterval(heartbeat);
+      heartbeat = setInterval(() => {
+        if (socket.readyState !== WebSocket.OPEN) return;
+        if (silent(lastPingAt, lastHeardAt, pongSeen)) {
+          // The browser may take minutes to say this socket is gone: leave it and open another now.
+          console.warn("realtime: socket silent, opening another");
+          socket.onclose = null;
+          socket.onmessage = null;
+          socket.close();
+          return lost(1006);
+        }
+        lastPingAt = Date.now();
+        socket.send("ping");
+      }, HEARTBEAT_MS);
+      socket.onopen = () => {
         // Every time, the first too: what was published before the socket was open (while down, between two
         // pages, or between the first REST answers and this moment) never comes over it.
         resync(qc);
         attempt.current = 0;
         setStatus("open");
       };
-      ws.onmessage = (e) => {
-        const ev = JSON.parse(e.data) as RealtimeEvent;
-        setLastEventAt(Date.now());
+      socket.onmessage = (e) => {
+        lastHeardAt = Date.now();
+        if (e.data === '{"type":"pong"}') {
+          pongSeen = true;
+          return;
+        }
+        // An event that does not read or does not apply (a shape this page does not know yet, after a deploy) must
+        // not be lost without a trace, nor stop the ones after it: REST has the truth, so fetch it again.
+        try {
+          handle(JSON.parse(e.data) as RealtimeEvent);
+        } catch (err) {
+          console.warn("realtime: event not applied, fetching again", err);
+          resync(qc);
+        }
+      };
+      const handle = (ev: RealtimeEvent) => {
+        noteEvent();
         if (ev.type === "message.persisted")
           applyMessage(qc, ev.message, ev.conversation);
         else if (ev.type === "message.pending") applyPending(qc, ev.message);
@@ -195,16 +260,15 @@ export function useRealtime(onInbound: (message: MessageDto) => void) {
         ) {
           upsertTimeline(qc, ev.message.conversationId, ev.message);
           if (touchesUndelivered(qc, ev.message)) refreshUndelivered(qc);
+        } else if (ev.type === "conversation.read") {
+          applyReadElsewhere(qc, ev);
         } else if (ev.type === "conversation.labels") {
           noteLabels(ev.conversation);
           refreshByLabel(qc);
         } else if (ev.type === "conversation.assignment") {
           applyAssignment(qc, ev.conversation);
         } else if (ev.type === "assignment.changed") {
-          qc.invalidateQueries({ queryKey: qk.assignmentMe });
-          qc.invalidateQueries({ queryKey: qk.assignmentSetup });
-          qc.invalidateQueries({ queryKey: qk.people });
-          resync(qc);
+          afterAssignmentChanged(qc);
         } else if (ev.type === "customer.updated") {
           applyCustomer(qc, ev.conversation);
         } else if (ev.type === "conversation.notes") {
@@ -218,31 +282,58 @@ export function useRealtime(onInbound: (message: MessageDto) => void) {
           refreshByLabel(qc);
         } else if (ev.type === "resync") resync(qc);
       };
-      ws.onclose = (e) => {
-        if (closed) return;
-        // 4401: the server ended a signed-out session. A refused upgrade only shows as 1006, so after two
-        // failures ask the API, which answers 401 (and goes to the login page) if that is the reason, or 403 for a
-        // page taken away (the server closes the socket then): api reloads to pick the pages again.
-        if (e.code === 4401) return toLogin();
-        if (attempt.current >= 1) {
-          void api.me().catch(() => {});
-          void api.unreadCount().catch(() => {});
-        }
-        attempt.current += 1;
-        setStatus("reconnecting");
-        const delay = Math.min(10_000, 500 * 2 ** Math.min(attempt.current, 5));
-        timer = setTimeout(connect, delay);
-      };
+      socket.onclose = (e) => lost(e.code);
     };
+    /** The socket is gone (`code`: why, from the server or the browser): open another, after a while. */
+    const lost = (code: number) => {
+      clearInterval(heartbeat);
+      if (closed) return;
+      // 4401: the server ended a signed-out session. A refused upgrade only shows as 1006, so after two
+      // failures ask the API, which answers 401 (and goes to the login page) if that is the reason, or 403 for a
+      // page taken away (the server closes the socket then): api reloads to pick the pages again.
+      if (code === 4401) return toLogin();
+      if (attempt.current >= 1) {
+        void api.me().catch(() => {});
+        void api.unreadCount().catch(() => {});
+      }
+      attempt.current += 1;
+      setStatus("reconnecting");
+      clearTimeout(timer);
+      timer = setTimeout(connect, reconnectDelay(attempt.current));
+    };
+    // Back on the network: no need to wait for the next try.
+    const online = () => {
+      if (closed || ws?.readyState === WebSocket.OPEN || ws?.readyState === WebSocket.CONNECTING) return;
+      clearTimeout(timer);
+      connect();
+    };
+    window.addEventListener("online", online);
     connect();
     return () => {
       closed = true;
       clearTimeout(timer);
+      clearInterval(heartbeat);
+      window.removeEventListener("online", online);
       ws?.close();
     };
   }, [qc]);
 
-  return { status, lastEventAt };
+  return { status };
+}
+
+/**
+ * Cài đặt > Chia hội thoại was saved: who sees which conversation may have changed, nothing else. So the lists, their
+ * counters and the assignment, not every message, note and appointment (resync). Every open screen gets the event at
+ * the same moment: each waits up to 2 s, so they do not all ask the API at once.
+ */
+let assignmentTimer: ReturnType<typeof setTimeout> | undefined;
+function afterAssignmentChanged(qc: QueryClient) {
+  assignmentTimer ??= setTimeout(() => {
+    assignmentTimer = undefined;
+    // ["messages"]: only the open conversation refetches, and finds out if it is no longer seen.
+    for (const queryKey of [qk.assignmentMe, qk.assignmentSetup, qk.people, ["assignment"], qk.conversations, qk.byLabel, qk.unreadCount, qk.undelivered, ["messages"]])
+      qc.invalidateQueries({ queryKey });
+  }, Math.random() * 2_000);
 }
 
 export function resync(qc: QueryClient) {

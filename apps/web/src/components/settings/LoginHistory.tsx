@@ -5,6 +5,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, FileSpreadsheet } from "lucide-
 import { useState } from "react";
 import { DateRangePicker } from "@/components/reports/DateRangePicker";
 import { api, HttpError, type LoginKind } from "@/lib/api";
+import { explain } from "@/lib/errors";
 import { vietnamDay } from "@/lib/assignment";
 import { historyCsv, KINDS, kindOf, PAGE, personOf, refused, when } from "@/lib/login-history";
 import { qk } from "@/lib/realtime";
@@ -59,7 +60,7 @@ export function LoginHistory() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
-      setExportError((e as Error).message);
+      setExportError(explain(e, "Chưa xuất được file. Hãy thử lại."));
     } finally {
       setExporting(false);
     }

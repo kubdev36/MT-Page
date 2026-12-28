@@ -111,6 +111,13 @@ async fn ws(
                         }
                     }
                     Some(Ok(Message::Close(_))) | None => break "client closed",
+                    // The page's own heartbeat: a browser cannot see protocol pings, so it asks, and a socket that
+                    // stops answering is one it closes and opens again (apps/web lib/realtime).
+                    Some(Ok(Message::Text(text))) if text.trim() == "ping" => {
+                        if session.text(r#"{"type":"pong"}"#).await.is_err() {
+                            break "send failed";
+                        }
+                    }
                     Some(Ok(_)) => {}
                     Some(Err(_)) => break "protocol error",
                 },

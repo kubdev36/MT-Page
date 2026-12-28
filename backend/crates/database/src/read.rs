@@ -599,6 +599,8 @@ pub async fn conversations_by_keys(
 /// Move the read watermark to the last message (only forward) and reset unread. `None` if out of scope.
 /// One statement, no explicit transaction: the row lock lasts one round trip. A conversation already read
 /// up to its last message fails the WHERE, so it is neither written nor locked (no wait on the worker).
+/// Something read: a `conversation.read` event in the same statement (transactional outbox), so the other screens
+/// clear it too. Its payload is built here: tests/read_events.rs reads it back as a [`contracts::RealtimeEvent`].
 pub async fn mark_read(
     pool: &PgPool,
     channels: &[String],
@@ -614,17 +616,25 @@ pub async fn mark_read(
                         WHERE r.conversation_id = $1 AND r.reader_scope = $3
                           AND (r.last_read_at, r.last_read_external_id)
                               >= (conversations.last_message_at, conversations.last_message_external_id))))
-             RETURNING id, last_message_at, last_message_external_id
+             RETURNING id, channel_id, last_message_at, last_message_external_id, assignee_id, team_id,
+                       'conversation.read:' || id || ':' || (extract(epoch FROM clock_timestamp()) * 1000000)::bigint AS key
+         ),
+         r AS (
+             INSERT INTO read_receipts (conversation_id, reader_scope, last_read_at, last_read_external_id)
+             SELECT id, $3, last_message_at, last_message_external_id FROM c
+             WHERE last_message_at IS NOT NULL AND last_message_external_id IS NOT NULL
+             ON CONFLICT (conversation_id, reader_scope) DO UPDATE
+             SET last_read_at = EXCLUDED.last_read_at,
+                 last_read_external_id = EXCLUDED.last_read_external_id,
+                 updated_at = now()
+             WHERE (read_receipts.last_read_at, read_receipts.last_read_external_id)
+                 < (EXCLUDED.last_read_at, EXCLUDED.last_read_external_id)
          )
-         INSERT INTO read_receipts (conversation_id, reader_scope, last_read_at, last_read_external_id)
-         SELECT id, $3, last_message_at, last_message_external_id FROM c
-         WHERE last_message_at IS NOT NULL AND last_message_external_id IS NOT NULL
-         ON CONFLICT (conversation_id, reader_scope) DO UPDATE
-         SET last_read_at = EXCLUDED.last_read_at,
-             last_read_external_id = EXCLUDED.last_read_external_id,
-             updated_at = now()
-         WHERE (read_receipts.last_read_at, read_receipts.last_read_external_id)
-             < (EXCLUDED.last_read_at, EXCLUDED.last_read_external_id)",
+         INSERT INTO outbox_events (event_key, event_type, aggregate_id, payload)
+         SELECT key, 'conversation.read', id, jsonb_build_object(
+                    'type', 'conversation.read', 'eventId', key, 'channelId', channel_id, 'conversationId', id,
+                    'lastMessageAt', last_message_at, 'assigneeId', assignee_id, 'teamId', team_id)
+         FROM c",
         conversation_id,
         channels,
         DEFAULT_READER,

@@ -50,13 +50,13 @@ const MENU: [LucideIcon, string, string?][] = [
 ];
 
 export function SettingsShell({ page, title, children }: { page: string; title: string; children: React.ReactNode }) {
-  const { status, lastEventAt } = useRealtime(alertNewMessage);
+  const { status } = useRealtime(alertNewMessage);
   const unread = useQuery({ queryKey: qk.unreadCount, queryFn: api.unreadCount });
   const canChange = useCan(PAGE_RIGHTS[page] ?? "");
   const readOnly = page in PAGE_RIGHTS && !canChange;
   return (
     <div className="flex h-screen flex-col text-zinc-900">
-      <TopNav page="/settings" unread={unread.data?.count ?? 0} status={status} lastEventAt={lastEventAt} />
+      <TopNav page="/settings" unread={unread.data?.count ?? 0} status={status} />
       <div className="flex min-h-0 flex-1 bg-[#dfe2e7]">
         <nav className="w-[313px] shrink-0 overflow-y-auto py-3">
           {MENU.map(([Icon, name, href]) => {

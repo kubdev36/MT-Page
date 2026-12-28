@@ -13,6 +13,7 @@ import {
   withCustomer,
   withPendingMessage,
   withRead,
+  withReadElsewhere,
   withStoredMessage,
 } from "./timeline.ts";
 import { at, conv, items, msg, pages, reply } from "./testing.ts";
@@ -125,6 +126,19 @@ test("a mark-as-read answer takes its unread count, unless the list is newer", (
   // A message came after the answer was made: keep the list's count.
   const stale = withRead(data, conv(1, { unreadCount: 0, updatedAt: at(4) }));
   assert.equal(items(stale)[0][0].unreadCount, 3);
+});
+
+test("read on another screen: no longer unread, unless a newer message came after that read", () => {
+  const data = pages([conv(1, { unreadCount: 2, lastMessageAt: at(5) }), conv(2, { unreadCount: 1, lastMessageAt: at(5) })]);
+  // Same instant, written as PostgreSQL writes it.
+  const same = at(5).replace("Z", "+00:00");
+  const read = withReadElsewhere(data, { conversationId: 1, lastMessageAt: same });
+  assert.deepEqual(items(read)[0].map((c) => c.unreadCount), [0, 1]);
+  assert.equal(items(read)[0][1], data.pages[0].items[1], "the others untouched");
+  // Read up to 09:04, but 09:05 is here: that one is still unread.
+  assert.equal(items(withReadElsewhere(data, { conversationId: 1, lastMessageAt: at(4) }))[0][0].unreadCount, 2);
+  // Already read: the same list back.
+  assert.equal(withReadElsewhere(read, { conversationId: 1, lastMessageAt: same }).pages[0].items[0], read.pages[0].items[0]);
 });
 
 test("a change of the customer takes their name and phone, in place, and nothing else", () => {

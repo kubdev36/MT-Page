@@ -9,9 +9,9 @@ import {
   type AssignmentConfig,
   type AssignmentSettings as Settings,
   type AssignmentSetup,
-  HttpError,
 } from "@/lib/api";
 import { usePeople } from "@/lib/assignment";
+import { explain } from "@/lib/errors";
 import { useMe } from "@/lib/me";
 import { qk } from "@/lib/realtime";
 import { tidyShifts } from "@/lib/shifts";
@@ -27,10 +27,7 @@ const MODES: [AssignMode, string][] = [
   ["manual", "Chia thủ công"],
 ];
 
-function errorText(e: unknown) {
-  if (e instanceof HttpError && e.status !== 0 && e.status < 500) return e.message;
-  return "Chưa lưu được. Hãy thử lại.";
-}
+const errorText = (e: unknown) => explain(e, "Chưa lưu được. Hãy thử lại.");
 
 export function AssignmentSettings() {
   const me = useMe();

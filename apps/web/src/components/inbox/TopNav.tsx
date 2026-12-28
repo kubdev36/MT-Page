@@ -8,7 +8,7 @@ import { api, toLogin } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { choosePagesUrl, pageName } from "@/lib/pages";
 import { cn } from "@/lib/utils";
-import { qk, type WsStatus } from "@/lib/realtime";
+import { qk, useLastEventAt, type WsStatus } from "@/lib/realtime";
 import { ReportsMenu } from "./ReportsMenu";
 
 const MENU = [
@@ -27,7 +27,6 @@ export function TopNav({
   channel,
   onChannel,
   status,
-  lastEventAt,
 }: {
   /** Any settings page: "/settings"; any report: "/reports". */
   page: "/" | "/settings" | "/reports";
@@ -37,7 +36,6 @@ export function TopNav({
   /** Without it there is no choice of channel. */
   onChannel?: (c: string) => void;
   status: WsStatus;
-  lastEventAt: number | null;
 }) {
   const sound = useSound();
   return (
@@ -82,35 +80,7 @@ export function TopNav({
       </nav>
       <div className="flex-1" />
 
-      <div
-        title={
-          lastEventAt
-            ? `Sự kiện cuối ${new Date(lastEventAt).toLocaleTimeString("vi-VN")}`
-            : undefined
-        }
-        className={cn(
-          "mr-4 flex items-center gap-1.5 text-xs whitespace-nowrap",
-          status === "reconnecting" && "font-semibold text-red-600",
-        )}
-      >
-        <span
-          className={cn(
-            "size-2 rounded-full",
-            {
-              open: "bg-emerald-500",
-              connecting: "bg-amber-400",
-              reconnecting: "bg-red-600",
-            }[status],
-          )}
-        />
-        {
-          {
-            open: "Realtime",
-            connecting: "Đang kết nối…",
-            reconnecting: "Mất kết nối…",
-          }[status]
-        }
-      </div>
+      <RealtimeBadge status={status} />
 
       {onChannel && (
         <div className="mr-3 flex items-center gap-2 text-sm font-semibold">
@@ -214,5 +184,34 @@ function AccountMenu() {
         </>
       )}
     </Menu>
+  );
+}
+
+/** Only this redraws on every event (its tooltip says when the last one came), not the page around it. */
+function RealtimeBadge({ status }: { status: WsStatus }) {
+  const lastEventAt = useLastEventAt();
+  return (
+    <div
+      title={lastEventAt ? `Sự kiện cuối ${new Date(lastEventAt).toLocaleTimeString("vi-VN")}` : undefined}
+      className={cn("mr-4 flex items-center gap-1.5 text-xs whitespace-nowrap", status === "reconnecting" && "font-semibold text-red-600")}
+    >
+      <span
+        className={cn(
+          "size-2 rounded-full",
+          {
+            open: "bg-emerald-500",
+            connecting: "bg-amber-400",
+            reconnecting: "bg-red-600",
+          }[status],
+        )}
+      />
+      {
+        {
+          open: "Realtime",
+          connecting: "Đang kết nối…",
+          reconnecting: "Mất kết nối…",
+        }[status]
+      }
+    </div>
   );
 }

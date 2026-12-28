@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Dialog } from "@/components/settings/Dialog";
 import { Menu } from "@/components/settings/Menu";
 import { api, type AppointmentDto, type AppointmentTab, type ConversationDto } from "@/lib/api";
+import { explain } from "@/lib/errors";
 import {
   type Form,
   formOf,
@@ -53,9 +54,7 @@ function useNow(everyMs: number) {
   return now;
 }
 
-function errorText(e: unknown) {
-  return e instanceof Error ? e.message : "Không lưu được, thử lại sau.";
-}
+const errorText = (e: unknown) => explain(e, "Không lưu được, thử lại sau.");
 
 /**
  * "Thêm lịch hẹn" / "Sửa lịch hẹn", as in Vpage: Nội dung, Thời gian (with 15 phút nữa, 30 phút nữa, 1 tiếng nữa),

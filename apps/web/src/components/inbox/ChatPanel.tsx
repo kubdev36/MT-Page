@@ -1,6 +1,7 @@
 import { ArrowDown } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type ConversationDto, convKey, type MessageDto } from "@/lib/api";
+import { explain } from "@/lib/errors";
 import { deliveryMarks, findQuoted, layoutMessages, missedCount } from "@/lib/chat";
 import { draftOf } from "@/lib/drafts";
 import { dayLabel } from "@/lib/format";
@@ -92,6 +93,7 @@ export function ChatPanel({ conversation, goTo }: { conversation: ConversationDt
   const [target, setTarget] = useState<{ messageKey: string; instant: boolean } | null>(() =>
     goTo ? { messageKey: goTo.messageKey, instant: true } : null,
   );
+  const openQuoted = useCallback((messageKey: string) => setTarget({ messageKey, instant: false }), []);
   const [shownGoTo, setShownGoTo] = useState(goTo);
   if (goTo !== shownGoTo) {
     setShownGoTo(goTo);
@@ -149,7 +151,14 @@ export function ChatPanel({ conversation, goTo }: { conversation: ConversationDt
               </div>
             )}
             {q.isLoading && <p className="py-8 text-center text-xs text-slate-500">Đang tải tin nhắn…</p>}
-            {q.error && <p className="py-8 text-center text-xs text-red-600">Lỗi: {(q.error as Error).message}</p>}
+            {q.error && (
+              <div role="alert" className="flex flex-col items-center gap-2 py-8 text-center text-xs text-red-600">
+                {explain(q.error, "Chưa tải được tin nhắn.")}
+                <button type="button" onClick={() => q.refetch()} className="font-medium text-[#3b6fcf] hover:underline">
+                  Tải lại tin nhắn
+                </button>
+              </div>
+            )}
 
             {layoutMessages(messages).map(({ message: m, newDay, first, last }) => (
               <Fragment key={m.messageKey}>
@@ -165,8 +174,8 @@ export function ChatPanel({ conversation, goTo }: { conversation: ConversationDt
                   last={last}
                   showDelivery={m.messageKey === newestReplyKey || m.messageKey === lastSeenKey}
                   quoted={m.quote && findQuoted(m.quote, messages)}
-                  onQuote={() => setQuoting(m)}
-                  onOpenQuoted={(messageKey) => setTarget({ messageKey, instant: false })}
+                  onQuote={setQuoting}
+                  onOpenQuoted={openQuoted}
                 />
               </Fragment>
             ))}

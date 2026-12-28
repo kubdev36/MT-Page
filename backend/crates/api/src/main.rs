@@ -213,6 +213,10 @@ async fn serve(cfg: AppConfig) -> Result<()> {
             .configure(media::routes)
             .configure(ws::routes)
     })
+    // The web app's proxy (Next, every /api request) keeps idle connections about 5 s, actix's default too: at that
+    // edge it sent a request down a connection this side had just closed, and the person got a 500 ("socket hang up").
+    // Longer here, so the proxy always lets go first.
+    .keep_alive(std::time::Duration::from_secs(75))
     .bind(&bind)
     .with_context(|| format!("cannot bind {bind}"))?
     .run()

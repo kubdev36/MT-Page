@@ -3,10 +3,20 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { api, type ConversationDto, HttpError, type MessageDto, type QuoteDto } from "./api";
+import { explain } from "./errors";
 import { type PickedFile, release, uploaded } from "./files";
 import { upsertTimeline } from "./realtime";
 
 const CLIENT_RETRIES = 4;
+/**
+ * Retried on its own only this long: past it the bubble shows "Thử lại", so a bad line costs the agent half a minute,
+ * not five timed-out tries, while the replies after it wait (one at a time per conversation).
+ */
+const RETRY_FOR_MS = 30_000;
+
+/** After a failed try (that began `started`), whether to try again on its own. */
+const tryAgain = (e: unknown, attempt: number, started: number, now: number) =>
+  e instanceof HttpError && e.retryable && attempt < CLIENT_RETRIES && now - started < RETRY_FOR_MS;
 
 /** Attachments of replies the server has not stored yet, by clientMessageId. */
 const unsentFiles = new Map<string, PickedFile[]>();
@@ -73,6 +83,7 @@ export async function sendReply(
 async function storeReply(qc: QueryClient, conversation: ConversationDto, local: MessageDto, clientMessageId: string) {
   const files = unsentFiles.get(clientMessageId) ?? [];
   const stickerId = stickerOf(local);
+  const started = Date.now();
   for (let attempt = 0; ; attempt++) {
     try {
       const ids: string[] = [];
@@ -84,9 +95,8 @@ async function storeReply(qc: QueryClient, conversation: ConversationDto, local:
       for (const f of files) release(f);
       return;
     } catch (e) {
-      const retryable = e instanceof HttpError && e.retryable;
-      if (!retryable || attempt >= CLIENT_RETRIES) {
-        const delivery = { ...local.delivery!, status: "failed" as const, error: `Không lưu được tin: ${(e as Error).message}` };
+      if (!tryAgain(e, attempt, started, Date.now())) {
+        const delivery = { ...local.delivery!, status: "failed" as const, error: `Không lưu được tin. ${explain(e, "Hãy thử lại.")}` };
         setUnsaved(local.messageKey, { conversation, message: { ...local, delivery } });
         return;
       }
@@ -95,44 +105,50 @@ async function storeReply(qc: QueryClient, conversation: ConversationDto, local:
   }
 }
 
-/** Not stored yet -> post again with the same id; stored -> ask the server to resend. */
-export async function retryReply(qc: QueryClient, conversation: ConversationDto, m: MessageDto) {
+/**
+ * The buttons of a reply that failed or may not have gone: what they answer is null when done, else what to tell
+ * the agent. Nothing changed on the server then, and the buttons stay.
+ */
+type Outcome = Promise<string | null>;
+
+async function onServer(qc: QueryClient, conversation: ConversationDto, call: () => Promise<MessageDto>): Outcome {
+  try {
+    upsertTimeline(qc, conversation.id, await call());
+    return null;
+  } catch (e) {
+    return explain(e);
+  }
+}
+
+/** Not stored yet -> post again with the same id (it shows its own failure); stored -> ask the server to resend. */
+export async function retryReply(qc: QueryClient, conversation: ConversationDto, m: MessageDto): Outcome {
   if (m.id == null) {
     const clientMessageId = m.externalMessageId.replace(/^out-/, "");
     const files = unsentFiles.get(clientMessageId);
     await sendReply(qc, conversation, { content: m.content, files, stickerId: stickerOf(m), quote: m.quote }, clientMessageId);
-    return;
+    return null;
   }
-  try {
-    upsertTimeline(qc, conversation.id, await api.retryReply(m.id));
-  } catch {
-    // Nothing changed on the server; the retry button stays.
-  }
+  const id = m.id;
+  return onServer(qc, conversation, () => api.retryReply(id));
 }
 
-export async function confirmSent(qc: QueryClient, conversation: ConversationDto, m: MessageDto) {
-  if (m.id == null) return;
-  try {
-    upsertTimeline(qc, conversation.id, await api.confirmSent(m.id));
-  } catch {
-    // Nothing changed on the server; the buttons stay.
-  }
+export async function confirmSent(qc: QueryClient, conversation: ConversationDto, m: MessageDto): Outcome {
+  if (m.id == null) return null;
+  const id = m.id;
+  return onServer(qc, conversation, () => api.confirmSent(id));
 }
 
 /** The agent has dealt with it in another way. A reply the server never had is simply removed. */
-export async function dismissReply(qc: QueryClient, conversation: ConversationDto, m: MessageDto) {
+export async function dismissReply(qc: QueryClient, conversation: ConversationDto, m: MessageDto): Outcome {
   if (m.id == null) {
     const clientMessageId = m.externalMessageId.replace(/^out-/, "");
     for (const f of unsentFiles.get(clientMessageId) ?? []) release(f);
     unsentFiles.delete(clientMessageId);
     setUnsaved(m.messageKey, null);
-    return;
+    return null;
   }
-  try {
-    upsertTimeline(qc, conversation.id, await api.dismissReply(m.id));
-  } catch {
-    // Nothing changed on the server; the buttons stay.
-  }
+  const id = m.id;
+  return onServer(qc, conversation, () => api.dismissReply(id));
 }
 
 const stickerOf = (m: MessageDto) => m.attachments?.find((a) => a.type === "sticker")?.id;
