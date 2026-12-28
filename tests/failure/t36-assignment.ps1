@@ -95,7 +95,7 @@ try {
     Write-Host "agent opens settings=$agentSettings, one page in two configs=$($double.Code) $($double.Body), saved=$($put.Code)"
     $settingsOk = $agentSettings -eq "403" -and $double.Code -eq "400" -and $double.Body -match '"invalid"' -and $put.Code -eq "200"
 
-    # The visibility of a person is kept 3 s.
+    # Saved on this API: what people see is worked out again at once. A moment for the event to reach the sockets.
     Start-Sleep -Seconds 4
     Write-Step "B: an agent sees only their own conversations"
     $now = Invoke-Api "GET" "/conversations/$given/assignment"

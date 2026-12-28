@@ -88,11 +88,12 @@ async fn ws(
                         {
                             break "send failed";
                         }
-                        if msg.assignment_changed {
-                            state.forget_visibility();
-                            if let Ok(v) = state.visibility(&staff).await {
-                                vis = v;
-                            }
+                        // The hub has already marked the setup as changed: the first socket reads it again, the
+                        // others use that.
+                        if msg.assignment_changed
+                            && let Ok(v) = state.visibility(&staff).await
+                        {
+                            vis = v;
                         }
                     }
                     Err(RecvError::Lagged(skipped)) => {
@@ -142,7 +143,6 @@ async fn ws(
                             // Rights (e.g. "Xem tất cả hội thoại") as they are now, for what it is sent.
                             if now.rights != staff.rights {
                                 staff = now;
-                                state.forget_visibility();
                                 if let Ok(v) = state.visibility(&staff).await {
                                     vis = v;
                                 }

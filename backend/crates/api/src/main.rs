@@ -141,7 +141,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
         outbound_waker,
         media,
         sessions: auth::SessionCache::default(),
-        visibility: state::VisibilityCache::default(),
+        assignment: state::AssignmentCache::default(),
         channels,
     });
 
