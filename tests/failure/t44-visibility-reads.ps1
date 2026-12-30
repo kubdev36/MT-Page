@@ -70,7 +70,11 @@ try {
 
     Write-Step "B: the setup changed on another API instance"
     $before = Reads
-    & docker exec $Redis redis-cli PUBLISH "mtm:events" "{\`"type\`":\`"assignment.changed\`",\`"eventId\`":\`"$run-changed\`"}" | Out-Null
+    # Through stdin (-x): quotes inside an argument reach a native program differently on Windows and on Linux, and
+    # an event the API cannot read is ignored (then only the reading every 10 s could pass this check, by chance).
+    $event = @{ type = "assignment.changed"; eventId = "$run-changed" } | ConvertTo-Json -Compress
+    $receivers = $event | & docker exec -i $Redis redis-cli -x PUBLISH "mtm:events"
+    Write-Host "event published to $receivers subscriber(s)"
     Start-Sleep -Seconds 3
     $changed = (Reads) - $before
     Write-Host "settings read $changed times in the 3 s after the event"

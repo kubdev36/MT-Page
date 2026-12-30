@@ -85,7 +85,7 @@ try {
     } while ($seenE -lt 40 -and (Get-Date) -lt $deadline)
     $deliveredE = (Invoke-RestMethod "$PlatformUrl/deliveries?contains=$run-e").items.Count
     $unpublished = 1; $deadline = (Get-Date).AddSeconds(10)
-    while ($unpublished -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500; $unpublished = [int](Invoke-Psql "SELECT count(*) FROM outbox_events WHERE published_at IS NULL") }
+    while ($unpublished -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500; $unpublished = [int](Invoke-Psql "SELECT count(*) FROM outbox_events WHERE published_at IS NULL AND aggregate_id = $conv") }
     Write-Host "delivered=$deliveredE seen=$seenE unpublished events=$unpublished"
 } finally {
     Start-Platform

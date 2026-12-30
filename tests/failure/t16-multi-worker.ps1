@@ -26,8 +26,13 @@ $victim = "t16-w2"
 # All instance ids: the supervisor rebuilds a dead instance under a new id.
 $victimIds = @(Select-String -Path "$Logs\worker.$victim.out.log" -Pattern '"worker instance starting"' |
     ForEach-Object { ($_.Line | ConvertFrom-Json).worker_id })
-Stop-Process -Id $procs[$victim].Id -Force
 $idList = ($victimIds | ForEach-Object { "'$_'" }) -join ","
+# Killed while it holds jobs, not between two batches (then nothing is left for the others to take over): looked at
+# every 100 ms, for up to 6 s more while the messages still come.
+$holding = "SELECT count(*) FROM apalis.jobs WHERE lock_by IN ($idList) AND status = 'Running'"
+$deadline = (Get-Date).AddSeconds(6)
+while ((Get-Date) -lt $deadline -and [int]("$(Invoke-Psql $holding)".Trim()) -eq 0) { Start-Sleep -Milliseconds 100 }
+Stop-Process -Id $procs[$victim].Id -Force
 $heldAtKill = [int]("$(Invoke-Psql "SELECT count(*) FROM apalis.jobs WHERE lock_by IN ($idList) AND status = 'Running'")".Trim())
 Write-Host "killed $victim ($($victimIds.Count) instance id(s)); it held $heldAtKill Running jobs"
 
