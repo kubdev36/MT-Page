@@ -12,7 +12,7 @@ Các image chạy bằng user thường (không phải root) và không chứa m
 
 ## Cần có
 
-- Máy chủ Linux, Docker Engine 24 trở lên (có `docker compose`), tối thiểu 2 CPU và 4 GB RAM. Build image Rust cần khoảng 3 GB RAM. Máy yếu hơn thì build ở nơi khác (CI) rồi chỉ kéo image về.
+- Máy chủ Linux, Docker Engine 24 trở lên (có `docker compose`), tối thiểu 2 CPU và 4 GB RAM. Build image Rust cần khoảng 3 GB RAM: nên kéo image CI đã build (xem "Cập nhật lên bản mới") thay vì build trên máy chủ.
 - Một tên miền trỏ về máy chủ, và chứng chỉ https cho tên miền đó.
 
 ## Chạy lần đầu
@@ -41,12 +41,31 @@ Thứ tự khởi động do compose lo: PostgreSQL → `migrate` (cập nhật 
 
 ## Cập nhật lên bản mới
 
+**Cách nên dùng: kéo image CI đã build**, không build trên máy chủ. Mỗi commit vào `main`, CI đẩy ba image lên `ghcr.io/<chủ repo>/` với tag là mã commit. Máy chủ 4 GB đang chạy PostgreSQL mà build Rust (cần khoảng 3 GB) thì có thể hết RAM, và kernel có thể giết chính PostgreSQL.
+
+```bash
+# Một lần: đăng nhập ghcr bằng token GitHub chỉ có quyền read:packages
+echo "$GHCR_TOKEN" | docker login ghcr.io -u <tài khoản GitHub> --password-stdin
+# deploy/.env: IMAGE_PREFIX=ghcr.io/<chủ repo>/ và TAG=<mã commit đầy đủ của bản muốn chạy>
+git pull
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env pull migrate api worker monitor web
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --no-build
+docker image prune -f   # image cũ không còn dùng
+```
+
+Không dùng ghcr thì build ngay trên máy chủ (`IMAGE_PREFIX` để trống):
+
 ```bash
 git pull
 docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
+docker builder prune -f --filter until=168h   # bộ đệm build Rust lớn dần sau mỗi lần build
 ```
 
-`migrate` chạy lại trước khi API và worker mới khởi động. Muốn giữ được bản cũ để quay lại, đặt `TAG` khác nhau cho mỗi lần build (ví dụ `TAG=2026-12-21` trong `deploy/.env`). Khi cần quay lại, đặt `TAG` về bản cũ rồi `up -d` (không `--build`). Migration chỉ đi tới: bản cũ để nguyên các migration của bản mới mà nó không biết (log `migrate.newer`) rồi chạy trên schema đó, nên quay lại chỉ an toàn khi các migration mới chỉ thêm bảng, cột hoặc index, không đổi hay xóa (quy ước của dự án). Bản build trước ngày 25/12/2026 chưa biết bỏ qua như vậy: `migrate` của nó báo lỗi "previously applied but missing" và API, worker không chạy; khi đó quay lại bằng `up -d --no-deps api worker web`.
+nginx tự tìm lại địa chỉ mới của API sau khi container được tạo lại, không cần khởi động lại nginx.
+
+**Kiểm tra cả bộ production trước khi lên máy chủ**: `deploy/smoke-test.sh` chạy đúng file compose, nginx và `backup.sh` này với mật khẩu, chứng chỉ, volume tạm (cổng 18443), rồi kiểm tra: mọi dịch vụ khỏe, https tới web và webhook tới API, nginx vẫn tới được API sau khi API được tạo lại với địa chỉ mới, sao lưu rồi khôi phục đè lên database đang chạy. Xong thì xóa sạch. CI chạy nó ở mỗi pull request (job `stack` trong `.github/workflows/docker.yml`). Trên máy: `TAG=<tag image có sẵn> deploy/smoke-test.sh`, hoặc để trống `TAG` để build.
+
+`migrate` chạy lại trước khi API và worker mới khởi động. Muốn giữ được bản cũ để quay lại, mỗi lần dùng một `TAG` khác nhau (mã commit khi kéo từ ghcr; khi tự build thì ví dụ `TAG=2026-12-21`). Mặc định `latest` thì bản mới ghi đè bản cũ, không còn gì để quay lại. Khi cần quay lại, đặt `TAG` về bản cũ rồi `up -d` (không `--build`). Migration chỉ đi tới: bản cũ để nguyên các migration của bản mới mà nó không biết (log `migrate.newer`) rồi chạy trên schema đó, nên quay lại chỉ an toàn khi các migration mới chỉ thêm bảng, cột hoặc index, không đổi hay xóa (quy ước của dự án). Bản build trước ngày 25/12/2026 chưa biết bỏ qua như vậy: `migrate` của nó báo lỗi "previously applied but missing" và API, worker không chạy; khi đó quay lại bằng `up -d --no-deps api worker web`.
 
 **Bộ nhớ PostgreSQL**: mặc định cho máy chủ 4 GB RAM (`shared_buffers` 1GB, `effective_cache_size` 3GB). Máy lớn hơn thì đặt `PG_SHARED_BUFFERS` khoảng 1/4 RAM và `PG_EFFECTIVE_CACHE_SIZE` khoảng 3/4 RAM trong `deploy/.env`, rồi `up -d postgres` (PostgreSQL khởi động lại, mất vài giây).
 
@@ -96,10 +115,14 @@ docker compose start api worker
 
 Bản sao lưu từ máy khác: chép vào `deploy/backups/` rồi làm như trên.
 
+Bản sao lưu được khôi phục vào một database tạm trước (`mtmpage_restoring`), trọn vẹn hoặc không gì cả. File hỏng hay hết ổ đĩa giữa chừng thì database đang dùng không bị đụng tới, log ghi `restore failed`. Khôi phục xong mới đổi tên: database cũ được giữ lại với tên `mtmpage_before_<giờ>` (log in lệnh xóa). Kiểm tra xong thì xóa nó để lấy lại chỗ trên ổ đĩa. Vì vậy cần trống trên ổ khoảng bằng dung lượng database.
+
 Sau khi khôi phục:
 
 - Những ai đăng nhập sau thời điểm của bản sao lưu phải đăng nhập lại.
 - Ảnh và file gửi sau thời điểm đó vẫn nằm trong MinIO nhưng không còn tin nhắn nào trỏ tới. Ngược lại, nếu MinIO cũng mất, tin cũ sẽ hiện ảnh hỏng.
+
+**Sau mọi lần PostgreSQL dừng quá 2 phút** (nâng cấp, khôi phục, đầy ổ đĩa): tin khách đến trong lúc đó đã hết lượt thử và nằm chờ. Xem `docker compose run --rm api mtm-api jobs failed`, rồi `mtm-api jobs replay --all --yes` (xem [OPERATIONS.md](OPERATIONS.md#job-hết-lượt-thử-dlq)). Không làm bước này thì những tin đó không bao giờ vào hộp thư.
 
 ### Diễn tập khôi phục (nên làm mỗi tháng)
 

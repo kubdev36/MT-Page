@@ -9,6 +9,9 @@ name: mtmpage
 x-backend: &backend
   restart: unless-stopped
   init: true
+  # A ceiling, not a reservation: a leak or a stuck conversion (ffmpeg in the worker) is stopped and restarted
+  # instead of making the kernel kill PostgreSQL for memory. Raise in deploy/.env on a larger server.
+  mem_limit: ${BACKEND_MEM:-1g}
   environment: &backend-env
     APP_ENV: production
     DATABASE_URL: postgres://mtm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/mtmpage
@@ -47,6 +50,9 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    # Time to write its cache to disk on `down` or a restart before Docker kills it (10 s by default, short with
+    # 1 GB of shared_buffers: the next start then has to recover).
+    stop_grace_period: 60s
     # The image's defaults (128 MB of cache) are for a laptop. About a quarter of the server's memory for
     # shared_buffers, three quarters for effective_cache_size (deploy/.env). shm_size: parallel queries and VACUUM
     # share memory through /dev/shm, 64 MB in a container by default ("No space left on device").
@@ -113,8 +119,10 @@ services:
   # Images and files (ADR-029). To use a bucket elsewhere (AWS S3, R2, a Vietnamese cloud), remove this and
   # minio-bucket, and set S3_ENDPOINT and the keys in the backend environment above.
   minio:
-    image: cgr.dev/chainguard/minio:latest
+    # Pinned to the build tested with: Chainguard publishes only `latest`, so a new one is taken on purpose, after a test.
+    image: cgr.dev/chainguard/minio:latest@sha256:a9e0dbb756a51d4fdbf529f1b8918ef497578517cb964d9a1c57ab7978dacd4a
     restart: unless-stopped
+    mem_limit: ${MINIO_MEM:-1g}
     command: ["server", "/data"]
     user: "0"
     environment:
@@ -125,7 +133,7 @@ services:
     networks: [internal]
 
   minio-bucket:
-    image: amazon/aws-cli:latest
+    image: amazon/aws-cli:latest@sha256:ac9e777bb646806860458cb4f10d89301e3208f3c0e8d44dc20fc47af12d0835
     depends_on: [minio]
     environment:
       AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
@@ -146,7 +154,7 @@ services:
   # Brings the schema up to date, then stops; the API and the worker start only after it succeeded.
   migrate:
     <<: *backend
-    image: mtm-api:${TAG:-latest}
+    image: ${IMAGE_PREFIX:-}mtm-api:${TAG:-latest}
     build: { context: .., dockerfile: backend/Dockerfile, target: api }
     command: ["mtm-api", "migrate"]
     restart: "no"
@@ -155,7 +163,7 @@ services:
 
   api:
     <<: *backend
-    image: mtm-api:${TAG:-latest}
+    image: ${IMAGE_PREFIX:-}mtm-api:${TAG:-latest}
     build: { context: .., dockerfile: backend/Dockerfile, target: api }
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -164,7 +172,7 @@ services:
 
   worker:
     <<: *backend
-    image: mtm-worker:${TAG:-latest}
+    image: ${IMAGE_PREFIX:-}mtm-worker:${TAG:-latest}
     build: { context: .., dockerfile: backend/Dockerfile, target: worker }
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -173,7 +181,7 @@ services:
 
   monitor:
     <<: *backend
-    image: mtm-api:${TAG:-latest}
+    image: ${IMAGE_PREFIX:-}mtm-api:${TAG:-latest}
     command: ["mtm-api", "ops", "watch"]
     environment:
       <<: *backend-env
@@ -186,7 +194,7 @@ services:
       api: { condition: service_healthy }
 
   web:
-    image: mtm-web:${TAG:-latest}
+    image: ${IMAGE_PREFIX:-}mtm-web:${TAG:-latest}
     build:
       context: ..
       dockerfile: apps/web/Dockerfile
@@ -196,6 +204,7 @@ services:
         STICKERS: ${STICKERS:-true}
     restart: unless-stopped
     init: true
+    mem_limit: ${WEB_MEM:-768m}
     depends_on:
       api: { condition: service_healthy }
     logging: *logging
@@ -221,7 +230,9 @@ services:
 networks:
   internal:
     ipam:
-      config: [{ subnet: 172.30.0.0/24 }]
+      # Containers without a fixed address (and every `compose run`) get one from the upper half, so that none takes
+      # the fixed .10 (nginx) or .11 (web) first.
+      config: [{ subnet: 172.30.0.0/24, ip_range: 172.30.0.128/25 }]
 
 volumes:
   pg_data:
