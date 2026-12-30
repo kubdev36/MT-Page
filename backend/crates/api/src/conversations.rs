@@ -106,11 +106,8 @@ async fn search(state: web::Data<AppState>, me: Me, q: web::Query<SearchQuery>) 
         Ok(v) => v,
         Err(e) => return db_error("conversations.visibility", e),
     };
-    match common::timing::pg(database::search::search(&state.pg, &scope, &q.q)).await {
-        Ok(mut items) => {
-            items.retain(|h| vis.sees_conversation(&h.conversation));
-            HttpResponse::Ok().json(serde_json::json!({ "items": items }))
-        }
+    match common::timing::pg(database::search::search(&state.pg, &scope, &vis, &q.q)).await {
+        Ok(items) => HttpResponse::Ok().json(serde_json::json!({ "items": items })),
         Err(e) => db_error("conversations.search", e),
     }
 }

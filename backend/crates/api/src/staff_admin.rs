@@ -10,7 +10,7 @@ use actix_web::{HttpResponse, delete, get, post, put, web};
 use contracts::{LoginHoursDto, PageAccessDto, PermissionGroupDto, RightDto, StaffDto};
 use database::{
     permission_groups,
-    staff::{self, AddStaff, GroupRef, Role, SetGroup},
+    staff::{self, AddStaff, GroupRef, Role, StaffUpdate},
 };
 use serde::Deserialize;
 
@@ -344,46 +344,32 @@ async fn update(
         Ok(Some(r)) => return r,
         Err(e) => return db_error("staff.update", e),
     }
-    let pg = &state.pg;
-    let done = async {
-        if let Some(group_id) = input.group_id {
-            match staff::set_group(pg, &username, GroupRef::Id(group_id)).await? {
-                SetGroup::Done => {}
-                SetGroup::NoAccount => return Ok(Some(false)),
-                SetGroup::NoGroup => return Ok(None),
-            }
-        }
-        if let Some(name) = &name
-            && !staff::rename(pg, &username, name).await?
-        {
-            return Ok(Some(false));
-        }
-        if let Some(h) = &input.login_hours
-            && !staff::set_login_hours(pg, &username, h.enabled, h.from, h.to).await?
-        {
-            return Ok(Some(false));
-        }
-        if let Some((all, channels)) = &page_access
-            && !staff::set_pages(pg, &username, *all, channels).await?
-        {
-            return Ok(Some(false));
-        }
-        if let Some(locked) = input.locked
-            && staff::set_locked(pg, &username, locked).await?.is_none()
-        {
-            return Ok(Some(false));
-        }
-        staff::credentials(pg, &username).await.map(|c| Some(c.is_some()))
+    let change = staff::StaffChange {
+        group_id: input.group_id,
+        display_name: name.as_deref(),
+        login_hours: input.login_hours.as_ref().map(|h| (h.enabled, h.from, h.to)),
+        pages: page_access.as_ref().map(|(all, channels)| (*all, channels.as_slice())),
+        locked: input.locked,
     };
-    match done.await {
-        Ok(Some(true)) => {
+    match staff::update(&state.pg, &username, &change).await {
+        Ok(StaffUpdate::Done) => {
             tracing::info!(stage = "staff.update", by = me.0.id, username, group_id = ?input.group_id, locked = ?input.locked, "staff changed");
             HttpResponse::NoContent().finish()
         }
-        Ok(Some(false)) => no_account(),
-        Ok(None) => no_group(),
+        Ok(StaffUpdate::NoAccount) => no_account(),
+        Ok(StaffUpdate::NoGroup) => no_group(),
+        Ok(StaffUpdate::LastDirector) => last_director(),
         Err(e) => db_error("staff.update", e),
     }
+}
+
+/// 409: nothing changed, or no one could sign in to give the rights back.
+fn last_director() -> HttpResponse {
+    HttpResponse::Conflict().json(serde_json::json!({
+        "error": "last director",
+        "conflict": "last-director",
+        "message": "Phải còn ít nhất một tài khoản Giám đốc đang mở khóa.",
+    }))
 }
 
 #[derive(Deserialize)]
@@ -444,11 +430,12 @@ async fn remove(state: web::Data<AppState>, me: Me, path: web::Path<String>) -> 
         Err(e) => return db_error("staff.delete", e),
     }
     match staff::delete(&state.pg, &username).await {
-        Ok(true) => {
+        Ok(StaffUpdate::Done) => {
             tracing::info!(stage = "staff.delete", by = me.0.id, username, "staff deleted");
             HttpResponse::NoContent().finish()
         }
-        Ok(false) => no_account(),
+        Ok(StaffUpdate::NoAccount | StaffUpdate::NoGroup) => no_account(),
+        Ok(StaffUpdate::LastDirector) => last_director(),
         Err(e) => db_error("staff.delete", e),
     }
 }

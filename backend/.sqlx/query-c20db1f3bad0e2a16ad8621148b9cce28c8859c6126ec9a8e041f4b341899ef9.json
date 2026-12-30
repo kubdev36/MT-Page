@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id FROM staff s JOIN permission_groups g ON g.id = s.group_id\n         WHERE g.kind = 'director' AND s.locked_at IS NULL ORDER BY s.id FOR UPDATE OF s",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "staff",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c20db1f3bad0e2a16ad8621148b9cce28c8859c6126ec9a8e041f4b341899ef9"
+}

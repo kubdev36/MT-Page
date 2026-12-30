@@ -4,6 +4,7 @@
 use chrono::{Duration, Utc};
 use contracts::{DeliveryDto, ENVELOPE_SCHEMA_VERSION, MessageEnvelope};
 use database::{
+    assignment::Visibility,
     ingest_batch::persist_batch,
     outbound::{CreateReply, NewReply, ReplyChange, create_reply, dismiss, mark_failed, retry_failed},
     read::{list_conversations, undelivered_conversations},
@@ -56,7 +57,7 @@ async fn search_ignores_accents_and_finds_old_messages_and_customers() {
     persist_batch(&pool, &batch).await.unwrap();
     let scope = [ch.clone()];
     let find = async |text: &str| -> Vec<(String, Option<String>)> {
-        let hits = search(&pool, &scope, text).await.unwrap();
+        let hits = search(&pool, &scope, &Visibility::everything(0), text).await.unwrap();
         hits.into_iter()
             .map(|h| (h.conversation.external_customer_id, h.message.map(|m| m.message_key)))
             .collect()
@@ -76,6 +77,54 @@ async fn search_ignores_accents_and_finds_old_messages_and_customers() {
     assert_eq!(find(" ").await, vec![]);
 }
 
+/// With the split on, an agent who sees only their own conversations still finds them when many conversations of
+/// others match first: what they may not see is left out before the limits, not after.
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn search_finds_my_conversation_behind_many_i_cannot_see() {
+    let pool = pool().await;
+    let ch = channel("search-vis");
+    // Mine is the oldest; 60 newer ones match too (more than every limit of conversations).
+    let batch: Vec<_> = (0..61)
+        .map(|n| env(&ch, &format!("Khách Hàng {n:02}"), n, &format!("hỏi giá ốp lưng {n}")))
+        .collect();
+    persist_batch(&pool, &batch).await.unwrap();
+    let me: i64 = sqlx::query_scalar(
+        "INSERT INTO staff (username, display_name, group_id)
+         VALUES ($1, 'me', (SELECT id FROM permission_groups WHERE kind = 'agent' LIMIT 1)) RETURNING id",
+    )
+    .bind(format!("it.{ch}"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE conversations SET assignee_id = $1 WHERE channel_id = $2 AND external_conversation_id = $3")
+        .bind(me)
+        .bind(&ch)
+        .bind("Khách Hàng 00")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mine = Visibility {
+        all: false,
+        channels: Vec::new(),
+        staff_id: me,
+        teams: Vec::new(),
+    };
+    let scope = [ch.clone()];
+    for text in ["khach hang", "op lung"] {
+        let hits = search(&pool, &scope, &mine, text).await.unwrap();
+        let who: Vec<_> = hits
+            .iter()
+            .map(|h| h.conversation.external_customer_id.as_str())
+            .collect();
+        assert_eq!(who, ["Khách Hàng 00"], "{text}");
+    }
+    let everyone = search(&pool, &scope, &Visibility::everything(me), "op lung")
+        .await
+        .unwrap();
+    assert_eq!(everyone.len(), 50);
+}
+
 #[tokio::test]
 #[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
 async fn an_undelivered_reply_asks_for_attention_until_it_is_dealt_with() {
@@ -85,11 +134,8 @@ async fn an_undelivered_reply_asks_for_attention_until_it_is_dealt_with() {
     persist_batch(&pool, &[env(&ch, "a", 1, "hi"), env(&ch, "b", 2, "hi")])
         .await
         .unwrap();
-    let conversation = list_conversations(&pool, &scope, None, 10)
-        .await
-        .unwrap()
-        .items
-        .remove(1);
+    let mut both = list_conversations(&pool, &scope, None, 10).await.unwrap().items;
+    let (conversation, other) = (both.remove(1), both.remove(0));
     let waiting = async || -> Vec<i64> {
         undelivered_conversations(&pool, &scope, 10)
             .await
@@ -117,6 +163,15 @@ async fn an_undelivered_reply_asks_for_attention_until_it_is_dealt_with() {
         panic!()
     };
     let id = m.id.unwrap();
+    // The same client id sent to another conversation is not taken for that reply: nothing is stored there.
+    assert!(matches!(
+        create_reply(&pool, &scope, other.id, &reply).await.unwrap(),
+        CreateReply::IdTaken
+    ));
+    assert!(matches!(
+        create_reply(&pool, &scope, conversation.id, &reply).await.unwrap(),
+        CreateReply::Existing(again) if again.id == Some(id)
+    ));
     let fail = async || {
         sqlx::query!("UPDATE messages SET claimed_by = 'test' WHERE id = $1", id)
             .execute(&pool)

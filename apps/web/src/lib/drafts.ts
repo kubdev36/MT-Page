@@ -95,6 +95,10 @@ export function openDrafts(staffId: number) {
   if (owner !== null) {
     // Someone else signed in on this page: what was typed before is not theirs.
     write();
+    // Files picked on this computer are object URLs, held until released (as files.ts `release`).
+    for (const d of drafts.values()) {
+      for (const f of [...d.picked, ...d.following.flatMap((x) => x.files)]) if (f.file) URL.revokeObjectURL(f.url);
+    }
     drafts.clear();
     changedAt.clear();
   }

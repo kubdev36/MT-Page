@@ -5,7 +5,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use contracts::{CustomerInput, ENVELOPE_SCHEMA_VERSION, MessageEnvelope};
-use database::{contacts, ingest::persist_one, ingest_batch::persist_batch, search::search};
+use database::{assignment::Visibility, contacts, ingest::persist_one, ingest_batch::persist_batch, search::search};
 use sqlx::PgPool;
 
 const CHANNEL: &str = "oa-test-001";
@@ -269,7 +269,9 @@ async fn search_finds_a_customer_by_name_and_by_phone() {
         format!("+84 {}", &phone[1..]),
         format!("khach tim {tail}"),
     ] {
-        let hits = search(&pool, &channels(), &text).await.unwrap();
+        let hits = search(&pool, &channels(), &Visibility::everything(0), &text)
+            .await
+            .unwrap();
         assert!(hits.iter().any(|h| h.conversation.id == id), "{text}");
         let hit = hits.iter().find(|h| h.conversation.id == id).unwrap();
         assert_eq!(hit.conversation.customer_name.as_deref(), Some(name.as_str()));
@@ -279,7 +281,6 @@ async fn search_finds_a_customer_by_name_and_by_phone() {
 #[tokio::test]
 #[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
 async fn the_list_with_a_phone_keeps_only_customers_with_one() {
-    use database::assignment::Visibility;
     use database::read::{AssigneeFilter, ListFilter, list_conversations_for};
     let pool = pool().await;
     let with = run_id("has-phone");

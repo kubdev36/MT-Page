@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\",\n                    c.label_ids AS \"label_ids!\", c.labels_version AS \"labels_version!\",\n                    c.assignee_id AS \"assignee_id?\", c.team_id AS \"team_id?\", c.assignment_version AS \"assignment_version!\",\n                    COALESCE(m.direction = 'outbound', false) AS \"last_message_outbound!\", c.last_staff_id AS \"last_staff_id?\",\n                    cu.name AS \"customer_name?\", cu.phone AS \"customer_phone?\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.channel_id = ANY($1)\n            AND (search_text(cu.external_customer_id) LIKE '%' || search_text($2) || '%'\n                 OR search_text(cu.name) LIKE '%' || search_text($2) || '%'\n                 OR cu.phone LIKE '%' || $4::text || '%')\n          ORDER BY c.last_message_at DESC NULLS LAST, c.id DESC\n          LIMIT $3",
+  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\",\n                    c.label_ids AS \"label_ids!\", c.labels_version AS \"labels_version!\",\n                    c.assignee_id AS \"assignee_id?\", c.team_id AS \"team_id?\", c.assignment_version AS \"assignment_version!\",\n                    COALESCE(m.direction = 'outbound', false) AS \"last_message_outbound!\", c.last_staff_id AS \"last_staff_id?\",\n                    cu.name AS \"customer_name?\", cu.phone AS \"customer_phone?\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.channel_id = ANY($1)\n            AND ($5 OR c.channel_id = ANY($6) OR c.assignee_id = $7 OR c.team_id = ANY($8))\n            AND (search_text(cu.external_customer_id) LIKE '%' || search_text($2) || '%'\n                 OR search_text(cu.name) LIKE '%' || search_text($2) || '%'\n                 OR cu.phone LIKE '%' || $4::text || '%')\n          ORDER BY c.last_message_at DESC NULLS LAST, c.id DESC\n          LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -197,7 +197,11 @@
         "TextArray",
         "Text",
         "Int8",
-        "Text"
+        "Text",
+        "Bool",
+        "TextArray",
+        "Int8",
+        "Int8Array"
       ]
     },
     "nullable": [
@@ -221,5 +225,5 @@
       true
     ]
   },
-  "hash": "ab9ece52e4455414fb18b287e66458e29e1fa32450ee01da36089b54efa2a698"
+  "hash": "efff96c4c039f53f772c6f960e759f68d649f6d113e2c5a26042cb637357dc5e"
 }

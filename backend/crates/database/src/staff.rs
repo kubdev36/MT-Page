@@ -419,16 +419,109 @@ pub async fn list(pool: &PgPool) -> Result<Vec<StaffRow>, sqlx::Error> {
     .await
 }
 
-/// `false` = no such account.
-pub async fn rename(pool: &PgPool, username: &str, display_name: &str) -> Result<bool, sqlx::Error> {
-    let n = sqlx::query!(
-        "UPDATE staff SET display_name = $2 WHERE username = $1",
-        username,
-        display_name
+/// What Cài đặt › Nhân viên changes in one account; `None` = left as it is.
+#[derive(Default)]
+pub struct StaffChange<'a> {
+    pub group_id: Option<i64>,
+    pub display_name: Option<&'a str>,
+    /// Enabled, from, to: minutes after midnight, Vietnam time; `from` differs from `to` (the caller checks).
+    pub login_hours: Option<(bool, i16, i16)>,
+    /// Every connected page, or only these (the caller checks they are connected pages); see [`set_pages`].
+    pub pages: Option<(bool, &'a [String])>,
+    /// Locking signs the person out everywhere.
+    pub locked: Option<bool>,
+}
+
+pub enum StaffUpdate {
+    Done,
+    NoAccount,
+    /// No such group, or it is stopped.
+    NoGroup,
+    /// It would leave no director who can sign in: no one could give the rights back but the command line.
+    LastDirector,
+}
+
+/// Every part of `change` or none: a failure halfway does not leave half a change.
+pub async fn update(pool: &PgPool, username: &str, change: &StaffChange<'_>) -> Result<StaffUpdate, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    lock_directors(&mut tx).await?;
+    let Some(id) = sqlx::query_scalar!("SELECT id FROM staff WHERE username = $1 FOR UPDATE", username)
+        .fetch_optional(&mut *tx)
+        .await?
+    else {
+        return Ok(StaffUpdate::NoAccount);
+    };
+    if let Some(group_id) = change.group_id {
+        let n = sqlx::query!(
+            "UPDATE staff SET group_id = g.id FROM permission_groups g WHERE staff.id = $1 AND g.id = $2 AND g.active",
+            id,
+            group_id,
+        )
+        .execute(&mut *tx)
+        .await?;
+        if n.rows_affected() == 0 {
+            return Ok(StaffUpdate::NoGroup);
+        }
+    }
+    if let Some(name) = change.display_name {
+        sqlx::query!("UPDATE staff SET display_name = $2 WHERE id = $1", id, name)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some((enabled, from, to)) = change.login_hours {
+        sqlx::query!(
+            "UPDATE staff SET login_hours = $2, login_from = $3, login_to = $4 WHERE id = $1",
+            id,
+            enabled,
+            from,
+            to,
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    if let Some((all, channels)) = change.pages {
+        write_pages(&mut tx, id, all, channels).await?;
+    }
+    if let Some(locked) = change.locked {
+        sqlx::query!(
+            "UPDATE staff SET locked_at = CASE WHEN $2 THEN coalesce(locked_at, now()) END WHERE id = $1",
+            id,
+            locked,
+        )
+        .execute(&mut *tx)
+        .await?;
+        if locked {
+            sqlx::query!("DELETE FROM staff_sessions WHERE staff_id = $1", id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    if !director_left(&mut tx).await? {
+        return Ok(StaffUpdate::LastDirector);
+    }
+    tx.commit().await?;
+    Ok(StaffUpdate::Done)
+}
+
+/// The directors who can sign in, locked in id order before any account is changed: two directors taking each
+/// other's rights at the same moment then go one after the other, and the second sees the first one gone.
+async fn lock_directors(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "SELECT s.id FROM staff s JOIN permission_groups g ON g.id = s.group_id
+         WHERE g.kind = 'director' AND s.locked_at IS NULL ORDER BY s.id FOR UPDATE OF s"
     )
-    .execute(pool)
+    .fetch_all(&mut **tx)
     .await?;
-    Ok(n.rows_affected() == 1)
+    Ok(())
+}
+
+async fn director_left(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM staff s JOIN permission_groups g ON g.id = s.group_id
+                          WHERE g.kind = 'director' AND s.locked_at IS NULL) AS "left!""#
+    )
+    .fetch_one(&mut **tx)
+    .await
 }
 
 pub enum SetGroup {
@@ -460,27 +553,6 @@ pub async fn set_group(pool: &PgPool, username: &str, group: GroupRef) -> Result
         .execute(pool)
         .await?;
     Ok(SetGroup::Done)
-}
-
-/// Login hours in minutes after midnight, Vietnam time; `from` must differ from `to` (the caller checks).
-/// `false` = no such account.
-pub async fn set_login_hours(
-    pool: &PgPool,
-    username: &str,
-    enabled: bool,
-    from: i16,
-    to: i16,
-) -> Result<bool, sqlx::Error> {
-    let n = sqlx::query!(
-        "UPDATE staff SET login_hours = $2, login_from = $3, login_to = $4 WHERE username = $1",
-        username,
-        enabled,
-        from,
-        to,
-    )
-    .execute(pool)
-    .await?;
-    Ok(n.rows_affected() == 1)
 }
 
 /// Phân quyền page: every connected page (`all`), or only `channels` (the caller checks they are connected pages).
@@ -539,12 +611,22 @@ async fn write_pages(
     Ok(())
 }
 
-/// Its sessions go with it; its login attempts stay, without the link. `false` = no such account.
-pub async fn delete(pool: &PgPool, username: &str) -> Result<bool, sqlx::Error> {
+/// Its sessions go with it; its login attempts stay, without the link. Not the last director who can sign in
+/// ([`StaffUpdate::LastDirector`]).
+pub async fn delete(pool: &PgPool, username: &str) -> Result<StaffUpdate, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    lock_directors(&mut tx).await?;
     let n = sqlx::query!("DELETE FROM staff WHERE username = $1", username)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
-    Ok(n.rows_affected() == 1)
+    if n.rows_affected() == 0 {
+        return Ok(StaffUpdate::NoAccount);
+    }
+    if !director_left(&mut tx).await? {
+        return Ok(StaffUpdate::LastDirector);
+    }
+    tx.commit().await?;
+    Ok(StaffUpdate::Done)
 }
 
 /// What this account may do now (for the login answer; a session gets it from [`session`]).

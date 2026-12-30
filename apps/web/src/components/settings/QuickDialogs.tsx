@@ -1,9 +1,9 @@
 import { BookOpen, ChevronDown, File as FileIcon, Image as ImageIcon, Plus, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PickedFiles } from "@/components/inbox/PickedFiles";
 import { Tile } from "@/components/inbox/SharedMedia";
 import { api, FILE_EXTENSIONS, IMAGE_TYPES, type QuickMessage, type QuickMessageInput } from "@/lib/api";
-import { addPicked, fromServer, type PickedFile } from "@/lib/files";
+import { addPicked, fromServer, type PickedFile, release } from "@/lib/files";
 import { QUICK_KEYWORDS } from "@/lib/quick";
 import { cn } from "@/lib/utils";
 import { readXlsx } from "@/lib/xlsx";
@@ -111,6 +111,13 @@ export function QuickDialog({
     () => message?.children.map((c) => ({ content: c.content, files: fromServer(c.attachments, false) })) ?? [],
   );
   const [notice, setNotice] = useState<string | null>(null);
+  // Pictures picked here are object URLs: released when the dialog goes (saved or cancelled). Uploading reads the
+  // File itself, not its URL, so a save still running then is not hurt.
+  const files = useRef<PickedFile[]>([]);
+  useEffect(() => {
+    files.current = [...main.files, ...children.flatMap((c) => c.files)];
+  });
+  useEffect(() => () => files.current.forEach(release), []);
   const mainBox = useRef<HTMLTextAreaElement>(null);
   const target = useRef<Target | null>(null);
   const known = [...new Set([...categories, ...(category ? [category] : [])])].sort();

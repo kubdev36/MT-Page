@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use contracts::{ConversationDto, MatchedMessage, SearchHit, message_key};
 use sqlx::PgPool;
 
+use crate::assignment::Visibility;
+
 /// A trigram index cannot help with less, and such a text would match nearly every message.
 pub const MIN_MESSAGE_CHARS: usize = 3;
 const MAX_CUSTOMERS: i64 = 20;
@@ -13,7 +15,14 @@ const MAX_MESSAGES: i64 = 500;
 const MAX_CONVERSATIONS: usize = 50;
 
 /// Matching customers first, then the conversations with the newest matching messages.
-pub async fn search(pool: &PgPool, channels: &[String], text: &str) -> Result<Vec<SearchHit>, sqlx::Error> {
+/// Only the conversations `vis` sees, filtered in SQL before the limits: filtered after them, conversations
+/// of other agents would take the slots and an agent who sees only their own could get no result.
+pub async fn search(
+    pool: &PgPool,
+    channels: &[String],
+    vis: &Visibility,
+    text: &str,
+) -> Result<Vec<SearchHit>, sqlx::Error> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(Vec::new());
@@ -28,6 +37,7 @@ pub async fn search(pool: &PgPool, channels: &[String], text: &str) -> Result<Ve
     // By the customer's id or name, or by phone when the text is only a phone or a part of one.
     let customers: Vec<ConversationDto> = select_conversations!(
         " WHERE c.channel_id = ANY($1)
+            AND ($5 OR c.channel_id = ANY($6) OR c.assignee_id = $7 OR c.team_id = ANY($8))
             AND (search_text(cu.external_customer_id) LIKE '%' || search_text($2) || '%'
                  OR search_text(cu.name) LIKE '%' || search_text($2) || '%'
                  OR cu.phone LIKE '%' || $4::text || '%')
@@ -37,6 +47,10 @@ pub async fn search(pool: &PgPool, channels: &[String], text: &str) -> Result<Ve
         pattern,
         MAX_CUSTOMERS,
         phone_part(text),
+        vis.all,
+        &vis.channels,
+        vis.staff_id,
+        &vis.teams,
     )
     .fetch_all(&mut *tx)
     .await?
@@ -48,13 +62,19 @@ pub async fn search(pool: &PgPool, channels: &[String], text: &str) -> Result<Ve
     let mut order = Vec::new();
     if text.chars().count() >= MIN_MESSAGE_CHARS {
         let rows = sqlx::query!(
-            "SELECT conversation_id, channel_id, external_message_id, content, sent_at FROM messages
-             WHERE channel_id = ANY($1) AND search_text(content) LIKE '%' || search_text($2) || '%'
-             ORDER BY id DESC
+            "SELECT m.conversation_id, m.channel_id, m.external_message_id, m.content, m.sent_at
+             FROM messages m JOIN conversations c ON c.id = m.conversation_id
+             WHERE m.channel_id = ANY($1) AND search_text(m.content) LIKE '%' || search_text($2) || '%'
+               AND ($4 OR c.channel_id = ANY($5) OR c.assignee_id = $6 OR c.team_id = ANY($7))
+             ORDER BY m.id DESC
              LIMIT $3",
             channels,
             pattern,
             MAX_MESSAGES,
+            vis.all,
+            &vis.channels,
+            vis.staff_id,
+            &vis.teams,
         )
         .fetch_all(&mut *tx)
         .await?;

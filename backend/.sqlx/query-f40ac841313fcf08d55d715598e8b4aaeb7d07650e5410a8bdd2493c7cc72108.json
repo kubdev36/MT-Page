@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.channel_id AS id, p.platform, p.name, p.avatar_url,\n                  EXISTS (SELECT 1 FROM staff_pages s WHERE s.staff_id = $1 AND s.channel_id = p.channel_id)\n                      AS \"selected!\"\n           FROM pages p\n           WHERE p.channel_id = ANY($2)\n           ORDER BY lower(p.name), p.channel_id",
+  "query": "SELECT p.channel_id AS id, p.platform, p.name, p.avatar_url, p.status,\n                  EXISTS (SELECT 1 FROM staff_pages s WHERE s.staff_id = $1 AND s.channel_id = p.channel_id)\n                      AS \"selected!\"\n           FROM pages p\n           WHERE p.channel_id = ANY($2)\n           ORDER BY lower(p.name), p.channel_id",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pages",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "selected!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -65,8 +76,9 @@
       false,
       false,
       true,
+      false,
       null
     ]
   },
-  "hash": "a2b9608ed96923ae95a44c1ea8f8d4899c4f5c27146c6310caf920e0250f6c6d"
+  "hash": "f40ac841313fcf08d55d715598e8b4aaeb7d07650e5410a8bdd2493c7cc72108"
 }

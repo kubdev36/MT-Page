@@ -1,11 +1,13 @@
 "use client";
 
 import type { QueryClient } from "@tanstack/react-query";
-import { useSyncExternalStore } from "react";
 import { api, type ConversationDto, HttpError, type MessageDto, type QuoteDto } from "./api";
 import { explain } from "./errors";
 import { type PickedFile, release, uploaded } from "./files";
 import { upsertTimeline } from "./realtime";
+import { setUnsaved, whenStored, whilePosting } from "./unsaved";
+
+export { useUnsaved, watchStoredReplies } from "./unsaved";
 
 const CLIENT_RETRIES = 4;
 /**
@@ -21,38 +23,12 @@ const tryAgain = (e: unknown, attempt: number, started: number, now: number) =>
 /** Attachments of replies the server has not stored yet, by clientMessageId. */
 const unsentFiles = new Map<string, PickedFile[]>();
 
-/**
- * Replies the server does not have yet, by messageKey: being posted, or failed. Not in the query cache, where a refetch
- * would drop them without a word.
- */
-type Unsaved = { conversation: ConversationDto; message: MessageDto };
-const NONE: ReadonlyMap<string, Unsaved> = new Map();
-let unsaved = NONE;
-const listeners = new Set<() => void>();
-
-function setUnsaved(key: string, value: Unsaved | null) {
-  const next = new Map(unsaved);
-  if (value) next.set(key, value);
-  else next.delete(key);
-  if ((next.size > 0) !== (unsaved.size > 0)) (next.size > 0 ? addEventListener : removeEventListener)("beforeunload", warnBeforeLeaving);
-  unsaved = next;
-  listeners.forEach((l) => l());
-}
-
-/** A reload loses them: the browser asks first. */
-const warnBeforeLeaving = (e: BeforeUnloadEvent) => e.preventDefault();
-
-const subscribe = (l: () => void) => {
-  listeners.add(l);
-  return () => listeners.delete(l);
-};
-
-export const useUnsaved = () =>
-  useSyncExternalStore(
-    subscribe,
-    () => unsaved,
-    () => NONE,
-  );
+/** A reply stored after all, as a timeline showed (unsaved.ts): its picked files are not needed any more. */
+whenStored(({ message }) => {
+  const clientMessageId = message.externalMessageId.replace(/^out-/, "");
+  for (const f of unsentFiles.get(clientMessageId) ?? []) release(f);
+  unsentFiles.delete(clientMessageId);
+});
 
 /** Replies of one conversation are stored one at a time, so a text cannot overtake a file still uploading. */
 const queues = new Map<number, Promise<void>>();
@@ -81,10 +57,16 @@ export async function sendReply(
 
 /** Never rejects: a failure is shown on the bubble. */
 async function storeReply(qc: QueryClient, conversation: ConversationDto, local: MessageDto, clientMessageId: string) {
+  await whilePosting(local.messageKey, (stored) => postReply(qc, conversation, local, clientMessageId, stored));
+}
+
+async function postReply(qc: QueryClient, conversation: ConversationDto, local: MessageDto, clientMessageId: string, storedMeanwhile: () => boolean) {
   const files = unsentFiles.get(clientMessageId) ?? [];
   const stickerId = stickerOf(local);
   const started = Date.now();
   for (let attempt = 0; ; attempt++) {
+    // Stored, as a timeline showed meanwhile: its bubble is gone already, nothing to post or to mark failed.
+    if (storedMeanwhile()) return;
     try {
       const ids: string[] = [];
       for (const f of files) ids.push(await uploaded(conversation.id, f));
@@ -95,6 +77,7 @@ async function storeReply(qc: QueryClient, conversation: ConversationDto, local:
       for (const f of files) release(f);
       return;
     } catch (e) {
+      if (storedMeanwhile()) return;
       if (!tryAgain(e, attempt, started, Date.now())) {
         const delivery = { ...local.delivery!, status: "failed" as const, error: `Không lưu được tin. ${explain(e, "Hãy thử lại.")}` };
         setUnsaved(local.messageKey, { conversation, message: { ...local, delivery } });
