@@ -19,6 +19,7 @@ import {
   when,
 } from "@/lib/connections";
 import { explain } from "@/lib/errors";
+import { useMe } from "@/lib/me";
 import { avatarColor, initials } from "@/lib/format";
 import type { Platform } from "@/lib/pages";
 import { qk } from "@/lib/realtime";
@@ -62,10 +63,12 @@ function useZaloConnect() {
   return { going, failed, connect };
 }
 
-/** "Thêm kết nối Zalo OA", beside the title (SettingsShell `actions`). */
+/** "Thêm kết nối Zalo OA", beside the title (SettingsShell `actions`); directors only, not shown to others. */
 export function ConnectZalo() {
+  const director = useMe()?.role === "director";
   const list = useConnections();
   const { going, failed, connect } = useZaloConnect();
+  if (!director) return null;
   const ready = list.data?.zalo.canConnect ?? false;
   return (
     <>

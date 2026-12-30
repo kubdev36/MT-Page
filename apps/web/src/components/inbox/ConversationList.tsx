@@ -16,7 +16,7 @@ import { readAssignees } from "@/lib/assignee-filter";
 import { personName, useAssignmentMe, usePeople } from "@/lib/assignment";
 import type { AppointmentTab } from "@/lib/api";
 import { explain } from "@/lib/errors";
-import { type HeldRow, rowToKeep } from "@/lib/list-anchor";
+import { type HeldRow, rowsInView, rowToKeep } from "@/lib/list-anchor";
 import { timeDate } from "@/lib/appointments";
 import { DueNotices, useAppointmentMarks } from "./Appointments";
 
@@ -160,14 +160,7 @@ export function ConversationList({
   const holdRows = useCallback(() => {
     const view = scrollRef.current;
     // Rows' start and end count from the top of the scrolled content, as scrollTop does.
-    const top = view?.scrollTop ?? 0;
-    held.current = [];
-    if (!view || top <= 0) return;
-    const bottom = top + view.clientHeight;
-    for (const r of rows.measurementsCache) {
-      if (r.start >= bottom) break;
-      if (r.end > top) held.current.push({ key: String(r.key), index: r.index, offset: top - r.start });
-    }
+    held.current = view ? rowsInView(rows.measurementsCache, view.scrollTop, view.clientHeight) : [];
   }, [rows]);
   useLayoutEffect(() => {
     const view = scrollRef.current;

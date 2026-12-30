@@ -75,7 +75,7 @@ pub async fn list(pool: &PgPool, staff_id: i64, configured: &[String]) -> Result
     .await?;
     let pages = sqlx::query_as!(
         PageDto,
-        r#"SELECT p.channel_id AS id, p.platform, p.name, p.avatar_url, p.status,
+        r#"SELECT p.channel_id AS id, p.platform, p.name, p.external_id, p.avatar_url, p.status,
                   EXISTS (SELECT 1 FROM staff_pages s WHERE s.staff_id = $1 AND s.channel_id = p.channel_id)
                       AS "selected!"
            FROM pages p

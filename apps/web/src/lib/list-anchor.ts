@@ -20,3 +20,25 @@ export function rowToKeep(held: HeldRow[], indexOf: (key: string) => number | un
   }
   return best && { index: best.index, offset: best.offset };
 }
+
+/** Less of a row than this in view is not looked at: a sliver at the top edge is not kept in place. */
+export const SEEN_PX = 10;
+
+/**
+ * The rows in view, from the rows' places (start and end from the top of the scrolled content, in order) and the
+ * view's top and height. Below the very top only: at the top a new conversation shows (nothing is held).
+ */
+export function rowsInView(
+  rows: { key: string | number | bigint; index: number; start: number; end: number }[],
+  top: number,
+  height: number,
+): HeldRow[] {
+  const held: HeldRow[] = [];
+  if (top <= 0) return held;
+  const bottom = top + height;
+  for (const r of rows) {
+    if (r.start >= bottom - SEEN_PX) break;
+    if (r.end > top + SEEN_PX) held.push({ key: String(r.key), index: r.index, offset: top - r.start });
+  }
+  return held;
+}

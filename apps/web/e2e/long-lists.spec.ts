@@ -106,6 +106,17 @@ test("thousands of conversations: only the rows in view are in the page, the one
 
   // The row at the top of the view gets a message and goes to the top of the list: the others stay, the list does
   // not follow it up.
+  // Scrolled so that 1 px of the row above it still shows: not looked at, so not kept in place either (it moves down
+  // one with the message, and the rows under it went up one with it: what failed on CI now and then).
+  await list.evaluate((el) => {
+    const view = el.getBoundingClientRect();
+    const first = [...el.querySelectorAll("button")]
+      .map((b) => b.getBoundingClientRect())
+      .filter((r) => r.height > 40 && r.bottom > view.top + 2)
+      .sort((x, y) => x.top - y.top)[0];
+    el.scrollTop += first.bottom - view.top - 1;
+  });
+  await page.waitForTimeout(300);
   const { edge, inside } = await inView();
   const was = await yOf(inside);
   const scrolled = await top();
