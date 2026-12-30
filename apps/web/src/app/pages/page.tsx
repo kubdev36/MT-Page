@@ -51,7 +51,7 @@ function Chooser({ pages }: { pages: PageDto[] }) {
   const director = useMe()?.role === "director";
 
   const q = fold(query.trim());
-  const shown = ofPlatform(pages, platform).filter((p) => !q || fold(p.name).includes(q) || fold(p.id).includes(q));
+  const shown = ofPlatform(pages, platform).filter((p) => !q || fold(p.name).includes(q) || fold(p.id).includes(q) || fold(p.externalId ?? "").includes(q));
   const allShown = shown.length > 0 && shown.every((p) => chosen.has(p.id));
   const flip = (ids: string[], on: boolean) =>
     setChosen((was) => {
@@ -163,7 +163,7 @@ function Chooser({ pages }: { pages: PageDto[] }) {
                   <PageAvatar page={p} />
                   <span className="min-w-0">
                     <span className="block truncate font-medium text-slate-900">{p.name}</span>
-                    <span className="block truncate text-xs text-slate-500">{p.id}</span>
+                    <span className="block truncate text-xs text-slate-500">{p.externalId ?? p.id}</span>
                   </span>
                   {p.status === "token_invalid" && (
                     <span

@@ -11,6 +11,8 @@ export type PageDto = {
   id: string;
   platform: Platform;
   name: string;
+  /** The id on its platform (the OA id), shown under the name; null for a page from the server's settings. */
+  externalId: string | null;
   avatarUrl: string | null;
   status: "active" | "token_invalid" | "webhook_lost" | "disconnected";
   selected: boolean;

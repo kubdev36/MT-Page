@@ -1469,6 +1469,8 @@ pub struct PageDto {
     /// zalo_oa | zalo_personal | facebook.
     pub platform: String,
     pub name: String,
+    /// The page's id on its platform (the OA id), shown under its name; None for a page from the server's settings.
+    pub external_id: Option<String>,
     pub avatar_url: Option<String>,
     /// active | token_invalid (Cần kết nối lại: the platform refuses our token) | webhook_lost | disconnected.
     pub status: String,
