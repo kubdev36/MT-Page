@@ -2,6 +2,7 @@
 
 // With its extension: the unit tests load this file in Node, which does not guess one.
 import { loginUrl } from "./next-path.ts";
+import type { Connections } from "./connections.ts";
 import { type PageDto, workPages } from "./pages.ts";
 import { type PageAccess, pageRefused, reloadForPages } from "./page-access.ts";
 
@@ -679,6 +680,16 @@ export const api = {
   pages: () => http<{ pages: PageDto[] }>("/pages"),
   /** The pages the person works on from now on (at least one). */
   selectPages: (channels: string[]) => http<void>("/pages/selection", withBody("PUT", { channels })),
+  /** Cài đặt > Danh sách pages (directors): every page and whether it works. */
+  connections: () => http<Connections>("/connections"),
+  /** Takes a connected page off: its token is deleted, its conversations stay. */
+  disconnectPage: (id: string) => http<void>(`/connections/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** The address of Zalo's consent page; `channel`: connecting that page again. */
+  zaloConnectStart: (channel?: string) =>
+    http<{ url: string; redirectUri: string }>("/connections/zalo_oa/start", withBody("POST", channel ? { channel } : {})),
+  /** What Zalo's consent page sent back: the page is connected. */
+  zaloConnectFinish: (answer: { state: string; code: string; oaId: string | null }) =>
+    http<{ id: string; name: string }>("/connections/zalo_oa/finish", withBody("POST", answer)),
   /** Days "YYYY-MM-DD", Vietnam time, both included, a year at most. `channels` absent: every page. */
   staffReport: (from: string, to: string, channels?: string[]) =>
     http<StaffReport>(

@@ -17,6 +17,7 @@ const page = (id: string, over: Partial<PageDto> = {}): PageDto => ({
   platform: "zalo_oa",
   name: id.toUpperCase(),
   avatarUrl: null,
+  status: "active",
   selected: false,
   ...over,
 });

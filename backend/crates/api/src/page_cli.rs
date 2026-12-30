@@ -95,6 +95,7 @@ async fn connect(cfg: &AppConfig, channel: &str, options: &[String]) -> Result<(
         platform,
         external_id,
         name,
+        avatar_url: None,
         credentials: &sealed,
         renewable,
     };

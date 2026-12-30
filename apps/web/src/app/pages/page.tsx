@@ -4,6 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, Loader2, Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { api, HttpError } from "@/lib/api";
+import { PlatformBadge } from "@/components/PlatformBadge";
+import { useMe } from "@/lib/me";
 import { avatarColor, initials } from "@/lib/format";
 import { nextPath } from "@/lib/next-path";
 import { ofPlatform, type PageDto, type Platform, platformCounts } from "@/lib/pages";
@@ -46,6 +48,7 @@ function Chooser({ pages }: { pages: PageDto[] }) {
   const [chosen, setChosen] = useState(() => new Set(pages.filter((p) => p.selected).map((p) => p.id)));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const director = useMe()?.role === "director";
 
   const q = fold(query.trim());
   const shown = ofPlatform(pages, platform).filter((p) => !q || fold(p.name).includes(q) || fold(p.id).includes(q));
@@ -126,15 +129,25 @@ function Chooser({ pages }: { pages: PageDto[] }) {
                 className="w-full rounded-md border border-slate-300 py-1.5 pr-2 pl-8 outline-none focus:border-[#3b6fcf]"
               />
             </div>
-            <button
-              type="button"
-              disabled
-              title="Sắp có: kết nối Zalo OA, Zalo cá nhân, Facebook từ đây"
-              className="flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 font-medium whitespace-nowrap text-white disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Plus className="size-4" />
-              Thêm kết nối
-            </button>
+            {director ? (
+              <a
+                href="/settings/pages"
+                className="flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 font-medium whitespace-nowrap text-white hover:bg-emerald-700"
+              >
+                <Plus className="size-4" />
+                Thêm kết nối
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled
+                title="Chỉ Giám đốc được kết nối page"
+                className="flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 font-medium whitespace-nowrap text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Plus className="size-4" />
+                Thêm kết nối
+              </button>
+            )}
           </div>
 
           <ul className="min-h-0 flex-1 overflow-y-auto">
@@ -152,6 +165,14 @@ function Chooser({ pages }: { pages: PageDto[] }) {
                     <span className="block truncate font-medium text-slate-900">{p.name}</span>
                     <span className="block truncate text-xs text-slate-500">{p.id}</span>
                   </span>
+                  {p.status === "token_invalid" && (
+                    <span
+                      title="Zalo không nhận mã truy cập của page nữa: Giám đốc cần kết nối lại ở Cài đặt › Danh sách pages"
+                      className="ml-auto shrink-0 rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-700 ring-1 ring-red-200"
+                    >
+                      Cần kết nối lại
+                    </span>
+                  )}
                 </label>
               </li>
             ))}
@@ -194,21 +215,6 @@ function PageAvatar({ page }: { page: PageDto }) {
         </span>
       )}
       <PlatformBadge platform={page.platform} className="absolute -right-1 -bottom-1 size-4.5 ring-2 ring-white" />
-    </span>
-  );
-}
-
-const BADGE: Record<Platform, [string, string]> = {
-  zalo_oa: ["Z", "bg-[#0068ff]"],
-  zalo_personal: ["Z", "bg-sky-400"],
-  facebook: ["f", "bg-[#1877f2]"],
-};
-
-function PlatformBadge({ platform, className }: { platform: Platform; className?: string }) {
-  const [letter, color] = BADGE[platform];
-  return (
-    <span className={cn("flex items-center justify-center rounded-full text-[10px] leading-none font-bold text-white", color, className)}>
-      {letter}
     </span>
   );
 }

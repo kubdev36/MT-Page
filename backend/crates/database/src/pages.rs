@@ -3,7 +3,7 @@
 //! page) is `staff::Staff::pages`: the API passes only those here.
 
 use chrono::{DateTime, Utc};
-use contracts::{PageDto, PagesDto};
+use contracts::{ConnectionDto, PageDto, PagesDto};
 use sqlx::PgPool;
 
 /// The connected pages, by name (ADR-030): the pages of the configuration that MOCK_CHANNELS (`configured`) still
@@ -75,7 +75,7 @@ pub async fn list(pool: &PgPool, staff_id: i64, configured: &[String]) -> Result
     .await?;
     let pages = sqlx::query_as!(
         PageDto,
-        r#"SELECT p.channel_id AS id, p.platform, p.name, p.avatar_url,
+        r#"SELECT p.channel_id AS id, p.platform, p.name, p.avatar_url, p.status,
                   EXISTS (SELECT 1 FROM staff_pages s WHERE s.staff_id = $1 AND s.channel_id = p.channel_id)
                       AS "selected!"
            FROM pages p
@@ -167,6 +167,8 @@ pub struct ConnectPage<'a> {
     pub external_id: &'a str,
     /// `None`: the page keeps its name; a new one is named by its channel id.
     pub name: Option<&'a str>,
+    /// The platform's picture of the page; `None`: it keeps the one it had.
+    pub avatar_url: Option<&'a str>,
     /// Sealed with CHANNEL_SECRET_KEY for `channel_id`.
     pub credentials: &'a [u8],
     /// With a refresh token: the worker renews the access token at once, which also tells when it expires.
@@ -195,12 +197,13 @@ pub async fn connect(pool: &PgPool, page: &ConnectPage<'_>) -> Result<Connect, s
         return Ok(Connect::TakenBy(other));
     }
     sqlx::query!(
-        "INSERT INTO pages (channel_id, platform, name, source, external_id, status, status_detail, status_checked_at,
+        "INSERT INTO pages (channel_id, platform, name, avatar_url, source, external_id, status, status_detail, status_checked_at,
                             credentials, credentials_expires_at, refresh_at)
-         VALUES ($1, $2, COALESCE($3, $1), 'connected', $4, 'active', NULL, now(), $5, NULL,
+         VALUES ($1, $2, COALESCE($3, $1), $7, 'connected', $4, 'active', NULL, now(), $5, NULL,
                  CASE WHEN $6 THEN now() END)
          ON CONFLICT (channel_id) DO UPDATE SET
-             platform = EXCLUDED.platform, name = COALESCE($3, pages.name), source = 'connected',
+             platform = EXCLUDED.platform, name = COALESCE($3, pages.name), avatar_url = COALESCE($7, pages.avatar_url),
+             source = 'connected',
              external_id = EXCLUDED.external_id, status = 'active', status_detail = NULL, status_checked_at = now(),
              credentials = EXCLUDED.credentials, credentials_expires_at = NULL, refresh_at = EXCLUDED.refresh_at,
              renewing_until = NULL",
@@ -210,6 +213,7 @@ pub async fn connect(pool: &PgPool, page: &ConnectPage<'_>) -> Result<Connect, s
         page.external_id,
         page.credentials,
         page.renewable,
+        page.avatar_url,
     )
     .execute(&mut *tx)
     .await?;
@@ -345,4 +349,98 @@ pub async fn events_seen(pool: &PgPool, channels: &[String]) -> Result<(), sqlx:
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// The pages as a director manages them (Cài đặt > Danh sách pages): every page of the configuration MOCK_CHANNELS
+/// (`configured`) still names, and every page ever connected from the app, the disconnected ones too (they can be
+/// connected again). Never the credentials themselves.
+pub async fn for_directors(pool: &PgPool, configured: &[String]) -> Result<Vec<ConnectionDto>, sqlx::Error> {
+    sqlx::query_as!(
+        ConnectionDto,
+        r#"SELECT channel_id AS id, platform, name, avatar_url, source, external_id, status, status_detail,
+                  status_checked_at, credentials_expires_at, last_event_at, refresh_at IS NOT NULL AS "renewed!"
+           FROM pages
+           WHERE (source = 'config' AND channel_id = ANY($1)) OR source = 'connected'
+           ORDER BY status = 'disconnected', lower(name), channel_id"#,
+        configured,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Our channel id of a platform's page, connected (or disconnected) before.
+pub async fn channel_of(pool: &PgPool, platform: &str, external_id: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT channel_id FROM pages WHERE platform = $1 AND external_id = $2",
+        platform,
+        external_id,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// The platform's id of a page; `None`: no such page, or one of the configuration (never connected).
+pub async fn external_id_of(pool: &PgPool, channel_id: &str) -> Result<Option<Option<String>>, sqlx::Error> {
+    sqlx::query_scalar!("SELECT external_id FROM pages WHERE channel_id = $1", channel_id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// A director opened the platform's consent page.
+pub struct Attempt<'a> {
+    pub state: &'a str,
+    pub platform: &'a str,
+    pub staff_id: i64,
+    pub verifier: &'a str,
+    /// Connecting this page again.
+    pub channel_id: Option<&'a str>,
+    pub lasts: std::time::Duration,
+}
+
+pub async fn start_attempt(pool: &PgPool, a: &Attempt<'_>) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query!("DELETE FROM page_connect_attempts WHERE expires_at <= now()")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query!(
+        "INSERT INTO page_connect_attempts (state, platform, staff_id, verifier, channel_id, expires_at)
+         VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))",
+        a.state,
+        a.platform,
+        a.staff_id,
+        a.verifier,
+        a.channel_id,
+        a.lasts.as_secs_f64(),
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+/// What a code coming back needs: the verifier, and the page connected again.
+#[derive(Debug, PartialEq)]
+pub struct TakenAttempt {
+    pub verifier: String,
+    pub channel_id: Option<String>,
+}
+
+/// The attempt `state` names, if it is `staff_id`'s, of `platform` and not expired. Taken once: a second use of the
+/// same `state` (the page loaded again) finds nothing.
+pub async fn take_attempt(
+    pool: &PgPool,
+    state: &str,
+    staff_id: i64,
+    platform: &str,
+) -> Result<Option<TakenAttempt>, sqlx::Error> {
+    sqlx::query_as!(
+        TakenAttempt,
+        "DELETE FROM page_connect_attempts
+         WHERE state = $1 AND staff_id = $2 AND platform = $3 AND expires_at > now()
+         RETURNING verifier, channel_id",
+        state,
+        staff_id,
+        platform,
+    )
+    .fetch_optional(pool)
+    .await
 }

@@ -39,7 +39,7 @@ const MENU: [LucideIcon, string, string?][] = [
   [Tag, "Nhãn hội thoại", "/settings/labels"],
   [Mail, "Tin nhắn nhanh", "/settings/quick-messages"],
   [Newspaper, "Bài viết"],
-  [CalendarDays, "Danh sách pages"],
+  [CalendarDays, "Danh sách pages", "/settings/pages"],
   [Users, "Nhân viên", "/settings/staff"],
   [MessageCircle, "Mua sắm trên Messenger"],
   [ArrowLeftRight, "Conversions API"],
@@ -49,7 +49,18 @@ const MENU: [LucideIcon, string, string?][] = [
   [LogIn, "Lịch sử đăng nhập/đăng xuất", "/settings/login-history"],
 ];
 
-export function SettingsShell({ page, title, children }: { page: string; title: string; children: React.ReactNode }) {
+/** `actions`: buttons on the right of the title, as Vpage puts them. */
+export function SettingsShell({
+  page,
+  title,
+  actions,
+  children,
+}: {
+  page: string;
+  title: string;
+  actions?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   const { status } = useRealtime(alertNewMessage);
   const unread = useQuery({ queryKey: qk.unreadCount, queryFn: api.unreadCount });
   const canChange = useCan(PAGE_RIGHTS[page] ?? "");
@@ -82,7 +93,10 @@ export function SettingsShell({ page, title, children }: { page: string; title: 
           })}
         </nav>
         <main className="min-w-0 flex-1 overflow-y-auto px-7 py-5">
-          <h1 className="mb-3 text-lg font-semibold">{title}</h1>
+          <div className="mb-3 flex min-h-10 flex-wrap items-center gap-3">
+            <h1 className="text-lg font-semibold">{title}</h1>
+            {actions && <div className="ml-auto flex flex-wrap items-center gap-3">{actions}</div>}
+          </div>
           {readOnly && (
             <p className="mb-3 rounded-md bg-amber-50 px-4 py-2.5 text-amber-800">
               Nhóm quyền của bạn chỉ được xem mục này: thay đổi sẽ không được lưu.

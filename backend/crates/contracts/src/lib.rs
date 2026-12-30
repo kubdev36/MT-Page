@@ -1470,8 +1470,36 @@ pub struct PageDto {
     pub platform: String,
     pub name: String,
     pub avatar_url: Option<String>,
+    /// active | token_invalid (Cần kết nối lại: the platform refuses our token) | webhook_lost | disconnected.
+    pub status: String,
     /// Among the pages this person chose to work on.
     pub selected: bool,
+}
+
+/// A page as a director manages it (Cài đặt > Danh sách pages, ADR-030). Never the token itself.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionDto {
+    /// The channel id.
+    pub id: String,
+    pub platform: String,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    /// config: of MOCK_CHANNELS (a test page); connected: connected for real.
+    pub source: String,
+    /// The platform's id of the page.
+    pub external_id: Option<String>,
+    /// active | token_invalid | webhook_lost | disconnected.
+    pub status: String,
+    /// What the platform said when the status last changed.
+    pub status_detail: Option<String>,
+    pub status_checked_at: Option<DateTime<Utc>>,
+    /// When the access token stops working, if known.
+    pub credentials_expires_at: Option<DateTime<Utc>>,
+    /// The last webhook event of the page.
+    pub last_event_at: Option<DateTime<Utc>>,
+    /// The worker renews the token before it expires.
+    pub renewed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

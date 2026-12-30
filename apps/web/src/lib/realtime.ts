@@ -60,6 +60,8 @@ export const qk = {
   marks: ["marks"] as const,
   /** api.pages: the connected pages and the chosen ones. */
   pages: ["pages"] as const,
+  /** api.connections: Cài đặt > Danh sách pages. */
+  connections: ["connections"] as const,
   quickGroups: ["quick-groups"] as const,
   /** Pages of conversations with one of these labels, or of one owner, see api.conversations. */
   byLabel: ["by-label"] as const,
