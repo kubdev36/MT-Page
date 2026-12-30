@@ -49,9 +49,10 @@ services:
       - $(host_path "$work/backups"):/backups
 EOF
 
-MSYS_NO_PATHCONV=1 docker run --rm -v "$(host_path "$work/certs"):/c" alpine/openssl req -x509 -newkey rsa:2048 -nodes \
-    -keyout /c/privkey.pem -out /c/fullchain.pem -days 1 -subj /CN=localhost >/dev/null 2>&1
-chmod 644 "$work/certs/"*.pem
+# Made readable inside the container: on Linux the files belong to its root, and the host's user cannot chmod them.
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(host_path "$work/certs"):/c" --entrypoint sh alpine/openssl -c \
+    'openssl req -x509 -newkey rsa:2048 -nodes -keyout /c/privkey.pem -out /c/fullchain.pem -days 1 -subj /CN=localhost \
+     >/dev/null 2>&1 && chmod 644 /c/privkey.pem /c/fullchain.pem'
 
 dc() {
     MSYS_NO_PATHCONV=1 docker compose -p mtmpage-smoke -f "$(host_path "$here/docker-compose.prod.yml")" \
