@@ -3,7 +3,8 @@
 #   backup.sh                  every day at BACKUP_TIME_UTC: a backup, then only the newest BACKUP_KEEP are kept
 #   backup.sh now              one backup at once
 #   backup.sh list             the backups there are
-#   backup.sh restore FILE --yes   replace the whole database with FILE (stop the API and the worker first)
+#   backup.sh restore FILE --yes   replace the whole database with FILE (stop the API and the worker first); the
+#                              database before is kept as mtmpage_before_<time> until dropped
 # A backup is pg_dump's custom format (compressed), checked with pg_restore --list before it counts: a file that
 # cannot be read is removed, and the error is logged. Files are readable by their owner only: they hold everything.
 set -eu
@@ -78,11 +79,27 @@ restore)
     }
     case "$file" in /*) ;; *) file="$DIR/$file" ;; esac
     pg_restore --list "$file" >/dev/null
-    log "restoring $(basename "$file"): the database $PGDATABASE is dropped and made again"
-    dropdb --force --maintenance-db=postgres "$PGDATABASE"
-    createdb --maintenance-db=postgres "$PGDATABASE"
-    pg_restore --no-owner -d "$PGDATABASE" "$file"
+    # Into a new database first, whole or not at all: a damaged file or a full disk halfway leaves the database
+    # in use as it was. Only then the names are swapped, and the old one is kept under another name.
+    new="${PGDATABASE}_restoring"
+    old="${PGDATABASE}_before_$(date -u +%Y%m%d_%H%M%S)"
+    sql() { psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "$1"; }
+    log "restoring $(basename "$file") into $new"
+    dropdb --if-exists --force --maintenance-db=postgres "$new"
+    createdb --maintenance-db=postgres "$new"
+    if ! pg_restore --no-owner --exit-on-error --single-transaction -d "$new" "$file"; then
+        dropdb --force --maintenance-db=postgres "$new"
+        log "ERROR: restore failed; $PGDATABASE was not touched"
+        exit 1
+    fi
+    # No one may come back between the last connection ended and the rename.
+    sql "ALTER DATABASE \"$PGDATABASE\" WITH ALLOW_CONNECTIONS false"
+    sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$PGDATABASE' AND pid <> pg_backend_pid()" >/dev/null
+    sql "ALTER DATABASE \"$PGDATABASE\" RENAME TO \"$old\""
+    sql "ALTER DATABASE \"$new\" RENAME TO \"$PGDATABASE\""
     log "restored $(basename "$file"); start api and worker again"
+    log "the database before it is kept as $old (it takes disk space): once the restore is checked,"
+    log "  docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env exec postgres dropdb -U mtm $old"
     ;;
 *)
     echo "Use: backup.sh [schedule | now | list | restore FILE --yes]"

@@ -288,6 +288,94 @@ async fn a_refresh_token_works_once_and_kills_the_old_access_token() {
     );
 }
 
+/// The code of the consent page, from where it sends the browser back to.
+async fn allow(url: &str, challenge: &str) -> reqwest::Url {
+    let no_redirect = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let page = no_redirect
+        .get(format!("{url}/v4/oa/permission"))
+        .query(&[
+            ("app_id", APP_ID),
+            ("redirect_uri", "https://chat.example.vn/settings/pages/zalo"),
+            ("code_challenge", challenge),
+            ("state", "s1"),
+        ])
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let href = page
+        .split("href=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .replace("&amp;", "&");
+    let back = no_redirect.get(format!("{url}{href}")).send().await.unwrap();
+    assert_eq!(back.status(), 302);
+    reqwest::Url::parse(back.headers()["location"].to_str().unwrap()).unwrap()
+}
+
+async fn redeem(url: &str, code: &str, verifier: &str) -> Value {
+    let request = reqwest::Client::new()
+        .post(format!("{url}/v4/oa/access_token"))
+        .header("secret_key", APP_SECRET)
+        .form(&[
+            ("app_id", APP_ID),
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("code_verifier", verifier),
+        ]);
+    request.send().await.unwrap().json().await.unwrap()
+}
+
+#[actix_web::test]
+async fn a_consent_code_works_once_with_its_verifier() {
+    let (url, _zalo) = serve(&[], Settings::default()).await;
+    let verifier = "v".repeat(43);
+    let back = allow(&url, &challenge_of(&verifier)).await;
+    let q: HashMap<String, String> = back.query_pairs().into_owned().collect();
+    assert_eq!(back.path(), "/settings/pages/zalo");
+    assert_eq!(q["oa_id"], OA, "the first OA, by id");
+    assert_eq!(q["state"], "s1");
+    let code = &q["code"];
+
+    assert!(
+        redeem(&url, code, &"w".repeat(43)).await.get("access_token").is_none(),
+        "another verifier"
+    );
+    let back = allow(&url, &challenge_of(&verifier)).await;
+    let code: String = back.query_pairs().find(|(k, _)| k == "code").unwrap().1.into_owned();
+    let tokens = redeem(&url, &code, &verifier).await;
+    assert!(
+        redeem(&url, &code, &verifier).await.get("access_token").is_none(),
+        "single use"
+    );
+
+    let token = tokens["access_token"].as_str().unwrap();
+    let oa: Value = reqwest::Client::new()
+        .get(format!("{url}/v2.0/oa/getoa"))
+        .header("access_token", token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(oa["data"]["oa_id"], OA);
+    assert_eq!(oa["data"]["name"], format!("Cửa hàng {OA}"));
+    assert_eq!(
+        send_text(&url, "u1", "x").await["error"],
+        -216,
+        "the pair before stops working"
+    );
+}
+
 // --- webhook ---
 
 #[derive(Clone)]

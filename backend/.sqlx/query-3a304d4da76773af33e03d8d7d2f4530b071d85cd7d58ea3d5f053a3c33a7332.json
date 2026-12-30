@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM staff s JOIN permission_groups g ON g.id = s.group_id\n                          WHERE g.kind = 'director' AND s.locked_at IS NULL) AS \"left!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "left!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3a304d4da76773af33e03d8d7d2f4530b071d85cd7d58ea3d5f053a3c33a7332"
+}

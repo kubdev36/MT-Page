@@ -99,7 +99,10 @@ async fn a_session_ends_with_logout_lock_or_new_password() {
         .unwrap();
     assert_eq!(left, 0);
     // Not left on the staff page of the dev database.
-    assert!(staff::delete(&pool, &name).await.unwrap());
+    assert!(matches!(
+        staff::delete(&pool, &name).await.unwrap(),
+        staff::StaffUpdate::Done
+    ));
 }
 
 #[tokio::test]
@@ -195,5 +198,63 @@ async fn old_login_attempts_and_ended_sessions_are_deleted() {
         .await
         .unwrap();
     assert_eq!(sessions, 0);
-    assert!(staff::delete(&pool, &name).await.unwrap());
+    assert!(matches!(
+        staff::delete(&pool, &name).await.unwrap(),
+        staff::StaffUpdate::Done
+    ));
+}
+
+/// Cài đặt › Nhân viên changes an account whole or not at all: a stopped or unknown group leaves the new name unset.
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_staff_change_is_made_whole_or_not_at_all() {
+    let pool = pool().await;
+    let name = unique("nv-change");
+    let AddStaff::Added(_) = staff::add(&pool, &name, "Trước", "hash", GroupRef::BuiltIn(Role::Agent))
+        .await
+        .unwrap()
+    else {
+        panic!("added")
+    };
+    let display = async || -> String {
+        sqlx::query_scalar("SELECT display_name FROM staff WHERE username = $1")
+            .bind(&name)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let change = staff::StaffChange {
+        group_id: Some(-1),
+        display_name: Some("Sau"),
+        locked: Some(true),
+        ..Default::default()
+    };
+    assert!(matches!(
+        staff::update(&pool, &name, &change).await.unwrap(),
+        staff::StaffUpdate::NoGroup
+    ));
+    assert_eq!(display().await, "Trước");
+    assert!(!staff::credentials(&pool, &name).await.unwrap().unwrap().locked);
+
+    let change = staff::StaffChange {
+        display_name: Some("Sau"),
+        login_hours: Some((true, 480, 1020)),
+        locked: Some(true),
+        ..Default::default()
+    };
+    assert!(matches!(
+        staff::update(&pool, &name, &change).await.unwrap(),
+        staff::StaffUpdate::Done
+    ));
+    assert_eq!(display().await, "Sau");
+    let creds = staff::credentials(&pool, &name).await.unwrap().unwrap();
+    assert_eq!((creds.locked, creds.login_from, creds.login_to), (true, 480, 1020));
+    assert!(matches!(
+        staff::update(&pool, &unique("nobody"), &change).await.unwrap(),
+        staff::StaffUpdate::NoAccount
+    ));
+    assert!(matches!(
+        staff::delete(&pool, &name).await.unwrap(),
+        staff::StaffUpdate::Done
+    ));
 }

@@ -54,3 +54,40 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}:latest
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  # The production stack as a server runs it (deploy/smoke-test.sh): docker-compose.prod.yml, nginx with https, the
+  # start order and health checks, nginx finding a recreated API, and a backup restored over the running database.
+  # The images come from the cache the job above has just filled, so nothing is compiled again.
+  stack:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: api
+          load: true
+          tags: mtm-api:ci
+          cache-from: type=gha,scope=mtm-api
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: worker
+          load: true
+          tags: mtm-worker:ci
+          cache-from: type=gha,scope=mtm-worker
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          target: web
+          load: true
+          tags: mtm-web:ci
+          cache-from: type=gha,scope=mtm-web
+      - name: Smoke test
+        run: TAG=ci deploy/smoke-test.sh

@@ -20,7 +20,7 @@ import { type LabelFilter, type LabelMatch, matchesLabels, useLabels, withLabels
 import { useMarks } from "@/lib/marks";
 import { workPages } from "@/lib/pages";
 import { applyRead, flattenConversations, LOST_EVENT, qk, resync, useRealtime } from "@/lib/realtime";
-import { useUnsaved } from "@/lib/replies";
+import { useUnsaved, watchStoredReplies } from "@/lib/replies";
 
 const TITLE = "MTMPage POC";
 
@@ -31,6 +31,7 @@ const onVisibility = (changed: () => void) => {
 
 export default function InboxPage() {
   const qc = useQueryClient();
+  useEffect(() => watchStoredReplies(qc), [qc]);
   // Before a conversation opens: its composer starts from the draft left there on an earlier visit.
   const me = useMe();
   if (me) openDrafts(me.id);

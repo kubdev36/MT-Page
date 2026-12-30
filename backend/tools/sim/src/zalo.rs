@@ -166,8 +166,20 @@ pub struct Zalo {
     counters: Counters,
     /// Zalo turns the webhook off after the last retry; a person must turn it on again.
     webhook_disabled: bool,
+    /// Authorization codes of the consent page, by code.
+    grants: HashMap<String, Grant>,
     seq: u64,
 }
+
+/// What an admin allowed on the consent page (OAuth v4 with PKCE): the code is for this OA, once, for 10 minutes,
+/// and only with the verifier of this challenge.
+struct Grant {
+    oa_id: String,
+    challenge: String,
+    expires_at: DateTime<Utc>,
+}
+
+const CODE_LIFETIME_SECS: i64 = 10 * 60;
 
 type ZaloData = web::Data<Mutex<Zalo>>;
 
@@ -241,6 +253,7 @@ impl Zalo {
             uploads: HashMap::new(),
             counters: Counters::default(),
             webhook_disabled: false,
+            grants: HashMap::new(),
             // Ids stay unique across restarts and resets, as at Zalo.
             seq: Utc::now().timestamp_micros() as u64,
         }
@@ -378,6 +391,39 @@ impl Zalo {
         Some((oa.access_token.clone(), oa.refresh_token.clone()))
     }
 
+    /// The admin allowed the app on the consent page: a code for `oa_id`.
+    fn grant(&mut self, oa_id: &str, challenge: &str, now: DateTime<Utc>) -> Option<String> {
+        if !self.oas.contains_key(oa_id) {
+            return None;
+        }
+        let code = self.next_id("code-");
+        self.grants.retain(|_, g| g.expires_at > now);
+        self.grants.insert(
+            code.clone(),
+            Grant {
+                oa_id: oa_id.to_string(),
+                challenge: challenge.to_string(),
+                expires_at: now + chrono::Duration::seconds(CODE_LIFETIME_SECS),
+            },
+        );
+        Some(code)
+    }
+
+    /// A code for a new pair of tokens: once, in time, with the verifier of its challenge. Like a renewal, the
+    /// OA's tokens before it stop working.
+    fn redeem(&mut self, code: &str, verifier: &str, now: DateTime<Utc>) -> Option<(String, String)> {
+        let grant = self.grants.remove(code)?;
+        if grant.expires_at <= now || challenge_of(verifier) != grant.challenge {
+            return None;
+        }
+        let oa = self.oas.get_mut(&grant.oa_id)?;
+        oa.generation += 1;
+        oa.access_token = format!("at-{}-{}", grant.oa_id, oa.generation);
+        oa.refresh_token = format!("rt-{}-{}", grant.oa_id, oa.generation);
+        oa.access_expires_at = now + chrono::Duration::seconds(TOKEN_LIFETIME_SECS);
+        Some((oa.access_token.clone(), oa.refresh_token.clone()))
+    }
+
     /// Newest first.
     fn history(&self, oa_id: &str, user_id: &str, offset: usize, count: usize, now: DateTime<Utc>) -> Vec<Value> {
         let visible = now - chrono::Duration::milliseconds(self.settings.history_lag_ms);
@@ -413,6 +459,12 @@ fn history_item(m: &Message) -> Value {
 }
 
 // --- webhook events ---
+
+/// PKCE S256: Base64 without padding (URL-safe) of SHA-256 of the verifier.
+pub fn challenge_of(verifier: &str) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
 
 /// `X-ZEvent-Signature`: sha256(appId + data + timestamp + OA secret key), `data` being the exact body.
 /// ASSUMPTION: sent with the `mac=` prefix, as the docs write it.
@@ -548,6 +600,9 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
         .service(conversation)
         .service(user_detail)
         .service(access_token)
+        .service(permission)
+        .service(permission_allow)
+        .service(get_oa)
         .service(uploaded)
         .service(admin_message)
         .service(admin_replay)
@@ -804,6 +859,10 @@ struct TokenForm {
     grant_type: String,
     #[serde(default)]
     refresh_token: String,
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    code_verifier: String,
 }
 
 #[post("/v4/oa/access_token")]
@@ -815,19 +874,130 @@ async fn access_token(req: HttpRequest, faults: Shared, state: ZaloData, form: w
         return HttpResponse::ServiceUnavailable().finish();
     }
     let secret = req.headers().get("secret_key").and_then(|v| v.to_str().ok());
-    if secret != Some(APP_SECRET) || form.app_id != APP_ID || form.grant_type != "refresh_token" {
+    if secret != Some(APP_SECRET) || form.app_id != APP_ID {
         return refused("Invalid request");
     }
-    let refreshed = state.lock().unwrap().refresh(&form.refresh_token, Utc::now());
-    let Some((access, refresh)) = refreshed else {
-        return refused("Invalid refresh token");
+    let tokens = match form.grant_type.as_str() {
+        "refresh_token" => match state.lock().unwrap().refresh(&form.refresh_token, Utc::now()) {
+            Some(t) => t,
+            None => return refused("Invalid refresh token"),
+        },
+        "authorization_code" => match state
+            .lock()
+            .unwrap()
+            .redeem(&form.code, &form.code_verifier, Utc::now())
+        {
+            Some(t) => t,
+            None => return refused("Invalid authorization code"),
+        },
+        _ => return refused("Invalid request"),
     };
+    let (access, refresh) = tokens;
     if fault == Fault::LoseResponse {
         return broken_answer(); // the old refresh token is used up: the OA must be connected again
     }
     HttpResponse::Ok().json(
         json!({ "access_token": access, "refresh_token": refresh, "expires_in": TOKEN_LIFETIME_SECS.to_string() }),
     )
+}
+
+#[derive(Deserialize)]
+struct Consent {
+    app_id: String,
+    redirect_uri: String,
+    code_challenge: String,
+    #[serde(default)]
+    state: String,
+    /// Set by the page's own buttons: the OA chosen.
+    oa_id: Option<String>,
+}
+
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Zalo's consent page (`https://oauth.zaloapp.com/v4/oa/permission`): the OA's admin chooses an OA and allows the
+/// app. Here every OA of the simulator is offered, with no login.
+#[get("/v4/oa/permission")]
+async fn permission(state: ZaloData, q: web::Query<Consent>) -> HttpResponse {
+    if q.app_id != APP_ID || q.code_challenge.is_empty() || reqwest::Url::parse(&q.redirect_uri).is_err() {
+        return HttpResponse::BadRequest().body("app_id, redirect_uri or code_challenge is wrong");
+    }
+    let mut oas: Vec<String> = state.lock().unwrap().oas.keys().cloned().collect();
+    oas.sort();
+    let link = |oa: &str| {
+        let params = [
+            ("app_id", q.app_id.as_str()),
+            ("redirect_uri", q.redirect_uri.as_str()),
+            ("code_challenge", q.code_challenge.as_str()),
+            ("state", q.state.as_str()),
+            ("oa_id", oa),
+        ];
+        reqwest::Url::parse_with_params("http://sim/v4/oa/permission/allow", &params)
+            .map(|u| format!("/v4/oa/permission/allow?{}", u.query().unwrap_or_default()))
+            .unwrap_or_default()
+    };
+    let items: String = oas
+        .iter()
+        .map(|oa| {
+            format!(
+                r#"<li><a href="{}">Cho phép với OA {}</a></li>"#,
+                escape(&link(oa)),
+                escape(oa)
+            )
+        })
+        .collect();
+    let mut cancel = reqwest::Url::parse(&q.redirect_uri).expect("checked above");
+    // ASSUMPTION: what Zalo sends back when the admin refuses is not in the docs.
+    cancel
+        .query_pairs_mut()
+        .append_pair("error", "access_denied")
+        .append_pair("state", &q.state);
+    let html = format!(
+        r#"<!DOCTYPE html><html lang="vi"><meta charset="utf-8"><title>Cấp quyền (mtm-sim)</title>
+<body style="font-family:sans-serif;max-width:32rem;margin:3rem auto">
+<h1>Ứng dụng {app} xin quyền với Official Account</h1>
+<p>Trang giả lập trang cấp quyền của Zalo. Chọn OA:</p><ul>{items}</ul>
+<p><a href="{cancel}">Từ chối</a></p></body></html>"#,
+        app = escape(&q.app_id),
+        cancel = escape(cancel.as_str()),
+    );
+    HttpResponse::Ok().content_type("text/html; charset=utf-8").body(html)
+}
+
+/// "Cho phép": back to the app with a code for the OA, as Zalo does (`?code=&oa_id=&state=`).
+#[get("/v4/oa/permission/allow")]
+async fn permission_allow(state: ZaloData, q: web::Query<Consent>) -> HttpResponse {
+    let (Some(oa), Ok(mut back)) = (q.oa_id.as_deref(), reqwest::Url::parse(&q.redirect_uri)) else {
+        return HttpResponse::BadRequest().body("oa_id or redirect_uri is wrong");
+    };
+    let Some(code) = state.lock().unwrap().grant(oa, &q.code_challenge, Utc::now()) else {
+        return HttpResponse::BadRequest().body("no such OA");
+    };
+    back.query_pairs_mut()
+        .append_pair("code", &code)
+        .append_pair("oa_id", oa)
+        .append_pair("state", &q.state);
+    HttpResponse::Found()
+        .insert_header(("Location", back.as_str()))
+        .finish()
+}
+
+/// The OA's own information (`GET /v2.0/oa/getoa`).
+#[get("/v2.0/oa/getoa")]
+async fn get_oa(req: HttpRequest, faults: Shared, state: ZaloData) -> HttpResponse {
+    let oa_id = match enter(&req, &faults, &state).await {
+        Ok((oa, _)) => oa,
+        Err(answer) => return answer,
+    };
+    let base = state.lock().unwrap().base_url.clone();
+    success(json!({
+        "oa_id": oa_id, "name": format!("Cửa hàng {oa_id}"), "description": "",
+        "avatar": format!("{base}/images/avatar-{oa_id}.png"), "is_verified": false,
+    }))
 }
 
 /// What a customer sees when opening an image or a file we sent.

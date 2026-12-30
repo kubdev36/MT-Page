@@ -22,6 +22,8 @@ pub enum CreateReply {
     Created(MessageDto),
     /// Same client id seen before, nothing changed (HTTP 200).
     Existing(MessageDto),
+    /// The client id is already the id of a reply in another conversation. Nothing stored (HTTP 422).
+    IdTaken,
     /// Conversation unknown or outside the caller's channel scope.
     NotFound,
     /// An attachment is unknown, of another channel, or already sent. Nothing stored.
@@ -118,17 +120,22 @@ pub async fn create_reply(
     .await?;
 
     let Some(message_id) = inserted else {
-        // Double submit / client retry: return the stored reply.
+        // Double submit / client retry: return the stored reply. Only if it is of this conversation: the id taken
+        // by a reply elsewhere would else answer "sent" for a reply never stored, with another conversation's text.
         let existing = query_messages!(
             "SELECT ",
-            " FROM messages m WHERE m.channel_id = $1 AND m.external_message_id = $2",
+            " FROM messages m WHERE m.channel_id = $1 AND m.external_message_id = $2 AND m.conversation_id = $3",
             channel_id,
             external_id,
+            conversation_id,
         )
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        return Ok(CreateReply::Existing(existing.into()));
+        return Ok(match existing {
+            Some(m) => CreateReply::Existing(m.into()),
+            None => CreateReply::IdTaken,
+        });
     };
     if !crate::media::link_uploads(&mut tx, &channel_id, message_id, attachments).await? {
         tx.rollback().await?;

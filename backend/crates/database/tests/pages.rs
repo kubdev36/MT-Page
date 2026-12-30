@@ -211,6 +211,7 @@ async fn a_page_is_connected_again_disconnected_and_marked_by_the_sender() {
                 platform: "zalo_oa",
                 external_id: &external,
                 name: Some("Shop A"),
+                avatar_url: None,
                 credentials: sealed,
                 renewable: false,
             };
@@ -286,6 +287,7 @@ async fn a_token_is_renewed_by_one_worker_at_a_time() {
             platform: &platform,
             external_id: channel,
             name: None,
+            avatar_url: None,
             credentials: b"sealed-1",
             renewable,
         };
@@ -403,4 +405,123 @@ async fn a_token_is_renewed_by_one_worker_at_a_time() {
         "nothing left to renew"
     );
     assert!(pages::disconnect(&pool, &page).await.unwrap());
+}
+
+#[tokio::test]
+#[ignore = "needs postgres"]
+async fn a_consent_attempt_is_used_once_by_the_one_who_opened_it() {
+    let pool = database::testing::pool().await.expect("test database");
+    let director: i64 = sqlx::query_scalar(
+        "INSERT INTO staff (username, display_name, group_id)
+         VALUES ($1, 'GĐ', (SELECT id FROM permission_groups WHERE kind = 'director' LIMIT 1)) RETURNING id",
+    )
+    .bind(unique("d"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let (state, late) = (unique("st"), unique("late"));
+    let start = |state: String, lasts: std::time::Duration| {
+        let pool = pool.clone();
+        async move {
+            let a = pages::Attempt {
+                state: &state,
+                platform: "zalo_oa",
+                staff_id: director,
+                verifier: "v-43",
+                channel_id: None,
+                lasts,
+            };
+            pages::start_attempt(&pool, &a).await.unwrap();
+        }
+    };
+    start(state.clone(), std::time::Duration::from_secs(600)).await;
+    start(late.clone(), std::time::Duration::ZERO).await;
+
+    assert_eq!(
+        pages::take_attempt(&pool, &state, director + 1, "zalo_oa")
+            .await
+            .unwrap(),
+        None,
+        "another person"
+    );
+    assert_eq!(
+        pages::take_attempt(&pool, &state, director, "facebook").await.unwrap(),
+        None,
+        "another platform"
+    );
+    assert_eq!(
+        pages::take_attempt(&pool, &state, director, "zalo_oa").await.unwrap(),
+        Some(pages::TakenAttempt {
+            verifier: "v-43".into(),
+            channel_id: None
+        })
+    );
+    assert_eq!(
+        pages::take_attempt(&pool, &state, director, "zalo_oa").await.unwrap(),
+        None,
+        "once"
+    );
+    assert_eq!(
+        pages::take_attempt(&pool, &late, director, "zalo_oa").await.unwrap(),
+        None,
+        "expired"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs postgres"]
+async fn directors_see_every_page_with_its_status_and_the_disconnected_last() {
+    let pool = database::testing::pool().await.expect("test database");
+    let (test_page, live, gone, oa) = (unique("dt"), unique("dl"), unique("dg"), unique("doa"));
+    for (channel, external) in [(&live, oa.clone()), (&gone, unique("dx"))] {
+        let page = pages::ConnectPage {
+            channel_id: channel,
+            platform: "zalo_oa",
+            external_id: &external,
+            name: Some(channel),
+            avatar_url: Some("https://zalo.example/a.png"),
+            credentials: b"sealed",
+            renewable: true,
+        };
+        pages::connect(&pool, &page).await.unwrap();
+    }
+    assert!(pages::disconnect(&pool, &gone).await.unwrap());
+    sqlx::query(
+        "UPDATE pages SET status = 'token_invalid', status_detail = 'Invalid refresh token' WHERE channel_id = $1",
+    )
+    .bind(&live)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pages::list(&pool, 0, std::slice::from_ref(&test_page)).await.unwrap(); // gives the configured page its row
+
+    let seen = pages::for_directors(&pool, std::slice::from_ref(&test_page))
+        .await
+        .unwrap();
+    let mine: Vec<_> = seen
+        .iter()
+        .filter(|p| [&test_page, &live, &gone].contains(&&p.id))
+        .collect();
+    let pos = |id: &str| seen.iter().position(|p| p.id == id).unwrap();
+    assert_eq!(mine.len(), 3);
+    assert!(
+        pos(&gone) > pos(&live) && pos(&gone) > pos(&test_page),
+        "disconnected pages last"
+    );
+    let live_row = &seen[pos(&live)];
+    assert_eq!(live_row.status, "token_invalid");
+    assert_eq!(live_row.status_detail.as_deref(), Some("Invalid refresh token"));
+    assert_eq!(live_row.avatar_url.as_deref(), Some("https://zalo.example/a.png"));
+    assert!(live_row.renewed);
+    assert_eq!(seen[pos(&gone)].status, "disconnected");
+    assert!(!seen[pos(&gone)].renewed, "a disconnected page has no token to renew");
+    assert_eq!(seen[pos(&test_page)].source, "config");
+
+    assert_eq!(
+        pages::channel_of(&pool, "zalo_oa", &oa).await.unwrap(),
+        Some(live.clone())
+    );
+    assert_eq!(pages::external_id_of(&pool, &live).await.unwrap(), Some(Some(oa)));
+    assert_eq!(pages::external_id_of(&pool, &test_page).await.unwrap(), Some(None));
+    assert_eq!(pages::external_id_of(&pool, "it-none").await.unwrap(), None);
 }

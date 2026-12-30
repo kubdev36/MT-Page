@@ -2807,6 +2807,7 @@ dependencies = [
  "actix-multipart",
  "actix-web",
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "clap",
  "common",

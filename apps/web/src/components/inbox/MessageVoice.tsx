@@ -16,10 +16,14 @@ export function MessageVoice({ attachment, sentAt }: { attachment: AttachmentDto
   const [failed, setFailed] = useState(false);
   const status = useMediaStatus(attachment.id);
   const src = mediaUrl(attachment.id);
+  const box = useRef<HTMLDivElement>(null);
+  const seen = useSeen(box);
+  // The whole file is fetched and decoded to draw it: only once the bubble is on screen, not for every voice
+  // message of the chat (and of each older page) as soon as it opens.
   const { data: sound, isPending } = useQuery({
     queryKey: ["voice", attachment.id],
     queryFn: () => readSound(src),
-    enabled: status === "ready",
+    enabled: status === "ready" && seen,
     staleTime: Infinity,
   });
   // null: the worker could not convert it, so it is still in the format of the platform.
@@ -52,7 +56,7 @@ export function MessageVoice({ attachment, sentAt }: { attachment: AttachmentDto
   };
 
   return (
-    <div className="w-72 max-w-full rounded-xl bg-white px-3 py-2.5 shadow-sm ring-1 ring-slate-200">
+    <div ref={box} className="w-72 max-w-full rounded-xl bg-white px-3 py-2.5 shadow-sm ring-1 ring-slate-200">
       {status === "gone" || unplayable ? (
         <div className="flex items-center gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-400">
@@ -137,6 +141,19 @@ export function MessageVoice({ attachment, sentAt }: { attachment: AttachmentDto
       )}
     </div>
   );
+}
+
+/** Whether `el` has come near the screen once (it stays true). */
+function useSeen(el: React.RefObject<HTMLElement | null>) {
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const node = el.current;
+    if (seen || !node) return;
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), { rootMargin: "200px" });
+    io.observe(node);
+    return () => io.disconnect();
+  }, [el, seen]);
+  return seen;
 }
 
 /** Duration, and how loud each part is (0 to 1). `null` = the browser cannot play it. */

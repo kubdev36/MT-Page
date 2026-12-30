@@ -1,6 +1,7 @@
 //! Agent replies (ADR-009). `POST /conversations/{id}/messages`:
 //! - 201 stored, `sending`; 200 same `clientMessageId` already stored.
-//! - 400 invalid, or an attachment or a quote that cannot be used, 403 out of scope, 404 unknown conversation.
+//! - 400 invalid, or an attachment or a quote that cannot be used, 403 out of scope, 404 unknown conversation,
+//!   422 `clientMessageId` already used by a reply in another conversation (not retryable).
 //! - 409 conversation still provisional: retry shortly.
 //! - 503 DB unavailable: retry with the SAME `clientMessageId`.
 
@@ -92,6 +93,9 @@ async fn send_reply(
                 conversation_id, "same clientMessageId already stored");
             HttpResponse::Ok().json(message)
         }
+        Ok(CreateReply::IdTaken) => HttpResponse::UnprocessableEntity().json(serde_json::json!({
+            "error": "clientMessageId is already used by a reply in another conversation"
+        })),
         Ok(CreateReply::NotFound) => not_found(),
         Ok(CreateReply::InvalidAttachment) => unusable_attachment(),
         Ok(CreateReply::InvalidQuote) => {

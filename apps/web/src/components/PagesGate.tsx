@@ -9,6 +9,11 @@ import { qk } from "@/lib/realtime";
 
 /** Screens that open before the pages are known: signing in, and choosing them. */
 const OPEN = ["/login", "/pages"];
+/**
+ * Screens that need no page chosen: Danh sách pages, where a director connects the first page, and where Zalo sends
+ * the browser back to (a redirect to the chooser would lose the code).
+ */
+const WITHOUT_CHOICE = (path: string) => path === "/settings/pages" || path.startsWith("/settings/pages/");
 
 /**
  * Every other screen waits for the pages (lib/pages), and sends the person to "Chọn các pages cần quản lý"
@@ -21,7 +26,7 @@ export function PagesGate({ children }: { children: React.ReactNode }) {
   const pages = useQuery({ queryKey: qk.pages, queryFn: async () => (await api.pages()).pages, enabled: !open, staleTime: Infinity });
   // In render, not in queryFn: a module reloaded (Fast Refresh) or a cached answer still fills lib/pages.
   if (pages.data) setPages(pages.data);
-  const none = !open && pages.data !== undefined && !pages.data.some((p) => p.selected);
+  const none = !open && !WITHOUT_CHOICE(path) && pages.data !== undefined && !pages.data.some((p) => p.selected);
   useEffect(() => {
     if (none) window.location.replace(choosePagesUrl(window.location.pathname + window.location.search));
   }, [none]);

@@ -7,6 +7,7 @@ import { Dialog } from "@/components/settings/Dialog";
 import { Menu, MenuItem } from "@/components/settings/Menu";
 import { api, type AssignmentStat, HttpError } from "@/lib/api";
 import { useAssignmentMe, vietnamDay } from "@/lib/assignment";
+import { toCsv } from "@/lib/csv";
 import { avatarColor, initials } from "@/lib/format";
 import { pageName, workPages } from "@/lib/pages";
 import { qk } from "@/lib/realtime";
@@ -122,8 +123,8 @@ export function AssignmentReport() {
   const exportCsv = () => {
     const head = [who === "teams" ? "Nhóm" : "Nhân viên", ...columns.map((c) => `${GROUPS[c.group].label} - ${c.label}`)];
     const lines = rows.map((r) => [label(r), ...columns.map((c) => String(value(r, c.key)))]);
-    const csv = [head, ...lines].map((l) => l.map((x) => `"${x.replaceAll('"', '""')}"`).join(",")).join("\r\n");
-    const url = URL.createObjectURL(new Blob([`﻿${csv}`], { type: "text/csv;charset=utf-8" }));
+    // toCsv: a name starting with = + - @ must not run as a formula in Excel.
+    const url = URL.createObjectURL(new Blob([toCsv([head, ...lines])], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `lich-su-nhan-chuyen-hoi-thoai_${applied.from}_${applied.to}.csv`;

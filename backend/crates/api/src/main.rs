@@ -6,6 +6,7 @@ mod appointments;
 mod assignment;
 mod auth;
 mod channels;
+mod connections;
 mod conversations;
 mod customers;
 mod health;
@@ -203,6 +204,7 @@ async fn serve(cfg: AppConfig) -> Result<()> {
             .configure(staff_report::routes)
             .configure(login_history::routes)
             .configure(pages::routes)
+            .configure(connections::routes)
             .configure(notes::routes)
             .configure(appointments::routes)
             .configure(customers::routes)

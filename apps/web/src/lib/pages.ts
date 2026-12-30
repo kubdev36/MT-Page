@@ -6,7 +6,15 @@
 
 export type Platform = "zalo_oa" | "zalo_personal" | "facebook";
 
-export type PageDto = { id: string; platform: Platform; name: string; avatarUrl: string | null; selected: boolean };
+/** `status`: see lib/connections (token_invalid = Cần kết nối lại). */
+export type PageDto = {
+  id: string;
+  platform: Platform;
+  name: string;
+  avatarUrl: string | null;
+  status: "active" | "token_invalid" | "webhook_lost" | "disconnected";
+  selected: boolean;
+};
 
 /** The left column of "Chọn các pages cần quản lý", in its order. */
 export const PLATFORMS: [Platform, string][] = [

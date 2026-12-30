@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE staff SET group_id = g.id FROM permission_groups g WHERE staff.id = $1 AND g.id = $2 AND g.active",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "52996fa7c5604a9209ad436a844610c336453baf07e01a0aa91cdd61566a3de3"
+}
