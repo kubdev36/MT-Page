@@ -1,0 +1,7 @@
+# The Rust that builds and checks the backend, everywhere: on a developer machine, in CI (rustup reads this file and
+# installs it) and in backend/Dockerfile (same version in its FROM line). Pinned, so a new Rust release with new
+# clippy lints cannot turn CI red with no change of ours. Move it on purpose: here and in the Dockerfile together.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

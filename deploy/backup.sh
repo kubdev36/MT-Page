@@ -92,11 +92,35 @@ restore)
         log "ERROR: restore failed; $PGDATABASE was not touched"
         exit 1
     fi
-    # No one may come back between the last connection ended and the rename.
+    # No one may come back between the last connection ended and the rename. Whatever happens next, the database
+    # in use must not stay closed: a failed swap opens it again, so the service is as it was.
     sql "ALTER DATABASE \"$PGDATABASE\" WITH ALLOW_CONNECTIONS false"
-    sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$PGDATABASE' AND pid <> pg_backend_pid()" >/dev/null
-    sql "ALTER DATABASE \"$PGDATABASE\" RENAME TO \"$old\""
-    sql "ALTER DATABASE \"$new\" RENAME TO \"$PGDATABASE\""
+    trap 'sql "ALTER DATABASE \"$PGDATABASE\" WITH ALLOW_CONNECTIONS true" || true; log "ERROR: names not swapped; $PGDATABASE is open again as it was, the restored copy is $new"' EXIT
+    swapped=false
+    for attempt in 1 2 3 4 5; do
+        sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$PGDATABASE' AND pid <> pg_backend_pid()" >/dev/null || true
+        # pg_terminate_backend returns before the connection is gone, and the rename fails while one is still
+        # closing: wait until none is left.
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            [ "$(psql -X -At -d postgres -c "SELECT count(*) FROM pg_stat_activity WHERE datname = '$PGDATABASE'")" = 0 ] && break
+            sleep 0.5
+        done
+        if sql "ALTER DATABASE \"$PGDATABASE\" RENAME TO \"$old\""; then
+            swapped=true
+            break
+        fi
+        log "still in use, trying again ($attempt/5)"
+        sleep 2
+    done
+    [ "$swapped" = true ] || exit 1
+    if ! sql "ALTER DATABASE \"$new\" RENAME TO \"$PGDATABASE\""; then
+        # The old one back under its name; the trap opens it again.
+        sql "ALTER DATABASE \"$old\" RENAME TO \"$PGDATABASE\""
+        exit 1
+    fi
+    trap - EXIT
+    # The old one can be looked at, or renamed back, without another step.
+    sql "ALTER DATABASE \"$old\" WITH ALLOW_CONNECTIONS true"
     log "restored $(basename "$file"); start api and worker again"
     log "the database before it is kept as $old (it takes disk space): once the restore is checked,"
     log "  docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env exec postgres dropdb -U mtm $old"

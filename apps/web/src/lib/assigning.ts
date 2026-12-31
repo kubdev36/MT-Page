@@ -42,7 +42,7 @@ export function assignChoices(people: Person[], state: Pick<ConversationAssignme
       !p.locked &&
       p.id !== state.conversation.assigneeId &&
       (state.can === "any" || state.to.includes(p.id)) &&
-      fold(`${p.displayName} ${p.username}`).includes(needle),
+      fold(`${p.displayName} ${p.username ?? ""}`).includes(needle),
   );
 }
 
@@ -111,7 +111,7 @@ export function watchRows(input: {
     for (const t of teamChoices) add(t.id, t.name, null, null);
   } else {
     const owner = people.find((p) => p.id === c.assigneeId);
-    for (const p of owner ? [owner, ...choices] : choices) add(p.id, p.displayName, p.username, null);
+    for (const p of owner ? [owner, ...choices] : choices) add(p.id, p.displayName, p.username ?? null, null);
   }
   const needle = fold(query.trim());
   const found = [...rows.values()].filter((r) => fold(`${r.name} ${r.username ?? ""}`).includes(needle));

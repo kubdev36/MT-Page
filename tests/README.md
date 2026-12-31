@@ -22,7 +22,7 @@ Các bài test của POC. Mọi script dùng bản build release và công cụ 
 
 ```powershell
 .\scripts\start-all.ps1           # build, migrate, chạy API + worker + nền tảng giả
-.\tests\run-all.ps1               # chạy toàn bộ T01–T40 (khoảng 27 phút), in bảng PASS/FAIL
+.\tests\run-all.ps1               # chạy toàn bộ T01–T44, in bảng PASS/FAIL
 .\tests\run-all.ps1 -Only core   # chỉ bộ chính (khoảng 8 phút), như CI chạy ở mỗi lần push
 # Chỉ còn một chế độ xử lý: write-behind (ADR-010)
 .\tests\failure\t02-kill-worker.ps1 -Count 5000   # chạy 1 bài, đổi tham số

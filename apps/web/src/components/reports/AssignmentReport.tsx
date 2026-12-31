@@ -237,7 +237,7 @@ export function AssignmentReport() {
                       <span
                         className={cn(
                           "flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white",
-                          who === "teams" ? "bg-violet-400" : avatarColor(r.username ?? String(r.id)),
+                          who === "teams" ? "bg-violet-400" : avatarColor(String(r.id)),
                         )}
                       >
                         {initials(r.name)}

@@ -108,14 +108,14 @@ Thay **toàn bộ** database bằng một bản sao lưu. Dữ liệu sau thời
 
 ```bash
 docker compose exec backup /bin/sh /backup.sh list                      # chọn bản
-docker compose stop api worker
+docker compose stop api worker monitor
 docker compose exec backup /bin/sh /backup.sh restore mtmpage-20261221-190000.dump --yes
-docker compose start api worker
+docker compose start api worker monitor
 ```
 
 Bản sao lưu từ máy khác: chép vào `deploy/backups/` rồi làm như trên.
 
-Bản sao lưu được khôi phục vào một database tạm trước (`mtmpage_restoring`), trọn vẹn hoặc không gì cả. File hỏng hay hết ổ đĩa giữa chừng thì database đang dùng không bị đụng tới, log ghi `restore failed`. Khôi phục xong mới đổi tên: database cũ được giữ lại với tên `mtmpage_before_<giờ>` (log in lệnh xóa). Kiểm tra xong thì xóa nó để lấy lại chỗ trên ổ đĩa. Vì vậy cần trống trên ổ khoảng bằng dung lượng database.
+Bản sao lưu được khôi phục vào một database tạm trước (`mtmpage_restoring`), trọn vẹn hoặc không gì cả. File hỏng hay hết ổ đĩa giữa chừng thì database đang dùng không bị đụng tới, log ghi `restore failed`. Khôi phục xong mới đổi tên: database cũ được giữ lại với tên `mtmpage_before_<giờ>` (log in lệnh xóa). Lúc đổi tên, các kết nối còn sót bị ngắt và script chờ chúng đóng hẳn, thử lại tối đa 5 lần. Nếu vẫn không đổi được tên thì database đang dùng được mở lại y như cũ, bản vừa khôi phục nằm ở `mtmpage_restoring`, log ghi `names not swapped`. Kiểm tra xong thì xóa nó để lấy lại chỗ trên ổ đĩa. Vì vậy cần trống trên ổ khoảng bằng dung lượng database.
 
 Sau khi khôi phục:
 

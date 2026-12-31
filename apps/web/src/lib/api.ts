@@ -536,9 +536,11 @@ export type AssignmentSetup = { settings: AssignmentSettings; configs: Assignmen
 /** Someone conversations can go to. */
 export type Person = {
   id: number;
-  username: string;
+  /** Only for those who split or manage conversations or staff (GET /assignment/people). */
+  username?: string;
   displayName: string;
-  groupName: string;
+  /** As `username`. */
+  groupName?: string;
   locked: boolean;
   online: boolean;
   receiving: boolean;

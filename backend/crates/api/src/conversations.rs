@@ -74,14 +74,12 @@ async fn undelivered(state: web::Data<AppState>, me: Me, q: web::Query<ScopeQuer
     match common::timing::pg(database::read::undelivered_conversations(
         &state.pg,
         &scope,
+        &vis,
         MAX_UNDELIVERED,
     ))
     .await
     {
-        Ok(mut items) => {
-            items.retain(|c| vis.sees_conversation(c));
-            HttpResponse::Ok().json(serde_json::json!({ "items": items }))
-        }
+        Ok(items) => HttpResponse::Ok().json(serde_json::json!({ "items": items })),
         Err(e) => db_error("conversations.undelivered", e),
     }
 }

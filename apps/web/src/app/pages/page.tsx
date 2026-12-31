@@ -177,7 +177,11 @@ function Chooser({ pages }: { pages: PageDto[] }) {
               </li>
             ))}
             {shown.length === 0 && (
-              <li className="px-4 py-10 text-center text-slate-500">{q ? "Không có page nào khớp." : "Bạn chưa được giao page nào. Hãy nhờ giám đốc giao page ở Cài đặt › Nhân viên."}</li>
+              <li className="px-4 py-10 text-center text-slate-500">{q
+                  ? "Không có page nào khớp."
+                  : director
+                    ? "Chưa có page nào được kết nối. Hãy kết nối page ở Cài đặt › Danh sách pages › Thêm kết nối."
+                    : "Bạn chưa được giao page nào. Hãy nhờ giám đốc giao page ở Cài đặt › Nhân viên."}</li>
             )}
           </ul>
         </section>

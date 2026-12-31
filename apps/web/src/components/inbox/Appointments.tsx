@@ -213,7 +213,7 @@ function RecipientPicker({ chosen, onChange }: { chosen: number[]; onChange: (id
   const people = usePeople();
   const [q, setQ] = useState("");
   const needle = fold(q.trim());
-  const found = people.list.filter((p) => !p.locked && fold(`${p.displayName} ${p.username}`).includes(needle));
+  const found = people.list.filter((p) => !p.locked && fold(`${p.displayName} ${p.username ?? ""}`).includes(needle));
   const flip = (id: number) => onChange(chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]);
   const names = chosen.map((id) => people.byId.get(id)?.displayName ?? `Nhân viên #${id}`);
   return (
@@ -247,7 +247,7 @@ function RecipientPicker({ chosen, onChange }: { chosen: number[]; onChange: (id
                 />
                 <span className="min-w-0">
                   <span className="block truncate">{p.displayName}</span>
-                  <span className="block truncate text-xs text-slate-500">{p.groupName}</span>
+                  {p.groupName && <span className="block truncate text-xs text-slate-500">{p.groupName}</span>}
                 </span>
               </label>
             ))}

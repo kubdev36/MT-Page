@@ -12,7 +12,7 @@ export function StaffAvatar({ person, id, size, hint, mine }: { person: Person |
       className={cn(
         "flex shrink-0 items-center justify-center rounded-full font-semibold text-white ring-2",
         mine ? "ring-[#3b6fcf]" : "ring-white",
-        person ? avatarColor(person.username) : "bg-slate-400",
+        person ? avatarColor(String(person.id)) : "bg-slate-400",
       )}
       style={{ width: size, height: size, fontSize: size * 0.4 }}
     >

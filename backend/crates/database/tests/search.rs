@@ -137,7 +137,7 @@ async fn an_undelivered_reply_asks_for_attention_until_it_is_dealt_with() {
     let mut both = list_conversations(&pool, &scope, None, 10).await.unwrap().items;
     let (conversation, other) = (both.remove(1), both.remove(0));
     let waiting = async || -> Vec<i64> {
-        undelivered_conversations(&pool, &scope, 10)
+        undelivered_conversations(&pool, &scope, &Visibility::everything(0), 10)
             .await
             .unwrap()
             .into_iter()
@@ -198,4 +198,31 @@ async fn an_undelivered_reply_asks_for_attention_until_it_is_dealt_with() {
     assert!(!delivery(retry_failed(&pool, &scope, id).await.unwrap()).dismissed);
     fail().await;
     assert_eq!(waiting().await, [conversation.id]);
+
+    // While the split is on, an agent gets only the ones they see, filtered before the limit.
+    let agent = Visibility {
+        all: false,
+        channels: Vec::new(),
+        staff_id: -1,
+        teams: Vec::new(),
+    };
+    assert!(
+        undelivered_conversations(&pool, &scope, &agent, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let whole_page = Visibility {
+        channels: scope.to_vec(),
+        ..agent
+    };
+    assert_eq!(
+        undelivered_conversations(&pool, &scope, &whole_page, 10)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id)
+            .collect::<Vec<_>>(),
+        [conversation.id]
+    );
 }

@@ -63,7 +63,7 @@ function PeoplePicker({
           </label>
           <div className="max-h-72 overflow-y-auto pb-1">
             {people
-              .filter((p) => fold(`${p.displayName} ${p.username}`).includes(needle))
+              .filter((p) => fold(`${p.displayName} ${p.username ?? ""}`).includes(needle))
               .map((p) => (
                 <label key={p.id} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-slate-50">
                   <input type="checkbox" checked={value.includes(p.id)} onChange={() => toggle(p.id)} />
@@ -91,7 +91,7 @@ export function StaffConfig({ config, people, onChange }: { config: AssignmentCo
   const shown = rows.filter((p) => {
     const m = memberOf(config, p.id);
     return (
-      fold(`${p.displayName} ${p.username}`).includes(needle) &&
+      fold(`${p.displayName} ${p.username ?? ""}`).includes(needle) &&
       (!group || p.groupName === group) &&
       (!lock || (lock === "locked") === m.paused)
     );
@@ -266,7 +266,7 @@ function TransferDialog({ value, people, onClose, onSave }: { value: number[]; p
       </label>
       <div className="max-h-80 overflow-y-auto rounded border border-slate-200">
         {people
-          .filter((p) => fold(`${p.displayName} ${p.username}`).includes(needle))
+          .filter((p) => fold(`${p.displayName} ${p.username ?? ""}`).includes(needle))
           .map((p) => (
             <label key={p.id} className="flex cursor-pointer items-center gap-2 border-b border-slate-100 px-3 py-2 last:border-b-0 hover:bg-slate-50">
               <input type="checkbox" checked={picked.includes(p.id)} onChange={() => setPicked((v) => (v.includes(p.id) ? v.filter((x) => x !== p.id) : [...v, p.id]))} />
@@ -380,7 +380,7 @@ export function TeamConfig({ config, people, onChange }: { config: AssignmentCon
           ) : (
             <div className="max-h-[460px] overflow-y-auto">
               {people
-                .filter((p) => fold(`${p.displayName} ${p.username}`).includes(needle))
+                .filter((p) => fold(`${p.displayName} ${p.username ?? ""}`).includes(needle))
                 .map((p) => {
                   const row = team.members.find((m) => m.staffId === p.id);
                   return (
@@ -458,7 +458,7 @@ export function ManualConfig({ config, people, onChange }: { config: AssignmentC
         </thead>
         <tbody>
           {people
-            .filter((p) => fold(`${p.displayName} ${p.username}`).includes(needle))
+            .filter((p) => fold(`${p.displayName} ${p.username ?? ""}`).includes(needle))
             .map((p) => (
               <tr key={p.id} className="border-b border-slate-100">
                 <td className="px-4 py-2.5">

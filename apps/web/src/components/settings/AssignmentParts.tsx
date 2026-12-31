@@ -17,7 +17,7 @@ export const SELECT = "h-10 rounded border border-slate-300 bg-white px-3 outlin
 export function PersonCell({ p }: { p: Person }) {
   return (
     <span className="flex min-w-0 items-center gap-3">
-      <span className={cn("relative flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white", avatarColor(p.username))}>
+      <span className={cn("relative flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white", avatarColor(String(p.id)))}>
         {initials(p.displayName)}
         <span className={cn("absolute right-0 bottom-0 size-2.5 rounded-full border-2 border-white", p.online ? "bg-emerald-500" : "bg-slate-300")} />
       </span>

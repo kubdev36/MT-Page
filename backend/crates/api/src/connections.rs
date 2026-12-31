@@ -248,7 +248,14 @@ async fn zalo_finish(state: web::Data<AppState>, me: Me, body: web::Json<FinishB
                     oa.name, oa.id
                 ));
             }
-            Ok(_) => c.clone(),
+            Ok(Some(Some(_))) | Ok(None) => c.clone(),
+            // A page of the configuration: no OA id yet.
+            Ok(Some(None)) => {
+                if let Some(refused) = configured_oa_differs(&state, &http, c, &oa).await {
+                    return refused;
+                }
+                c.clone()
+            }
             Err(e) => return db_error("connections.finish", e),
         },
         None => match pages::channel_of(&state.pg, "zalo_oa", &oa.id).await {
@@ -295,6 +302,41 @@ async fn zalo_finish(state: web::Data<AppState>, me: Me, body: web::Json<FinishB
 }
 
 /// A channel id is letters, digits, '.', '-', '_' (see page_cli): a Zalo OA id is digits.
+/// A page of the configuration connected again has no OA id to compare with. Its OA is the one of its token in
+/// ZALO_ACCESS_TOKENS, if Zalo still tells; without one, any OA only while the page has no conversation, or the
+/// customers of two OAs would mix and the old ones' replies would go out with the new OA's token.
+async fn configured_oa_differs(
+    state: &AppState,
+    http: &reqwest::Client,
+    channel: &str,
+    oa: &Oa,
+) -> Option<HttpResponse> {
+    if let Some(token) = state.cfg.zalo_tokens.get(channel) {
+        match oa_info(http, &state.cfg.zalo_api_url, token).await {
+            Ok(had) if had.id == oa.id => return None,
+            Ok(had) => {
+                return Some(invalid(&format!(
+                    "Bạn đã cấp quyền cho OA {} ({}), không phải OA của page này ({} - {}). Hãy kết nối lại và chọn đúng OA.",
+                    oa.name, oa.id, had.name, had.id
+                )));
+            }
+            // An old token Zalo no longer takes says nothing of its OA: decided by the conversations below.
+            Err(message) => {
+                tracing::info!(stage = "connections.zalo.configured", channel, error = %message, "OA of the configured token not read");
+            }
+        }
+    }
+    match pages::has_conversations(&state.pg, channel).await {
+        Ok(false) => None,
+        Ok(true) => Some(invalid(&format!(
+            "Page {channel} đã có hội thoại nhưng chưa biết là của OA nào, nên không gắn được với OA {} ({}). \
+             Hãy bấm \"Thêm kết nối\" để kết nối OA này thành một page mới.",
+            oa.name, oa.id
+        ))),
+        Err(e) => Some(db_error("connections.finish", e)),
+    }
+}
+
 fn clean(id: &str) -> String {
     id.chars()
         .filter(|c| c.is_ascii_alphanumeric() || ".-_".contains(*c))

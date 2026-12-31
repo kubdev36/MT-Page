@@ -1124,8 +1124,13 @@ pub struct AssignmentSetupDto {
 #[serde(rename_all = "camelCase")]
 pub struct PersonDto {
     pub id: i64,
+    /// Empty, and not sent, for someone who does not split or manage conversations or staff (as Vpage shows an
+    /// agent other people's names only): a login name is half of what signs in.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub username: String,
     pub display_name: String,
+    /// Empty, and not sent, as `username`.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub group_name: String,
     pub locked: bool,
     /// The inbox is open and was used within the away time.

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE pages SET status = $2, status_detail = $3, status_checked_at = now(),\n             refresh_at = CASE WHEN $2 = 'token_invalid' AND refresh_at IS NOT NULL THEN now() ELSE refresh_at END\n         WHERE channel_id = $1 AND status <> 'disconnected' AND status <> $2\n           AND NOT ($2 = 'active' AND refresh_refused_at IS NOT NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "45749953492044cf796ffecfbd7a73b80c58562a9417c87b1373551a0f3ce62b"
+}

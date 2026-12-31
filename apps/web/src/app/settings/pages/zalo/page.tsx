@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, XCircle } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { SettingsShell } from "@/components/settings/SettingsShell";
 import { api, HttpError } from "@/lib/api";
@@ -24,6 +25,7 @@ const LAST = "\u0000last";
  */
 export default function ZaloConnected() {
   const qc = useQueryClient();
+  const router = useRouter();
   const [outcome, setOutcome] = useState<Outcome>({ kind: "busy" });
 
   useEffect(() => {
@@ -31,6 +33,12 @@ export default function ZaloConnected() {
     window.history.replaceState(null, "", window.location.pathname);
     // Run again (React's second run, the address already cleaned): the first call's answer.
     let call = finishing.get(search) ?? (search === "" ? finishing.get(LAST) : undefined);
+    if (!call && search === "") {
+      // Reloaded after the answer was read (the address is cleaned at once), or opened by hand: nothing to finish
+      // here, and "Zalo sent no code" would be wrong after a page was connected. The list tells how it went.
+      router.replace("/settings/pages");
+      return;
+    }
     if (!call) {
       const answer = consentAnswer(search);
       call =
@@ -61,7 +69,7 @@ export default function ZaloConnected() {
     return () => {
       live = false;
     };
-  }, [qc]);
+  }, [qc, router]);
 
   return (
     <SettingsShell page="/settings/pages" title="Kết nối Zalo OA">

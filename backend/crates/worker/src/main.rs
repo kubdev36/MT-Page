@@ -29,6 +29,8 @@ use crate::ingest::{IngestDeps, handle_ingest};
 
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
+/// Longer than the longest platform request (PLATFORM_TIMEOUT_MS ≤ 20 s), shorter than Docker's grace period.
+const SENDER_DRAIN: Duration = Duration::from_secs(25);
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -68,10 +70,9 @@ async fn main() -> Result<()> {
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            tracing::info!(stage = "shutdown", "ctrl+c received, stopping worker");
-            let _ = shutdown_tx.send(true);
-        }
+        let signal = stop_signal().await;
+        tracing::info!(stage = "shutdown", signal, "stop signal received, stopping worker");
+        let _ = shutdown_tx.send(true);
     });
     // Process-wide, survives worker instance restarts.
     let wake = wakeup::spawn_source(&cfg, redis.clone(), pool.clone());
@@ -126,7 +127,7 @@ async fn main() -> Result<()> {
         fault_sleep_after_send,
     );
     let outbound_wake = wakeup::spawn_redis_source(redis_for_sender, contracts::OUTBOUND_WAKE_CHANNEL);
-    tokio::spawn(sender.run(outbound_wake, cfg.outbound_poll, shutdown_rx.clone()));
+    let mut sending = tokio::spawn(sender.run(outbound_wake, cfg.outbound_poll, shutdown_rx.clone()));
     // The names of Zalo customers, which webhooks do not carry.
     tokio::spawn(profiles::run(registry.clone(), pool.clone(), shutdown_rx.clone()));
     // Access tokens of connected pages, renewed before they expire.
@@ -138,6 +139,7 @@ async fn main() -> Result<()> {
         let result = run_instance(&pool, &cfg, deps.clone(), wake.clone(), shutdown_rx.clone()).await;
 
         if *shutdown_rx.borrow() {
+            finish_sending(&mut sending).await;
             tracing::info!(stage = "shutdown", "worker stopped");
             return Ok(());
         }
@@ -157,11 +159,50 @@ async fn main() -> Result<()> {
         tokio::select! {
             _ = tokio::time::sleep(backoff) => {}
             _ = rx.wait_for(|stop| *stop) => {
+                finish_sending(&mut sending).await;
                 tracing::info!(stage = "shutdown", "worker stopped during backoff");
                 return Ok(());
             }
         }
         backoff = (backoff * 2).min(BACKOFF_MAX);
+    }
+}
+
+/// Replies already handed to the platform finish (the sender stops between rounds), so a stop does not
+/// leave them "Chưa rõ đã gửi". Bounded: a request ends within PLATFORM_TIMEOUT_MS (at most 20 s), and
+/// Docker waits `stop_grace_period` (30 s in deploy/docker-compose.prod.yml) before it kills.
+async fn finish_sending(sending: &mut tokio::task::JoinHandle<()>) {
+    if tokio::time::timeout(SENDER_DRAIN, sending).await.is_err() {
+        tracing::warn!(
+            stage = "shutdown",
+            "replies still being sent after the wait, stopping anyway"
+        );
+    }
+}
+
+/// Ctrl+C on a terminal, SIGTERM from `docker stop` (and `compose up -d`, `down`). Without SIGTERM the
+/// worker was killed at once on every deploy: held batches waited for their lease, a reply being sent
+/// could end up "Chưa rõ đã gửi".
+async fn stop_signal() -> &'static str {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => tokio::select! {
+                _ = tokio::signal::ctrl_c() => "SIGINT",
+                _ = term.recv() => "SIGTERM",
+            },
+            Err(e) => {
+                tracing::warn!(stage = "startup", error = %e, "SIGTERM handler not installed, ctrl+c only");
+                let _ = tokio::signal::ctrl_c().await;
+                "SIGINT"
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+        "ctrl+c"
     }
 }
 
