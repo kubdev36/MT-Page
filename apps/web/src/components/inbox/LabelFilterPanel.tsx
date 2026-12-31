@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { LABEL_MATCHES, type LabelFilter, type LabelMatch, useLabels } from "@/lib/labels";
 import { qk } from "@/lib/realtime";
 import { fold } from "@/lib/search";
 import { cn } from "@/lib/utils";
 import { LabelChip } from "../LabelChip";
+import { ModalPanel } from "./ModalPanel";
 
 /**
  * "Lọc hội thoại theo nhãn", as in Vpage: how the chosen labels match on the left, every label with how many
@@ -46,12 +47,6 @@ export function LabelFilterPanel({
   const needle = fold(q.trim());
   const none = draft === "none";
   const chosen = Array.isArray(draft) ? draft : [];
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   // A label in several groups is listed once.
   const all = useMemo(() => {
     const seen = new Map<number, (typeof groups)[number]["labels"][number]>();
@@ -65,13 +60,7 @@ export function LabelFilterPanel({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[5vh]" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-label="Lọc hội thoại theo nhãn"
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[88vh] w-[900px] max-w-[95vw] flex-col overflow-hidden rounded-md bg-white text-sm text-zinc-800 shadow-2xl"
-      >
+    <ModalPanel label="Lọc hội thoại theo nhãn" onClose={onClose} className="mt-[5vh] max-h-[88vh] w-[900px] max-w-[95vw] flex-col rounded-md text-sm text-zinc-800">
         <div className="flex items-center justify-between bg-[#3b6fcf] px-5 py-3 text-white">
           <span className="text-[15px]">Lọc hội thoại theo nhãn</span>
           <button onClick={onClose} title="Đóng" aria-label="Đóng" className="text-white/80 hover:text-white">
@@ -160,7 +149,6 @@ export function LabelFilterPanel({
             Xác nhận
           </button>
         </div>
-      </div>
-    </div>
+    </ModalPanel>
   );
 }

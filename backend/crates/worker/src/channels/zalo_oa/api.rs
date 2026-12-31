@@ -329,14 +329,20 @@ impl std::fmt::Debug for Renewed {
 }
 
 /// ASSUMPTION: the docs show only the answer that works; an error is taken to come as `error` with a code, as
-/// elsewhere, and to mean the refresh token is refused.
+/// elsewhere. Zalo's OAuth codes are -14xxx (a refresh token, app or secret it does not take): the page must be
+/// connected again. Any other code (a request limit, an error on Zalo's side) is tried again later, so a passing
+/// fault never makes a director connect every page again. To check against Zalo's real answers (tunnel test).
 fn renewed(body: &Value) -> Result<Renewed, ZaloError> {
     if let Some(code) = body["error"].as_i64().filter(|c| *c != 0) {
         let name = body["error_name"]
             .as_str()
             .or(body["message"].as_str())
             .unwrap_or_default();
-        return Err(ZaloError::Refused(format!("{name} ({code})")));
+        return Err(if is_oauth_refusal(code) {
+            ZaloError::Refused(format!("{name} ({code})"))
+        } else {
+            ZaloError::NotSent(format!("Zalo chưa gia hạn được: {name} ({code})"))
+        });
     }
     let field = |name: &str| string(&body[name]);
     match (
@@ -352,6 +358,10 @@ fn renewed(body: &Value) -> Result<Renewed, ZaloError> {
         // The refresh token may be used up already: not tried again blindly.
         _ => Err(ZaloError::Unknown("Zalo trả lời thiếu mã truy cập mới".into())),
     }
+}
+
+fn is_oauth_refusal(code: i64) -> bool {
+    (-14999..=-14000).contains(&code)
 }
 
 /// Zalo's own examples show the same field both as a string and as a number.
@@ -450,6 +460,16 @@ mod tests {
             renewed(&json!({ "error": -14014, "error_name": "Invalid refresh token" })),
             Err(ZaloError::Refused(r)) if r.contains("-14014")
         ));
+        // Not an OAuth refusal: a limit or an error on Zalo's side passes, tried again later.
+        for code in [-32, -1, -500] {
+            assert!(
+                matches!(
+                    renewed(&json!({ "error": code, "message": "busy" })),
+                    Err(ZaloError::NotSent(_))
+                ),
+                "{code}"
+            );
+        }
         assert!(matches!(
             renewed(&json!({ "access_token": "a2" })),
             Err(ZaloError::Unknown(_))

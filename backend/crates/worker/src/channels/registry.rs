@@ -143,7 +143,8 @@ impl Registry {
         }
     }
 
-    /// A reply went out: a page marked as having a bad token works again (a new token in the environment).
+    /// A reply went out: a page marked as having a bad token works again (a new token in the environment). Not a page
+    /// whose refresh token was refused ([`pages::set_status`] keeps it): its token ends soon.
     pub async fn working(&self, channel_id: &str) {
         let marked = self
             .pages

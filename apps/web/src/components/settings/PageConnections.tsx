@@ -42,8 +42,18 @@ const TONE: Record<Tone, string> = {
  * tabs by state, one row per page with its state on the right and its actions under the gear. Thêm kết nối (a Zalo
  * OA, through Zalo's consent page), Kết nối lại when Zalo no longer takes the page's token, Ngắt kết nối.
  */
-const useConnections = () =>
-  useQuery({ queryKey: qk.connections, queryFn: api.connections, retry, refetchInterval: 60_000 });
+const useConnections = (enabled = true) =>
+  useQuery({
+    queryKey: qk.connections,
+    queryFn: api.connections,
+    retry,
+    enabled,
+    // Not asked again once refused (not a director): it would be refused every minute.
+    refetchInterval: (q) => (q.state.error instanceof HttpError && q.state.error.status === 403 ? false : 60_000),
+  });
+
+/** If the browser stays on this page after all (the director answered "Stay" to a leave warning), the button works again. */
+const STILL_HERE_MS = 4_000;
 
 /** To Zalo's consent page; it comes back to /settings/pages/zalo. `channel`: connecting that page again. */
 function useZaloConnect() {
@@ -55,6 +65,7 @@ function useZaloConnect() {
     try {
       const { url } = await api.zaloConnectStart(channel);
       window.location.assign(url);
+      window.setTimeout(() => setGoing(null), STILL_HERE_MS);
     } catch (e) {
       setFailed(explain(e, "Chưa mở được trang cấp quyền của Zalo. Hãy thử lại."));
       setGoing(null);
@@ -66,7 +77,7 @@ function useZaloConnect() {
 /** "Thêm kết nối Zalo OA", beside the title (SettingsShell `actions`); directors only, not shown to others. */
 export function ConnectZalo() {
   const director = useMe()?.role === "director";
-  const list = useConnections();
+  const list = useConnections(director);
   const { going, failed, connect } = useZaloConnect();
   if (!director) return null;
   const ready = list.data?.zalo.canConnect ?? false;
@@ -81,7 +92,13 @@ export function ConnectZalo() {
         type="button"
         onClick={() => connect()}
         disabled={!ready || going !== null}
-        title={list.data && !ready ? "Máy chủ chưa đặt ZALO_APP_ID, ZALO_APP_SECRET và CHANNEL_SECRET_KEY" : undefined}
+        title={
+          list.isError
+            ? "Chưa tải được danh sách page, nên chưa biết máy chủ đã sẵn sàng kết nối Zalo chưa."
+            : list.data && !ready
+              ? "Máy chủ chưa đặt ZALO_APP_ID, ZALO_APP_SECRET và CHANNEL_SECRET_KEY"
+              : undefined
+        }
         className="flex h-10 items-center gap-1.5 rounded-md bg-[#3dab8c] px-4 text-sm font-medium text-white hover:bg-[#33967a] disabled:cursor-not-allowed disabled:opacity-50"
       >
         {going ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}

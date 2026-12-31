@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\",\n                    c.label_ids AS \"label_ids!\", c.labels_version AS \"labels_version!\",\n                    c.assignee_id AS \"assignee_id?\", c.team_id AS \"team_id?\", c.assignment_version AS \"assignment_version!\",\n                    COALESCE(m.direction = 'outbound', false) AS \"last_message_outbound!\", c.last_staff_id AS \"last_staff_id?\",\n                    cu.name AS \"customer_name?\", cu.phone AS \"customer_phone?\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.channel_id = ANY($1)\n            AND c.id IN (SELECT conversation_id FROM messages\n                         WHERE delivery_status IN ('failed', 'unknown') AND NOT delivery_dismissed)\n          ORDER BY c.last_message_at DESC NULLS LAST, c.id DESC\n          LIMIT $2",
+  "query": "SELECT c.id AS \"id!\", c.channel_id AS \"channel_id!\",\n                    c.external_conversation_id AS \"external_conversation_id!\",\n                    cu.external_customer_id AS \"external_customer_id!\",\n                    c.last_message_at AS \"last_message_at?\", c.last_message_external_id AS \"last_message_external_id?\",\n                    message_preview(m.content, m.attachments) AS \"last_message_preview?\",\n                    c.unread_count AS \"unread_count!\", c.updated_at AS \"updated_at!\",\n                    c.label_ids AS \"label_ids!\", c.labels_version AS \"labels_version!\",\n                    c.assignee_id AS \"assignee_id?\", c.team_id AS \"team_id?\", c.assignment_version AS \"assignment_version!\",\n                    COALESCE(m.direction = 'outbound', false) AS \"last_message_outbound!\", c.last_staff_id AS \"last_staff_id?\",\n                    cu.name AS \"customer_name?\", cu.phone AS \"customer_phone?\"\n             FROM conversations c\n             JOIN customers cu ON cu.id = c.customer_id\n             LEFT JOIN messages m ON m.id = c.last_message_id WHERE c.channel_id = ANY($1)\n            AND ($3 OR c.channel_id = ANY($4) OR c.assignee_id = $5 OR c.team_id = ANY($6))\n            AND c.id IN (SELECT conversation_id FROM messages\n                         WHERE delivery_status IN ('failed', 'unknown') AND NOT delivery_dismissed)\n          ORDER BY c.last_message_at DESC NULLS LAST, c.id DESC\n          LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -195,7 +195,11 @@
     "parameters": {
       "Left": [
         "TextArray",
-        "Int8"
+        "Int8",
+        "Bool",
+        "TextArray",
+        "Int8",
+        "Int8Array"
       ]
     },
     "nullable": [
@@ -219,5 +223,5 @@
       true
     ]
   },
-  "hash": "f996baf5c733603884e30f1d90c4c2b40417a5af946b8863deefb24ec1309555"
+  "hash": "a6f49886d1dba63ae172fd84a972cfbb5d0e80187cd2f0e1369a47179a1219e8"
 }

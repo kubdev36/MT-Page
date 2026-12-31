@@ -404,6 +404,26 @@ async fn a_token_is_renewed_by_one_worker_at_a_time() {
         pages::take_renewal(&pool, &platform, lease).await.unwrap().is_none(),
         "nothing left to renew"
     );
+    // Its access token still works for a while: a reply that goes out does not hide "Cần kết nối lại".
+    assert!(!pages::set_status(&pool, &page, "active", None).await.unwrap());
+    assert_eq!(state().await.0, "token_invalid", "still to be connected again");
+    // Connecting it again clears the refusal: from then on the sender's marks count again.
+    let row = pages::ConnectPage {
+        channel_id: &page,
+        platform: &platform,
+        external_id: &page,
+        name: None,
+        avatar_url: None,
+        credentials: b"sealed-4",
+        renewable: true,
+    };
+    pages::connect(&pool, &row).await.unwrap();
+    assert!(
+        pages::set_status(&pool, &page, "token_invalid", Some("-216"))
+            .await
+            .unwrap()
+    );
+    assert!(pages::set_status(&pool, &page, "active", None).await.unwrap());
     assert!(pages::disconnect(&pool, &page).await.unwrap());
 }
 

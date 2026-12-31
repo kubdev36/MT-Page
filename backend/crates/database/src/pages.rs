@@ -140,7 +140,9 @@ pub async fn for_sending(pool: &PgPool) -> Result<Vec<SendingPage>, sqlx::Error>
     .await
 }
 
-/// `active` or `token_invalid`, with what the platform said. `false` = no such page, or already in that status.
+/// `active` or `token_invalid`, with what the platform said. `false` = no such page, or already in that status, or
+/// `active` for a page whose refresh token was refused: its access token still works for a while, but it must be
+/// connected again before that ends, so the warning stays.
 pub async fn set_status(
     pool: &PgPool,
     channel_id: &str,
@@ -151,7 +153,8 @@ pub async fn set_status(
         // A token the platform no longer takes is renewed at once, if it can be.
         "UPDATE pages SET status = $2, status_detail = $3, status_checked_at = now(),
              refresh_at = CASE WHEN $2 = 'token_invalid' AND refresh_at IS NOT NULL THEN now() ELSE refresh_at END
-         WHERE channel_id = $1 AND status <> 'disconnected' AND status <> $2",
+         WHERE channel_id = $1 AND status <> 'disconnected' AND status <> $2
+           AND NOT ($2 = 'active' AND refresh_refused_at IS NOT NULL)",
         channel_id,
         status,
         detail,
@@ -185,6 +188,15 @@ pub enum Connect {
 /// The page is `active` again until the platform says otherwise.
 pub async fn connect(pool: &PgPool, page: &ConnectPage<'_>) -> Result<Connect, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    // Two connections of the same OA finishing together: the second waits here, then finds it taken, instead of
+    // both passing the check and the second failing on uq_pages_external (a server error for the director).
+    sqlx::query_scalar!(
+        r#"SELECT 1 AS "locked!" FROM (SELECT pg_advisory_xact_lock(hashtextextended('pages.external:' || $1 || ':' || $2, 0))) l"#,
+        page.platform,
+        page.external_id,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     let other = sqlx::query_scalar!(
         "SELECT channel_id FROM pages WHERE platform = $1 AND external_id = $2 AND channel_id <> $3",
         page.platform,
@@ -206,7 +218,7 @@ pub async fn connect(pool: &PgPool, page: &ConnectPage<'_>) -> Result<Connect, s
              source = 'connected',
              external_id = EXCLUDED.external_id, status = 'active', status_detail = NULL, status_checked_at = now(),
              credentials = EXCLUDED.credentials, credentials_expires_at = NULL, refresh_at = EXCLUDED.refresh_at,
-             renewing_until = NULL",
+             renewing_until = NULL, refresh_refused_at = NULL",
         page.channel_id,
         page.platform,
         page.name,
@@ -309,7 +321,7 @@ pub async fn renew_later(pool: &PgPool, taken: &DueRenewal, at: DateTime<Utc>) -
 pub async fn renewal_refused(pool: &PgPool, taken: &DueRenewal, reason: &str) -> Result<bool, sqlx::Error> {
     let updated = sqlx::query!(
         "UPDATE pages SET refresh_at = NULL, renewing_until = NULL, status = 'token_invalid', status_detail = $3,
-             status_checked_at = now()
+             status_checked_at = now(), refresh_refused_at = now()
          WHERE channel_id = $1 AND credentials = $2 AND status <> 'disconnected'",
         taken.channel_id,
         taken.credentials,
@@ -384,6 +396,17 @@ pub async fn external_id_of(pool: &PgPool, channel_id: &str) -> Result<Option<Op
     sqlx::query_scalar!("SELECT external_id FROM pages WHERE channel_id = $1", channel_id)
         .fetch_optional(pool)
         .await
+}
+
+/// Whether the page has any conversation. A page of the configuration has no OA id to check a new connection
+/// against: it may take any OA only while nothing of another OA could mix with it.
+pub async fn has_conversations(pool: &PgPool, channel_id: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM conversations WHERE channel_id = $1) AS "has!""#,
+        channel_id
+    )
+    .fetch_one(pool)
+    .await
 }
 
 /// A director opened the platform's consent page.

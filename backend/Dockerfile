@@ -4,7 +4,8 @@
 #   docker build -f backend/Dockerfile --target worker -t mtm-worker .
 # Both binaries come from one build stage, so building the second image reuses the first.
 
-FROM rust:1-bookworm AS build
+# Same version as rust-toolchain.toml.
+FROM rust:1.100.1-bookworm AS build
 WORKDIR /app
 # The queries were checked against the schema when backend/.sqlx was written: no database is needed to build.
 ENV SQLX_OFFLINE=true

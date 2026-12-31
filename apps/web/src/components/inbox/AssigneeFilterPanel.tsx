@@ -1,9 +1,10 @@
 import { Search, Users, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { type AssigneeChoice, chosenCount, readAssignees, writeAssignees } from "@/lib/assignee-filter";
 import { useAssignmentMe, usePeople } from "@/lib/assignment";
 import { fold } from "@/lib/search";
 import { cn } from "@/lib/utils";
+import { ModalPanel } from "./ModalPanel";
 import { StaffAvatar } from "./StaffAvatar";
 
 type Tab = "staff" | "teams";
@@ -20,14 +21,8 @@ export function AssigneeFilterPanel({ filter, onFilter, onClose }: { filter: str
   const [q, setQ] = useState("");
   const [draft, setDraft] = useState<AssigneeChoice>(() => readAssignees(filter, me?.staffId));
   const needle = fold(q.trim());
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   const teams = me?.teams ?? [];
-  const shownPeople = people.list.filter((p) => fold(`${p.displayName} ${p.username}`).includes(needle));
+  const shownPeople = people.list.filter((p) => fold(`${p.displayName} ${p.username ?? ""}`).includes(needle));
   const shownTeams = teams.filter((t) => fold(t.name).includes(needle));
   const given = draft.staff.length + draft.teams.length > 0;
   const givenNames = [
@@ -49,13 +44,7 @@ export function AssigneeFilterPanel({ filter, onFilter, onClose }: { filter: str
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[6vh]" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-label="Lọc hội thoại được phân công"
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[86vh] w-[760px] max-w-[95vw] flex-col overflow-hidden rounded-md bg-white text-sm text-zinc-800 shadow-2xl"
-      >
+    <ModalPanel label="Lọc hội thoại được phân công" onClose={onClose} className="mt-[6vh] max-h-[86vh] w-[760px] max-w-[95vw] flex-col rounded-md text-sm text-zinc-800">
         <div className="flex items-center justify-between bg-[#3b6fcf] px-4 py-2.5 text-white">
           <span className="text-[15px]">Lọc hội thoại được phân công</span>
           <button onClick={onClose} title="Đóng" aria-label="Đóng" className="text-white/80 hover:text-white">
@@ -128,7 +117,7 @@ export function AssigneeFilterPanel({ filter, onFilter, onClose }: { filter: str
                   </span>,
                   p.displayName,
                   <>
-                    ({p.username}){p.locked && <span className="ml-1 text-red-500">đã khóa</span>}
+                    {p.username && `(${p.username})`}{p.locked && <span className="ml-1 text-red-500">đã khóa</span>}
                   </>,
                 ),
               )
@@ -172,7 +161,6 @@ export function AssigneeFilterPanel({ filter, onFilter, onClose }: { filter: str
             Lọc{count > 0 ? ` (${count})` : ""}
           </button>
         </div>
-      </div>
-    </div>
+    </ModalPanel>
   );
 }

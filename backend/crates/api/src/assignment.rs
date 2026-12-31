@@ -151,16 +151,48 @@ async fn presence(state: web::Data<AppState>, me: Me, body: web::Json<PresenceIn
     }
 }
 
+/// Everyone, for any signed-in person: the inbox names who replied and who holds a conversation. Login names and
+/// permission groups only for those who split or manage (as in Vpage, where an agent sees other people's names
+/// only); who is online stays, for an agent allowed to hand a conversation on.
 #[get("/assignment/people")]
-async fn people(state: web::Data<AppState>) -> HttpResponse {
+async fn people(state: web::Data<AppState>, me: Me) -> HttpResponse {
     let work = async {
         let s = assignment::settings(&state.pg).await?;
-        assignment::people(&state.pg, s.staff.away_minutes).await
+        let configs = assignment::configs(&state.pg).await?;
+        let items = assignment::people(&state.pg, s.staff.away_minutes).await?;
+        Ok::<_, sqlx::Error>((configs, items))
     };
     match work.await {
-        Ok(items) => HttpResponse::Ok().json(serde_json::json!({ "items": items })),
+        Ok((configs, mut items)) => {
+            if !sees_staff_details(&me, &configs) {
+                for p in &mut items {
+                    p.username.clear();
+                    p.group_name.clear();
+                }
+            }
+            HttpResponse::Ok().json(serde_json::json!({ "items": items }))
+        }
         Err(e) => db_error("assignment.people", e),
     }
+}
+
+/// A director, whoever may split conversations, set the split up or manage staff, and a team leader of any setup.
+fn sees_staff_details(me: &Me, configs: &[contracts::AssignmentConfigDto]) -> bool {
+    let id = me.0.id;
+    me.0.role == database::staff::Role::Director
+        || [
+            assignment::ASSIGN,
+            assignment::SETTINGS,
+            database::permission_groups::STAFF_MANAGE,
+        ]
+        .iter()
+        .any(|r| me.0.can(r))
+        || configs.iter().any(|c| {
+            c.members.iter().any(|m| m.staff_id == id && m.leader)
+                || c.teams
+                    .iter()
+                    .any(|t| t.members.iter().any(|m| m.staff_id == id && m.leader))
+        })
 }
 
 /// What `me` may do with this conversation's owner.

@@ -165,6 +165,8 @@ services:
     <<: *backend
     image: ${IMAGE_PREFIX:-}mtm-api:${TAG:-latest}
     build: { context: .., dockerfile: backend/Dockerfile, target: api }
+    # actix stops accepting, then lets open requests finish for up to 30 s.
+    stop_grace_period: 35s
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -174,6 +176,8 @@ services:
     <<: *backend
     image: ${IMAGE_PREFIX:-}mtm-worker:${TAG:-latest}
     build: { context: .., dockerfile: backend/Dockerfile, target: worker }
+    # On SIGTERM the worker hands back unstarted jobs and lets replies already sent finish (up to 25 s).
+    stop_grace_period: 30s
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }

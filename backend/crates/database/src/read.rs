@@ -488,19 +488,27 @@ pub async fn count_unread_for(pool: &PgPool, channels: &[String], vis: &Visibili
 }
 
 /// Conversations with a reply that did not reach the customer, or may not have, and that no agent has dealt with.
+/// Only those `vis` sees, filtered before the limit: an agent who sees only their own must not get an empty list
+/// because other agents' conversations took the slots.
 pub async fn undelivered_conversations(
     pool: &PgPool,
     channels: &[String],
+    vis: &Visibility,
     limit: i64,
 ) -> Result<Vec<ConversationDto>, sqlx::Error> {
     let rows = select_conversations!(
         " WHERE c.channel_id = ANY($1)
+            AND ($3 OR c.channel_id = ANY($4) OR c.assignee_id = $5 OR c.team_id = ANY($6))
             AND c.id IN (SELECT conversation_id FROM messages
                          WHERE delivery_status IN ('failed', 'unknown') AND NOT delivery_dismissed)
           ORDER BY c.last_message_at DESC NULLS LAST, c.id DESC
           LIMIT $2",
         channels,
         limit,
+        vis.all,
+        &vis.channels,
+        vis.staff_id,
+        &vis.teams,
     )
     .fetch_all(pool)
     .await?;

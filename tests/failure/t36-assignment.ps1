@@ -4,7 +4,8 @@
 #    and even with the id written as %xx.
 # C: the one allowed to split (leader) gives a conversation to the agent; a second try with the old version is refused (409);
 #    the history keeps who gave it; an agent without the right cannot give it away (403).
-# D: Bắt đầu / Ngừng nhận hội thoại and the presence report show in /assignment/people.
+# D: Bắt đầu / Ngừng nhận hội thoại and the presence report show in /assignment/people; login names and groups
+#    there for the leader, not for the agent.
 # F: a leader not given the page of a conversation does not see its assignment, nor give it, nor split it, nor reach
 #    it through any other route that names it (404).
 # G: the messages of a new customer not stored yet (worker stopped, provisional id) are not for an agent who sees only
@@ -141,8 +142,12 @@ try {
     $p2 = ((Invoke-Api "GET" "/assignment/people" $null $agent).Body | ConvertFrom-Json).items | Where-Object { $_.id -eq $agentId }
     $me = (Invoke-Api "GET" "/assignment/me" $null $agent).Body | ConvertFrom-Json
     Write-Host "start=$start presence=$alive -> online=$($p1.online) receiving=$($p1.receiving); stop=$stop -> receiving=$($p2.receiving); me: enabled=$($me.enabled) mode=$($me.mode) canAssign=$($me.canAssign)"
+    # Login names and groups: for the leader, who splits; not for the agent, who sees names only (as in Vpage).
+    $asLeader = ((Invoke-Api "GET" "/assignment/people" $null $leader).Body | ConvertFrom-Json).items | Where-Object { $_.id -eq $agentId }
+    Write-Host "agent sees username=[$($p2.username)] group=[$($p2.groupName)]; leader sees username=[$($asLeader.username)] group=[$($asLeader.groupName)]"
     $presenceOk = $start -eq "204" -and $alive -eq "204" -and $p1.online -and $p1.receiving -and $stop -eq "204" -and -not $p2.receiving -and
-        $me.enabled -and $me.mode -eq "manual" -and -not $me.canAssign
+        $me.enabled -and $me.mode -eq "manual" -and -not $me.canAssign -and
+        -not $p2.username -and -not $p2.groupName -and $p2.displayName -and $asLeader.username -eq $agentName -and $asLeader.groupName
 
     Write-Step "F: the leader loses the page: its conversations are not there for them, even to split"
     $otherPage = Invoke-Psql "SELECT channel_id FROM pages WHERE channel_id <> '$Channel' ORDER BY channel_id LIMIT 1"
@@ -209,7 +214,7 @@ $checks = [ordered]@{
     "A settings for the right only; a page in two configs refused" = $settingsOk
     "B an agent sees only their own conversations, others 404"     = $seesOwn
     "C leader assigns; old version 409; history; agent cannot"     = $assignOk
-    "D receiving and presence show in people"                      = $presenceOk
+    "D presence in people; login names for the leader only"        = $presenceOk
     "E the setup is put back"                                      = ($restored -eq "200")
     "F a page not given: its conversations 404 on every route"     = $pageOk
     "G a message not stored yet: not for an agent who sees their own" = $pendingOk
