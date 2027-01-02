@@ -41,7 +41,7 @@ Thứ tự khởi động do compose lo: PostgreSQL → `migrate` (cập nhật 
 
 ## Cập nhật lên bản mới
 
-**Cách nên dùng: kéo image CI đã build**, không build trên máy chủ. Mỗi commit vào `main`, CI đẩy ba image lên `ghcr.io/<chủ repo>/` với tag là mã commit. Máy chủ 4 GB đang chạy PostgreSQL mà build Rust (cần khoảng 3 GB) thì có thể hết RAM, và kernel có thể giết chính PostgreSQL.
+**Cách nên dùng: kéo image CI đã build**, không build trên máy chủ. Mỗi commit vào `main`, CI đẩy ba image lên `ghcr.io/<chủ repo>/` với tag là mã commit. Tag `latest` chỉ chuyển sang image của một commit khi mọi kiểm tra của commit đó đều đạt (CI, E2E, Docker kèm smoke test) và commit đó vẫn là đầu `main` (`.github/workflows/latest.yml`), nên có thể chậm hơn tag mã commit đến khoảng một giờ. Máy chủ 4 GB đang chạy PostgreSQL mà build Rust (cần khoảng 3 GB) thì có thể hết RAM, và kernel có thể giết chính PostgreSQL.
 
 ```bash
 # Một lần: đăng nhập ghcr bằng token GitHub chỉ có quyền read:packages

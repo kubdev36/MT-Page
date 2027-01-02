@@ -42,8 +42,12 @@ pub async fn run(registry: Arc<Registry>, pool: PgPool, cfg: AppConfig, mut shut
             _ = tokio::time::sleep(EVERY) => {}
             _ = shutdown.wait_for(|stop| *stop) => return,
         }
-        // One page after another, until none is due.
+        // One page after another, until none is due. Stopping: none started any more; the one under way ends, as the
+        // worker waits for this task (main.rs, finish_work).
         loop {
+            if *shutdown.borrow() {
+                return;
+            }
             match renew_next(&registry, &pool, &key, &app).await {
                 Ok(true) => continue,
                 Ok(false) => break,

@@ -1,0 +1,72 @@
+# Moves `latest` (the default TAG of docker-compose.prod.yml) to the images of a commit of main only once every check
+# of that commit passed: CI (build, clippy, unit and integration tests, audit), E2E (the failure scenarios and the
+# browser tests) and Docker (the images and the smoke test of the production stack). A server pulling `latest` then
+# never gets a commit whose tests failed.
+#
+# Runs when any of the three ends; the last of them to end does the tagging, the others find one still running and
+# stop. Only the commit still at the head of main is tagged: an older commit ending late does not move `latest` back.
+name: Latest
+
+on:
+  workflow_run:
+    workflows: [CI, E2E, Docker]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: latest
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  packages: write
+
+jobs:
+  latest:
+    # The nightly E2E runs on the same commit: its end is not a reason to tag again.
+    if: github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: All checks of the commit passed, and it is still the head of main
+        id: check
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" != "$SHA" ]; then
+            echo "main is now at $head, not $SHA: not tagged"
+            echo "tag=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The last attempt of each workflow's push run for this commit.
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SHA&event=push&per_page=100" \
+            --jq '[.workflow_runs[] | {name, status, conclusion, run_attempt}]')
+          ok=true
+          for name in CI E2E Docker; do
+            run=$(echo "$runs" | jq -c --arg n "$name" '[.[] | select(.name == $n)] | max_by(.run_attempt) // empty')
+            status=$(echo "$run" | jq -r '.status // "missing"')
+            conclusion=$(echo "$run" | jq -r '.conclusion // ""')
+            echo "$name: $status $conclusion"
+            if [ "$status" != "completed" ] || [ "$conclusion" != "success" ]; then ok=false; fi
+          done
+          echo "tag=$ok" >>"$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+        if: steps.check.outputs.tag == 'true'
+      - uses: docker/login-action@v4
+        if: steps.check.outputs.tag == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The images are not rebuilt, only tagged again in the registry.
+      - name: Tag the tested images latest
+        if: steps.check.outputs.tag == 'true'
+        run: |
+          for name in mtm-api mtm-worker mtm-web; do
+            image=ghcr.io/${{ github.repository_owner }}/$name
+            docker buildx imagetools create --tag "$image:latest" "$image:$SHA"
+          done

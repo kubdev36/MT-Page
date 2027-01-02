@@ -39,7 +39,14 @@ impl fmt::Display for QueueWakeup {
 #[derive(Debug, Clone, Serialize)]
 pub struct AppConfig {
     pub database_url: String,
+    /// `DATABASE_PASSWORD`: the password apart from `DATABASE_URL`, which it replaces. Any character works, where in
+    /// the URL a `/`, `@` or `:` of a random password would break it (the production compose passes it here).
+    #[serde(skip)]
+    pub database_password: Option<Password>,
     pub redis_url: String,
+    /// `REDIS_PASSWORD`: as `DATABASE_PASSWORD`, for `REDIS_URL`.
+    #[serde(skip)]
+    pub redis_password: Option<Password>,
     pub api_bind: String,
     /// `APP_ENV=production`: the settings that keep logins and webhooks safe must be set, or nothing starts.
     pub production: bool,
@@ -161,6 +168,22 @@ impl ChannelTokens {
 impl fmt::Debug for ChannelTokens {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("ChannelTokens").field(&self.channels()).finish()
+    }
+}
+
+/// A password given apart from its URL (`DATABASE_PASSWORD`, `REDIS_PASSWORD`). Never printed.
+#[derive(Clone)]
+pub struct Password(String);
+
+impl Password {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Password {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Password(***)")
     }
 }
 
@@ -320,6 +343,8 @@ impl AppConfig {
 
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let get = |key: &str, default: &str| lookup(key).unwrap_or_else(|| default.to_string());
+        // Taken as it is, spaces included: only an empty one counts as not set.
+        let password = |key: &str| lookup(key).filter(|p| !p.is_empty()).map(Password);
         fn num<T: FromStr>(key: &str, raw: String) -> Result<T>
         where
             T::Err: std::error::Error + Send + Sync + 'static,
@@ -356,7 +381,9 @@ impl AppConfig {
             production,
             mock_webhooks,
             database_url: get("DATABASE_URL", "postgres://poc:poc@127.0.0.1:55432/mtmpage"),
+            database_password: password("DATABASE_PASSWORD"),
             redis_url: get("REDIS_URL", "redis://127.0.0.1:56379"),
+            redis_password: password("REDIS_PASSWORD"),
             api_bind: get("API_BIND", "127.0.0.1:3001"),
             mock_channels: list(get("MOCK_CHANNELS", "oa-test-001,oa-test-002,oa-test-003")),
             cookie_secure: matches!(get("COOKIE_SECURE", "false").as_str(), "true" | "1"),
@@ -658,6 +685,20 @@ mod tests {
         ("DATABASE_URL", "postgres://mtm:a-real-password@db/mtmpage"),
         ("TRUSTED_PROXIES", "172.30.0.10,172.30.0.11"),
     ];
+
+    #[test]
+    fn passwords_apart_from_the_urls_take_any_character_and_are_never_printed() {
+        let cfg = load_pairs(&[("DATABASE_PASSWORD", "a/b@c:d+e="), ("REDIS_PASSWORD", "x/y@z")]).unwrap();
+        assert_eq!(cfg.database_password.as_ref().map(Password::expose), Some("a/b@c:d+e="));
+        assert_eq!(cfg.redis_password.as_ref().map(Password::expose), Some("x/y@z"));
+        let printed = format!("{cfg:?}");
+        assert!(!printed.contains("a/b@c") && !printed.contains("x/y@z"), "{printed}");
+        let none = load_pairs(&[("DATABASE_PASSWORD", ""), ("REDIS_PASSWORD", "")]).unwrap();
+        assert!(
+            none.database_password.is_none() && none.redis_password.is_none(),
+            "empty = not set"
+        );
+    }
 
     #[test]
     fn the_zalo_app_secret_renews_tokens_and_is_never_printed() {

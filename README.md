@@ -15,7 +15,7 @@ POC kỹ thuật: tiếp nhận webhook đáng tin cậy, xử lý qua hàng đ�
 - Thử lại tự động khi nền tảng lỗi tạm thời (1, 2, 4 … 30 s, tối đa `OUTBOUND_MAX_ATTEMPTS` lần); lỗi 4xx thì đánh dấu lỗi ngay; nhân viên bấm "Thử lại" để gửi lại tin lỗi.
 - Giữ thứ tự trong từng hội thoại: tin sau chỉ được gửi khi tin trước đã gửi xong hoặc đã lỗi hẳn.
 
-**Ảnh (cả hai chiều):** JPEG, PNG, GIF, WebP, tối đa 10 MB mỗi ảnh, 10 ảnh mỗi tin.
+**Ảnh (cả hai chiều):** JPEG, PNG, GIF, WebP, tối đa 10 MB mỗi ảnh, 10 ảnh mỗi tin. Tin của khách có hơn 10 ảnh, file thì vẫn được nhận: 9 cái đầu hiện như thường, cái thứ 10 hiện là "không hỗ trợ" để nhân viên biết khách gửi thêm; tất cả vẫn nằm trong `raw_payload`. Một ảnh, file không đọc được cũng chỉ riêng nó hiện là "không hỗ trợ".
 
 - Nhận: webhook mang URL ảnh. Việc tải ảnh được ghi cùng transaction với tin, rồi worker chép ảnh về `MEDIA_DIR` (link của nền tảng thường hết hạn). Nền tảng lỗi tạm thời thì tải lại, tối đa khoảng 20 phút. Không tải được ảnh thì tin vẫn còn, UI báo "Không tải được ảnh".
 - Gửi: UI tải ảnh lên API, rồi gửi tin kèm mã ảnh. Worker đẩy ảnh sang nền tảng trước, sau đó mới gửi tin. Ô soạn tin kiểm ảnh theo nền tảng của hội thoại ngay lúc chọn: Zalo chỉ JPG, PNG tới 1 MB; Messenger JPG, PNG, GIF tới 8 MB. Sticker là sticker Zalo, nên nút sticker tắt ở hội thoại Messenger. Tin nhắn nhanh có ảnh, file vượt luật của nền tảng thì bị chặn lúc bấm gửi.
@@ -268,7 +268,9 @@ Remove-Item env:DATABASE_URL                              # tránh để các l�
 | `APP_ENV` | `development` | `production`: API và worker không khởi động khi cấu hình chưa an toàn (`COOKIE_SECURE` chưa bật, `WEB_ORIGINS` trống hoặc không phải https, `DATABASE_URL` hay khóa S3 còn là giá trị thử, webhook giả còn bật). Lỗi liệt kê hết những gì cần sửa |
 | `MOCK_WEBHOOKS` | `true` (`false` khi `production`) | Bật `/webhooks/mock` và `/webhooks/mock/receipts`. Hai route này **không có chữ ký**: ai gọi được API là giả được tin của khách. `production` không cho bật |
 | `DATABASE_URL` | `postgres://poc:poc@127.0.0.1:55432/mtmpage` | |
+| `DATABASE_PASSWORD` | (trống) | Mật khẩu PostgreSQL để riêng, thay mật khẩu trong `DATABASE_URL`. Mật khẩu có ký tự gì cũng được, còn trong URL thì `/`, `@`, `:` làm hỏng URL. Bản prod dùng cách này |
 | `REDIS_URL` | `redis://127.0.0.1:56379` | |
+| `REDIS_PASSWORD` | (trống) | Như `DATABASE_PASSWORD`, cho `REDIS_URL` |
 | `API_BIND` | `127.0.0.1:3001` | |
 | `MOCK_CHANNELS` | `oa-test-001,oa-test-002,oa-test-003` | Các page từ cấu hình. Page kết nối từ app (ADR-030) nằm trong bảng `pages`, không cần liệt kê ở đây. API đọc lại danh sách page mỗi 5 giây. Xem các page và trạng thái: `mtm-api page list`; kết nối page: `mtm-api page connect` (xem [Kết nối page](#kết-nối-page)) |
 | `COOKIE_SECURE` | `false` | `true` khi giao diện chạy qua https: cookie đăng nhập chỉ đi qua https |

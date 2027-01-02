@@ -9,6 +9,8 @@
 # H: a reply whose answer is lost is found in the conversation, not sent twice.
 # I: past the 24 hours after the customer's last message, Meta refuses the reply and the agent reads why.
 # J: a token Meta no longer takes: the page shows it, and works again once connected with a new token.
+# K: a customer message with more pictures than one message holds (10) is kept, not dropped: the first 9 as sent,
+#    the 10th shown as not supported (there were more).
 # At the end the page is gone and the API runs without the Messenger webhook, as before.
 . "$PSScriptRoot\..\..\scripts\lib.ps1"
 Wait-Ready
@@ -17,6 +19,7 @@ $channel = "fb-test-001"
 $pageId = "fb-page-001"
 $psid = "$run-p1"
 $late = "$run-p2"
+$many = "$run-p3"
 $key = [Convert]::ToBase64String([byte[]](1..32 | ForEach-Object { Get-Random -Maximum 256 }))
 # What the simulated Meta app signs with.
 $fbEnv = @{ FB_APP_ID = "fb-app-test"; FB_APP_SECRET = "fb-app-secret-test"; FB_VERIFY_TOKEN = "verify-$run"
@@ -165,6 +168,14 @@ try {
     Reply "$run-j2" "Ban moi nhat a $run"
     $sentJ = Wait-For { (Status "$run-j2") -eq "sent" } 20
     Write-Host "token_invalid=$failedJ reconnected=$reconnected active=$active sent again=$sentJ"
+
+    Write-Step "K. one message with 12 pictures"
+    $pictures = @(1..12 | ForEach-Object { @{ type = "image"; payload = @{ url = "$PlatformUrl/images/$run-k$_.png" } } })
+    $k = From-Customer @{ attachments = $pictures } $many
+    $storedK = Wait-For { (Count "SELECT count(*) $(In-Conversation $many)") -eq 1 } 20
+    $kindsK = Invoke-Psql "SELECT string_agg(a->>'type', ',' ORDER BY n) FROM messages m, jsonb_array_elements(m.attachments) WITH ORDINALITY AS t(a, n) WHERE m.external_message_id = '$($k.mid)'"
+    $expectedK = ((@("image") * 9) + "unsupported") -join ","
+    Write-Host "stored=$storedK kinds=$kindsK"
 } finally {
     Invoke-Psql "DELETE FROM pages WHERE channel_id = '$channel'" | Out-Null
     Start-Platform @("--receipts-url", "$ApiUrl/webhooks/mock/receipts")
@@ -187,6 +198,7 @@ $checks = [ordered]@{
     "H a lost answer: found, sent once"                                 = ($sentH -and $atMetaH -eq 1 -and $outboundH -eq 1)
     "I past 24 hours: refused, and the agent reads why"                 = ($okI -and $failedI -and $whyI -match "24 gi")
     "J a dead token shown on the page, a new one sends again"           = ($failedJ -and $reconnected -and $active -and $sentJ)
+    "K 12 pictures in one message: kept, 9 as sent and 1 'not supported'" = ($storedK -and $kindsK -eq $expectedK)
     "back as before: no page, webhook off"                              = ($gone -eq 0 -and $closed -eq "404")
 }
 $pass = $true

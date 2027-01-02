@@ -224,8 +224,9 @@ pub async fn receive(state: &AppState, req: &HttpRequest, body: &[u8], channel: 
 }
 
 /// Checked with the rules of the mock's messages. An attachment we cannot take must not lose the customer's message:
-/// it is kept as one we do not support, its data in `raw_payload`. Nor must a text too long: the inbox shows its
-/// beginning, the whole text stays in `raw_payload`.
+/// that one is kept as one we do not support, the others as they are, its data in `raw_payload`. Nor must more
+/// attachments than MAX_ATTACHMENTS: the first ones are kept, the rest shown as one we do not support (staff see the
+/// customer sent more). Nor a text too long: the inbox shows its beginning. The whole of each stays in `raw_payload`.
 fn valid(mut message: MockWebhookRequest, now: DateTime<Utc>, trace_id: &str) -> Option<MockWebhookRequest> {
     // Our clock behind the platform's: the message is kept, at our time, not dropped while the 200 says it was taken.
     message.sent_at = on_our_clock(message.sent_at, now, "webhook.clock_ahead", trace_id);
@@ -246,18 +247,34 @@ fn valid(mut message: MockWebhookRequest, now: DateTime<Utc>, trace_id: &str) ->
             return Some(message);
         }
     }
-    if !message.attachments.is_empty() {
-        for a in &mut message.attachments {
-            *a = contracts::InboundAttachment {
-                kind: AttachmentKind::Unsupported,
-                ..Default::default()
-            };
+    let unsupported = || contracts::InboundAttachment {
+        kind: AttachmentKind::Unsupported,
+        ..Default::default()
+    };
+    let count = message.attachments.len();
+    if count > domain::MAX_ATTACHMENTS {
+        message.attachments.truncate(domain::MAX_ATTACHMENTS - 1);
+        message.attachments.push(unsupported());
+        tracing::warn!(
+            stage = "webhook.attachments_cut",
+            trace_id,
+            count,
+            "too many attachments, the first ones kept"
+        );
+    }
+    let mut refused = 0;
+    for a in &mut message.attachments {
+        if domain::validate_attachment(a).is_err() {
+            *a = unsupported();
+            refused += 1;
         }
-        if domain::validate_message(&message, now).is_ok() {
-            tracing::warn!(stage = "webhook.attachment_refused", trace_id, error = %first,
-                "attachments kept as unsupported");
-            return Some(message);
-        }
+    }
+    if refused > 0 {
+        tracing::warn!(stage = "webhook.attachment_refused", trace_id, refused, error = %first,
+            "attachments kept as unsupported");
+    }
+    if domain::validate_message(&message, now).is_ok() {
+        return Some(message);
     }
     tracing::warn!(stage = "webhook.invalid", trace_id, error = %first, "message dropped");
     None
@@ -340,5 +357,46 @@ mod tests {
             past.sent_at,
             "behind ours: as sent"
         );
+    }
+
+    fn image(n: usize) -> contracts::InboundAttachment {
+        contracts::InboundAttachment {
+            kind: AttachmentKind::Image,
+            url: Some(format!("https://cdn.example.com/{n}.jpg")),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn more_attachments_than_allowed_keep_the_first_ones_instead_of_dropping_the_message() {
+        let mut many = message(String::new());
+        many.attachments = (0..domain::MAX_ATTACHMENTS + 5).map(image).collect();
+        let kept = valid(many, Utc::now(), "t").expect("kept, not dropped");
+        assert_eq!(kept.attachments.len(), domain::MAX_ATTACHMENTS);
+        let (last, first) = kept.attachments.split_last().unwrap();
+        assert!(
+            first.iter().enumerate().all(|(n, a)| a.url == image(n).url),
+            "the first ones as sent"
+        );
+        assert_eq!(last.kind, AttachmentKind::Unsupported, "shows that there were more");
+    }
+
+    #[test]
+    fn one_bad_attachment_does_not_take_the_good_ones_with_it() {
+        let mut mixed = message("ảnh đây".into());
+        mixed.attachments = vec![image(0), image(1), image(2)];
+        mixed.attachments[1].url = Some("not a url".into());
+        let kept = valid(mixed, Utc::now(), "t").expect("kept");
+        let kinds: Vec<_> = kept.attachments.iter().map(|a| a.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                AttachmentKind::Image,
+                AttachmentKind::Unsupported,
+                AttachmentKind::Image
+            ]
+        );
+        assert_eq!(kept.attachments[2].url, image(2).url);
+        assert_eq!(kept.content, "ảnh đây");
     }
 }

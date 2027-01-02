@@ -28,3 +28,7 @@ sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 ulid.workspace = true
+
+[dev-dependencies]
+# Paused time in the tests of waiting on stop (main.rs).
+tokio = { workspace = true, features = ["test-util"] }

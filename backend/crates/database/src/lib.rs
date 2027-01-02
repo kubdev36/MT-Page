@@ -139,9 +139,14 @@ pub async fn connect(cfg: &AppConfig) -> Result<PgPool> {
 /// JIT off: our queries are short or index driven, and on the big reports compiling cost seconds and saved
 /// nothing (measured on a year of messages).
 fn connect_options(cfg: &AppConfig) -> Result<PgConnectOptions> {
-    Ok(PgConnectOptions::from_str(&cfg.database_url)
+    let options = PgConnectOptions::from_str(&cfg.database_url)
         .with_context(|| format!("invalid DATABASE_URL {}", cfg.database_url_redacted()))?
-        .options([("jit", "off")]))
+        .options([("jit", "off")]);
+    // Set apart from the URL (`DATABASE_PASSWORD`): any character works there.
+    Ok(match &cfg.database_password {
+        Some(password) => options.password(password.expose()),
+        None => options,
+    })
 }
 
 /// The longest a report query may run. Past it PG cancels the query ([`errors::is_timeout`]) and the pool
