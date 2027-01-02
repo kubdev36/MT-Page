@@ -22,10 +22,12 @@ mkdir -p "$work/certs" "$work/backups"
 chmod 777 "$work/backups"
 
 secret() { head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+# The two passwords end in what `openssl rand -base64` gives and a URL cannot hold (/ + =), and @ and :, so a
+# password put back into DATABASE_URL or REDIS_URL fails here.
 cat >"$work/.env" <<EOF
 DOMAIN=localhost
-POSTGRES_PASSWORD=$(secret)
-REDIS_PASSWORD=$(secret)
+POSTGRES_PASSWORD=$(secret)/+=@:x
+REDIS_PASSWORD=$(secret)/+=@:x
 S3_ACCESS_KEY_ID=smoke$(secret | head -c 8)
 S3_SECRET_ACCESS_KEY=$(secret)
 CHANNEL_SECRET_KEY=$(head -c 32 /dev/urandom | base64)

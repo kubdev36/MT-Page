@@ -29,8 +29,9 @@ use crate::ingest::{IngestDeps, handle_ingest};
 
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
-/// Longer than the longest platform request (PLATFORM_TIMEOUT_MS ≤ 20 s), shorter than Docker's grace period.
-const SENDER_DRAIN: Duration = Duration::from_secs(25);
+/// Longer than the longest platform request (PLATFORM_TIMEOUT_MS ≤ 20 s, a token renewal too), shorter than Docker's
+/// grace period.
+const DRAIN: Duration = Duration::from_secs(25);
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -39,7 +40,7 @@ async fn main() -> Result<()> {
 
     // Lazy: the process starts even if PG is down; the supervisor retries until it is back.
     let pool = database::connect_lazy(&cfg)?;
-    let redis = redis::Client::open(cfg.redis_url.as_str()).context("invalid REDIS_URL")?;
+    let redis = realtime::client(&cfg).context("invalid REDIS_URL")?;
 
     let outbox_notify = Arc::new(Notify::new());
     // Write-behind (ADR-004, ADR-010): the pending cache is cleared only after each COMMIT.
@@ -131,7 +132,7 @@ async fn main() -> Result<()> {
     // The names of Zalo customers, which webhooks do not carry.
     tokio::spawn(profiles::run(registry.clone(), pool.clone(), shutdown_rx.clone()));
     // Access tokens of connected pages, renewed before they expire.
-    tokio::spawn(renewal::run(registry, pool.clone(), cfg.clone(), shutdown_rx.clone()));
+    let mut renewing = tokio::spawn(renewal::run(registry, pool.clone(), cfg.clone(), shutdown_rx.clone()));
 
     let mut backoff = BACKOFF_START;
     loop {
@@ -139,7 +140,7 @@ async fn main() -> Result<()> {
         let result = run_instance(&pool, &cfg, deps.clone(), wake.clone(), shutdown_rx.clone()).await;
 
         if *shutdown_rx.borrow() {
-            finish_sending(&mut sending).await;
+            finish_work(&mut sending, &mut renewing).await;
             tracing::info!(stage = "shutdown", "worker stopped");
             return Ok(());
         }
@@ -159,7 +160,7 @@ async fn main() -> Result<()> {
         tokio::select! {
             _ = tokio::time::sleep(backoff) => {}
             _ = rx.wait_for(|stop| *stop) => {
-                finish_sending(&mut sending).await;
+                finish_work(&mut sending, &mut renewing).await;
                 tracing::info!(stage = "shutdown", "worker stopped during backoff");
                 return Ok(());
             }
@@ -171,11 +172,16 @@ async fn main() -> Result<()> {
 /// Replies already handed to the platform finish (the sender stops between rounds), so a stop does not
 /// leave them "Chưa rõ đã gửi". Bounded: a request ends within PLATFORM_TIMEOUT_MS (at most 20 s), and
 /// Docker waits `stop_grace_period` (30 s in deploy/docker-compose.prod.yml) before it kills.
-async fn finish_sending(sending: &mut tokio::task::JoinHandle<()>) {
-    if tokio::time::timeout(SENDER_DRAIN, sending).await.is_err() {
+/// A token renewal under way finishes too: once Zalo has answered, the old refresh token is used up and the new pair
+/// exists only in this process, so stopping before it is saved would leave the page to be connected again.
+async fn finish_work(sending: &mut tokio::task::JoinHandle<()>, renewing: &mut tokio::task::JoinHandle<()>) {
+    let both = async {
+        let _ = tokio::join!(&mut *sending, &mut *renewing);
+    };
+    if tokio::time::timeout(DRAIN, both).await.is_err() {
         tracing::warn!(
             stage = "shutdown",
-            "replies still being sent after the wait, stopping anyway"
+            "replies or a token renewal still under way after the wait, stopping anyway"
         );
     }
 }
@@ -279,5 +285,31 @@ fn log_worker_event(ctx: &WorkerContext, ev: &Event) {
         Event::HeartBeat | Event::Success(_) => {}
         Event::Error(e) => tracing::error!(stage = "worker.event", worker_id = %ctx.name(), error = %e, "job error"),
         other => tracing::info!(stage = "worker.event", worker_id = %ctx.name(), event = ?other, "worker event"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn after(secs: u64) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(tokio::time::sleep(Duration::from_secs(secs)))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_waits_for_the_replies_and_the_token_renewal_under_way() {
+        let start = tokio::time::Instant::now();
+        let (mut sending, mut renewing) = (after(2), after(7));
+        finish_work(&mut sending, &mut renewing).await;
+        assert_eq!(start.elapsed(), Duration::from_secs(7), "until the later of the two");
+        assert!(sending.is_finished() && renewing.is_finished());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_does_not_wait_past_the_drain_time() {
+        let start = tokio::time::Instant::now();
+        let (mut sending, mut renewing) = (after(1), after(3600));
+        finish_work(&mut sending, &mut renewing).await;
+        assert_eq!(start.elapsed(), DRAIN, "Docker kills after its grace period anyway");
     }
 }

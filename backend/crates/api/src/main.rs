@@ -93,7 +93,7 @@ async fn sync_notify_trigger(pg: sqlx::PgPool, wakeup: QueueWakeup) {
 async fn serve(cfg: AppConfig) -> Result<()> {
     auth::log_setup(&cfg);
     let pg = database::connect_lazy(&cfg)?;
-    let redis = redis::Client::open(cfg.redis_url.as_str()).context("invalid REDIS_URL")?;
+    let redis = realtime::client(&cfg).context("invalid REDIS_URL")?;
     let bind = cfg.api_bind.clone();
     let mock_webhooks = cfg.mock_webhooks;
     let zalo_webhook = cfg.zalo_webhook.is_some();

@@ -113,7 +113,8 @@ fn validate_time(name: &str, at: DateTime<Utc>, now: DateTime<Utc>) -> Result<()
     Ok(())
 }
 
-fn validate_attachment(a: &InboundAttachment) -> Result<(), String> {
+/// One attachment of a customer's message: kind, url or coordinates. `Err` is a human-readable reason.
+pub fn validate_attachment(a: &InboundAttachment) -> Result<(), String> {
     let described = matches!(a.kind, AttachmentKind::Link | AttachmentKind::Video);
     if !described && (a.description.is_some() || a.thumbnail.is_some()) {
         return Err("only a link or a video has a description and a thumbnail".to_string());
