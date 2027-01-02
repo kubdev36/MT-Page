@@ -153,5 +153,6 @@ export const asInput = (
   })),
   enabled: m.enabled,
   textFirst: m.textFirst,
+  version: m.version,
   ...change,
 });

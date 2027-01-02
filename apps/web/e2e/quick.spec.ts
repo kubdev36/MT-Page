@@ -69,3 +69,41 @@ test("a quick message is found by its shortcut, filled in, and sent", async ({ p
   await expect(page.locator("[id^='oa-test-001:']").filter({ hasText: `${filled} ạ` })).toBeVisible();
   await expect(composer(page)).toHaveValue("");
 });
+
+// A 1x1 PNG: the API checks what an uploaded picture is by its bytes.
+const PIXEL = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+test("a keyword put in after a picture was picked keeps the picture", async ({ page }) => {
+  const made = `Ảnh và tên ${run}`;
+  const { items } = (await (await api.get("/quick-message-groups")).json()) as {
+    items: { id: number; name: string; messages: { id: number; title: string; content: string; attachments: unknown[] }[] }[];
+  };
+  const name = items.find((g) => g.id === group.id)!.name;
+
+  await signIn(page, DIRECTOR.username);
+  await page.goto("/settings/quick-messages");
+  await page.getByRole("button", { name, exact: true }).click();
+  await page.getByRole("button", { name: "Thêm mới" }).click();
+  await page.getByRole("button", { name: "Tạo tin nhắn" }).click();
+  const dialog = page.getByRole("dialog", { name: "Thêm tin nhắn nhanh" });
+  await dialog.getByPlaceholder("Tiêu đề").fill(made);
+  await dialog.getByPlaceholder("Nội dung tin nhắn 1").fill("Chào ");
+  // The picture last, then the keyword without typing again: the case that dropped the picture.
+  await dialog.locator("input[type=file][accept*='image']").setInputFiles({ name: "anh.png", mimeType: "image/png", buffer: PIXEL });
+  await expect(dialog.getByRole("img", { name: "anh.png" })).toHaveCount(1);
+  await dialog.getByRole("button", { name: "{FULL_NAME}" }).click();
+  await expect(dialog.getByPlaceholder("Nội dung tin nhắn 1")).toHaveValue("Chào {FULL_NAME}");
+  await expect(dialog.getByRole("img", { name: "anh.png" })).toHaveCount(1);
+  await dialog.getByRole("button", { name: "Lưu" }).click();
+  await expect(dialog).toBeHidden();
+
+  const after = (await (await api.get("/quick-message-groups")).json()) as { items: typeof items };
+  const saved = after.items.find((g) => g.id === group.id)!.messages.find((m) => m.title === made);
+  expect(saved, "the message was saved").toBeTruthy();
+  await api.post("/quick-messages/delete", { data: { ids: [saved!.id] } });
+  expect(saved!.content).toBe("Chào {FULL_NAME}");
+  expect(saved!.attachments).toHaveLength(1);
+});

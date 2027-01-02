@@ -21,8 +21,10 @@ pub async fn groups(pool: &PgPool) -> Result<Vec<LabelGroupDto>, sqlx::Error> {
     .fetch_all(&mut *tx)
     .await?;
     let labels = sqlx::query!(
-        "SELECT id, group_id, name, shortcut, background, color, position, enabled, created_at
-         FROM labels ORDER BY position, id"
+        // xmin: the transaction that wrote the row last, so it changes on every save. The version of edit forms.
+        r#"SELECT id, group_id, name, shortcut, background, color, position, enabled, created_at,
+                  xmin::text::bigint AS "version!"
+           FROM labels ORDER BY position, id"#
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -39,6 +41,7 @@ pub async fn groups(pool: &PgPool) -> Result<Vec<LabelGroupDto>, sqlx::Error> {
             position: l.position,
             enabled: l.enabled,
             created_at: l.created_at,
+            version: l.version,
         });
     }
     Ok(groups
@@ -125,9 +128,31 @@ pub async fn create_label(pool: &PgPool, group_id: i64, label: &LabelInput) -> R
     Ok(id)
 }
 
-pub async fn update_label(pool: &PgPool, id: i64, label: &LabelInput) -> Result<bool, sqlx::Error> {
+/// What became of an edit.
+#[derive(Debug, PartialEq)]
+pub enum Edit {
+    Saved,
+    Missing,
+    /// Someone saved it after the version sent: nothing changed.
+    Stale,
+}
+
+pub async fn update_label(pool: &PgPool, id: i64, label: &LabelInput) -> Result<Edit, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let found = sqlx::query!(
+    // The row locked first: its version is then the one the UPDATE sees.
+    let Some(version) = sqlx::query_scalar!(
+        r#"SELECT xmin::text::bigint AS "version!" FROM labels WHERE id = $1 FOR UPDATE"#,
+        id
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(Edit::Missing);
+    };
+    if label.version.is_some_and(|v| v != version) {
+        return Ok(Edit::Stale);
+    }
+    sqlx::query!(
         "UPDATE labels SET name = $2, shortcut = $3, background = $4, color = $5, position = COALESCE($6, position), enabled = $7
          WHERE id = $1",
         id,
@@ -139,10 +164,9 @@ pub async fn update_label(pool: &PgPool, id: i64, label: &LabelInput) -> Result<
         label.enabled,
     )
     .execute(&mut *tx)
-    .await?
-    .rows_affected();
+    .await?;
     labels_changed(tx).await?;
-    Ok(found > 0)
+    Ok(Edit::Saved)
 }
 
 /// Conversations lose them at once: an id without a label means nothing.

@@ -1,6 +1,6 @@
 // Thông tin khách hàng: saved from the chat header (the name) and from the customer panel (phone, email, address).
 import type { QueryClient } from "@tanstack/react-query";
-import { api, type ConversationDto, type CustomerDto, type CustomerInput, HttpError } from "./api";
+import { api, type ConversationDto, type CustomerChange, type CustomerDto, type CustomerInput, HttpError } from "./api";
 import { applyCustomer, qk } from "./realtime";
 
 /** Same limit as the API (domain::contacts). */
@@ -14,12 +14,11 @@ export const inputOf = (c: CustomerDto | undefined): CustomerInput => ({
 });
 
 /**
- * The API takes every field at once: the ones not changed here are taken from the customer as last loaded (loaded
- * now if not yet). Shown at once here; the event does the same on every other screen.
+ * Sends only the fields changed: the others stay as they are on the server, so a phone the customer wrote while the
+ * form was open is not cleared. Shown at once here; the event does the same on every other screen.
  */
-export async function saveCustomer(qc: QueryClient, conv: ConversationDto, change: Partial<CustomerInput>) {
-  const current = await qc.ensureQueryData({ queryKey: qk.customer(conv.id), queryFn: () => api.customer(conv.id) });
-  const saved = await api.updateCustomer(conv.id, { ...inputOf(current), ...change });
+export async function saveCustomer(qc: QueryClient, conv: ConversationDto, change: CustomerChange) {
+  const saved = await api.updateCustomer(conv.id, change);
   qc.setQueryData(qk.customer(conv.id), saved);
   applyCustomer(qc, { ...conv, customerName: saved.name, customerPhone: saved.phone });
   return saved;

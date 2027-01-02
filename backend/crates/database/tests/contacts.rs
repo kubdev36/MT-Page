@@ -77,8 +77,8 @@ async fn event_phone(pool: &PgPool, run: &str, event_type: &str) -> Option<Strin
 
 fn input(name: &str, phone: &str) -> CustomerInput {
     domain::clean_customer(CustomerInput {
-        name: Some(name.into()),
-        phone: Some(phone.into()),
+        name: Some(Some(name.into())),
+        phone: Some(Some(phone.into())),
         email: None,
         address: None,
     })
@@ -210,6 +210,50 @@ async fn saving_the_details_without_touching_the_phone_leaves_it_taken_from_mess
         .await
         .unwrap();
     assert_eq!(customer(&pool, &run).await.0.as_deref(), Some("0912345678"));
+}
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres on 127.0.0.1:55432"]
+async fn a_phone_written_while_staff_save_the_address_is_kept() {
+    let pool = pool().await;
+    let run = run_id("apart");
+    let t = Utc::now() - Duration::minutes(5);
+    persist_one(&pool, &env(&run, 1, "em chào shop", t)).await.unwrap();
+    let id = conversation_id(&pool, &run).await;
+    contacts::update(&pool, &channels(), id, &input("Chị Lan", ""))
+        .await
+        .unwrap();
+    // The form is open with no phone; meanwhile the customer writes one.
+    persist_one(&pool, &env(&run, 2, "số em 0909123456", t + Duration::seconds(1)))
+        .await
+        .unwrap();
+    let address = domain::clean_customer(CustomerInput {
+        address: Some(Some("12 Lê Lợi".into())),
+        ..Default::default()
+    })
+    .unwrap();
+    let saved = contacts::update(&pool, &channels(), id, &address)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.phone.as_deref(), Some("0909123456"));
+    assert!(!saved.phone_by_staff);
+    assert_eq!(saved.address.as_deref(), Some("12 Lê Lợi"));
+    assert_eq!(saved.name.as_deref(), Some("Chị Lan"));
+
+    // The header saves the name alone: the address stays; null clears only what is sent.
+    let name = CustomerInput {
+        name: Some(Some("Lan".into())),
+        address: Some(None),
+        ..Default::default()
+    };
+    let saved = contacts::update(&pool, &channels(), id, &domain::clean_customer(name).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.name.as_deref(), Some("Lan"));
+    assert_eq!(saved.address, None);
+    assert_eq!(saved.phone.as_deref(), Some("0909123456"));
 }
 
 #[tokio::test]

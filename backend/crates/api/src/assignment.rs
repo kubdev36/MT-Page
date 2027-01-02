@@ -75,6 +75,10 @@ async fn put_setup(state: web::Data<AppState>, me: Me, body: web::Json<Assignmen
             setup_answer(&state).await
         }
         Ok(Save::Invalid(why)) => invalid(&why),
+        Ok(Save::Stale) => HttpResponse::Conflict().json(serde_json::json!({
+            "error": "stale",
+            "message": "Người khác vừa lưu cài đặt chia hội thoại. Hãy tải lại để xem thay đổi của họ rồi làm lại.",
+        })),
         Err(e) => db_error("assignment.save", e),
     }
 }

@@ -537,6 +537,8 @@ pub struct LabelDto {
     pub position: i32,
     pub enabled: bool,
     pub created_at: DateTime<Utc>,
+    /// Changes on every save of the label: sent back with `PUT`, see `LabelInput::version`.
+    pub version: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -553,6 +555,10 @@ pub struct LabelInput {
     #[serde(default)]
     pub position: Option<i32>,
     pub enabled: bool,
+    /// When edited: the `version` the label had when the form was opened. Someone saved it since: 409, nothing
+    /// changed, instead of putting back what they changed. `None` = saved whatever came before.
+    #[serde(default)]
+    pub version: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -754,6 +760,8 @@ pub struct QuickMessageDto {
     /// "Ưu tiên gửi": the text alone first, then the pictures and files. Otherwise pictures first, the text with them.
     pub text_first: bool,
     pub created_at: DateTime<Utc>,
+    /// Changes on every save: sent back with `PUT`, see `QuickMessageInput::version`.
+    pub version: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -788,6 +796,9 @@ pub struct QuickMessageInput {
     pub enabled: bool,
     #[serde(default)]
     pub text_first: bool,
+    /// When edited: the `version` it had when the form was opened; someone saved it since = 409, nothing changed.
+    #[serde(default)]
+    pub version: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1117,6 +1128,10 @@ pub struct TeamMemberDto {
 pub struct AssignmentSetupDto {
     pub settings: AssignmentSettings,
     pub configs: Vec<AssignmentConfigDto>,
+    /// Which save this is (changes on every save). Sent back with `PUT`: if someone saved since, the save is refused
+    /// (409) instead of putting back what they changed. Left out = saved whatever the last one was (scripts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
 }
 
 /// Someone conversations can be given to, as the inbox shows them.
@@ -1211,18 +1226,24 @@ pub struct NoteDto {
     pub created_at: DateTime<Utc>,
 }
 
-/// `PUT /conversations/{id}/customer`: the customer's details, all of them (an absent or empty one is cleared).
+/// `PUT /conversations/{id}/customer`: the details a staff member changed. An absent field is left as it is, so a
+/// phone the customer writes meanwhile is not overwritten; `null` or empty clears it. Outer `None` = absent.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CustomerInput {
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub phone: Option<String>,
-    #[serde(default)]
-    pub email: Option<String>,
-    #[serde(default)]
-    pub address: Option<String>,
+    #[serde(default, deserialize_with = "given")]
+    pub name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "given")]
+    pub phone: Option<Option<String>>,
+    #[serde(default, deserialize_with = "given")]
+    pub email: Option<Option<String>>,
+    #[serde(default, deserialize_with = "given")]
+    pub address: Option<Option<String>>,
+}
+
+/// A field that is in the body, `null` included: absent stays `None` by `#[serde(default)]`.
+fn given<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
 }
 
 /// `GET /conversations/{id}/customer`: the customer of a conversation.
@@ -1519,6 +1540,16 @@ pub struct PagesDto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_customer_field_left_out_is_not_the_same_as_null() {
+        let input: CustomerInput = serde_json::from_str(r#"{"address": "12 Lê Lợi", "email": null}"#).unwrap();
+        assert_eq!(input.name, None);
+        assert_eq!(input.phone, None);
+        assert_eq!(input.email, Some(None));
+        assert_eq!(input.address, Some(Some("12 Lê Lợi".into())));
+        assert!(serde_json::from_str::<CustomerInput>(r#"{"phones": []}"#).is_err());
+    }
 
     #[test]
     fn webhook_body_parses_brief_example() {

@@ -28,6 +28,7 @@ fn label(name: &str) -> LabelInput {
         color: "#ffffff".into(),
         position: None,
         enabled: true,
+        version: None,
     }
 }
 

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use contracts::{AttachmentDto, QuickChildDto, QuickMessageDto, QuickMessageGroupDto, RealtimeEvent};
 use sqlx::{PgPool, Postgres, Transaction, types::Json};
 
+pub use crate::labels::Edit;
 use crate::labels::insert_event;
 
 /// A quick message to store, with its attachments already looked up (see [`crate::media::quick_uploads`]).
@@ -40,7 +41,7 @@ pub async fn groups(pool: &PgPool) -> Result<Vec<QuickMessageGroupDto>, sqlx::Er
     let messages = sqlx::query!(
         r#"SELECT id, group_id, shortcut, title, background, color, category, position, content,
                   attachments AS "attachments: Json<Vec<AttachmentDto>>", children AS "children: Json<Vec<QuickChildDto>>",
-                  enabled, text_first, created_at
+                  enabled, text_first, created_at, xmin::text::bigint AS "version!"
            FROM quick_messages ORDER BY position, id"#
     )
     .fetch_all(&mut *tx)
@@ -63,6 +64,7 @@ pub async fn groups(pool: &PgPool) -> Result<Vec<QuickMessageGroupDto>, sqlx::Er
             enabled: m.enabled,
             text_first: m.text_first,
             created_at: m.created_at,
+            version: m.version,
         });
     }
     Ok(groups
@@ -181,10 +183,23 @@ pub async fn create(
     Ok(Some(ids))
 }
 
-/// `false` = no such message. A position of `None` is left as it is.
-pub async fn update(pool: &PgPool, id: i64, m: &QuickMessage<'_>) -> Result<bool, sqlx::Error> {
+/// A position of `None` is left as it is. `version`: the one the form was opened with (`Edit::Stale` if someone
+/// saved since); `None` = saved whatever came before.
+pub async fn update(pool: &PgPool, id: i64, m: &QuickMessage<'_>, version: Option<i64>) -> Result<Edit, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let found = sqlx::query!(
+    let Some(current) = sqlx::query_scalar!(
+        r#"SELECT xmin::text::bigint AS "version!" FROM quick_messages WHERE id = $1 FOR UPDATE"#,
+        id
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(Edit::Missing);
+    };
+    if version.is_some_and(|v| v != current) {
+        return Ok(Edit::Stale);
+    }
+    sqlx::query!(
         "UPDATE quick_messages SET shortcut = $2, title = $3, background = $4, color = $5, category = $6,
              position = COALESCE($7, position), content = $8, attachments = $9, children = $10, enabled = $11, text_first = $12
          WHERE id = $1",
@@ -202,10 +217,9 @@ pub async fn update(pool: &PgPool, id: i64, m: &QuickMessage<'_>) -> Result<bool
         m.text_first,
     )
     .execute(&mut *tx)
-    .await?
-    .rows_affected();
+    .await?;
     changed(tx).await?;
-    Ok(found > 0)
+    Ok(Edit::Saved)
 }
 
 /// Their pictures and files stay: another quick message may have them too, after a copy.

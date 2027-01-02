@@ -2,13 +2,14 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Save, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   api,
   type AssignMode,
   type AssignmentConfig,
   type AssignmentSettings as Settings,
   type AssignmentSetup,
+  HttpError,
 } from "@/lib/api";
 import { usePeople } from "@/lib/assignment";
 import { explain } from "@/lib/errors";
@@ -57,13 +58,37 @@ function Editor({ saved, channels }: { saved: AssignmentSetup; channels: string[
   const [tab, setTab] = useState<AssignMode>(saved.settings.mode);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
-  // Someone else saved: start from theirs, unless this one has changes, to what was there before theirs.
+  // `version` is left out: after someone else's save, this one still says which version its changes start from.
+  const dirty = JSON.stringify({ ...draft, version: 0 }) !== JSON.stringify({ ...saved, version: 0 });
+  // Someone else saved: start from theirs, unless this one has changes. Those keep the version they started from, so
+  // Lưu gets 409 instead of undoing theirs; said at once.
   const [base, setBase] = useState(saved);
+  const [othersSaved, setOthersSaved] = useState(false);
   if (saved !== base) {
     setBase(saved);
     if (JSON.stringify(draft) === JSON.stringify(base)) setDraft(saved);
+    else setOthersSaved(true);
   }
+  // A reload or a closed tab would lose the changes: the browser asks first.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  const takeTheirs = async () => {
+    let fresh;
+    try {
+      fresh = await qc.fetchQuery({ queryKey: qk.assignmentSetup, queryFn: api.assignmentSetup, staleTime: 0 });
+    } catch (e) {
+      setMessage({ ok: false, text: explain(e, "Chưa tải được. Hãy thử lại.") });
+      return;
+    }
+    setBase(fresh);
+    setDraft(fresh);
+    setOthersSaved(false);
+    setMessage(null);
+  };
 
   const s = draft.settings;
   const set = (change: (s: Settings) => Settings) => setDraft((d) => ({ ...d, settings: change(d.settings) }));
@@ -73,12 +98,16 @@ function Editor({ saved, channels }: { saved: AssignmentSetup; channels: string[
     setBusy(true);
     setMessage(null);
     try {
-      const after = await api.saveAssignment({ settings: draft.settings, configs: draft.configs.map(tidyShifts) });
+      const after = await api.saveAssignment({ settings: draft.settings, configs: draft.configs.map(tidyShifts), version: draft.version });
       qc.setQueryData(qk.assignmentSetup, after);
-      setDraft({ settings: after.settings, configs: after.configs });
+      // All of it, the pages too: without them the page would say "Có thay đổi chưa lưu" right after saving.
+      setBase(after);
+      setDraft(after);
+      setOthersSaved(false);
       qc.invalidateQueries({ queryKey: qk.assignmentMe });
       setMessage({ ok: true, text: "Đã lưu cài đặt chia hội thoại." });
     } catch (e) {
+      if (e instanceof HttpError && e.status === 409) setOthersSaved(true);
       setMessage({ ok: false, text: errorText(e) });
     } finally {
       setBusy(false);
@@ -153,7 +182,15 @@ function Editor({ saved, channels }: { saved: AssignmentSetup; channels: string[
         {message && (
           <span className={cn("rounded bg-white px-3 py-2 text-sm shadow", message.ok ? "text-emerald-700" : "text-red-600")}>{message.text}</span>
         )}
-        {dirty && !message && <span className="rounded bg-white px-3 py-2 text-sm text-amber-700 shadow">Có thay đổi chưa lưu</span>}
+        {othersSaved && !message && (
+          <span className="rounded bg-white px-3 py-2 text-sm text-amber-700 shadow">Người khác vừa lưu cài đặt này, thay đổi của bạn chưa lưu.</span>
+        )}
+        {dirty && !othersSaved && !message && <span className="rounded bg-white px-3 py-2 text-sm text-amber-700 shadow">Có thay đổi chưa lưu</span>}
+        {othersSaved && (
+          <button onClick={() => void takeTheirs()} className="h-11 rounded border border-slate-300 bg-white px-4 text-sm shadow hover:bg-slate-50">
+            Bỏ thay đổi, tải bản mới
+          </button>
+        )}
         <button
           onClick={save}
           disabled={busy || !dirty}

@@ -51,6 +51,8 @@ function errorText(e: unknown) {
       return "Phím tắt này đã dùng cho nhãn khác trong nhóm.";
     if (e.conflict === "channel") return "Kênh này đang dùng nhóm nhãn khác.";
     if (e.status === 404) return "Nhãn hoặc nhóm này đã bị xóa.";
+    // Someone else saved it meanwhile: the server says so.
+    if (e.status === 409 && e.said) return e.said;
   }
   return "Chưa lưu được. Hãy thử lại.";
 }

@@ -1,5 +1,5 @@
 //! Thông tin khách hàng. `GET /conversations/{id}/customer`: the customer of a conversation, with every phone they
-//! wrote. `PUT` (right "customer.edit"): all their details at once; 400 invalid, 404 unknown or out of scope,
+//! wrote. `PUT` (right "customer.edit"): the details changed, the others left as they are; 400 invalid, 404 unknown or out of scope,
 //! 409 still provisional, 503 retry. Who may see the conversation is checked before (auth::guard).
 
 use actix_web::{HttpResponse, get, put, web};

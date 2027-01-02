@@ -73,9 +73,18 @@ pub fn find_emails(text: &str) -> Vec<String> {
     found
 }
 
-/// What a staff member typed, cleaned: trimmed, empty = none, the phone as `0xxxxxxxxx`.
+/// What a staff member typed, cleaned: trimmed, empty = cleared, the phone as `0xxxxxxxxx`. A field not sent stays
+/// not sent (outer `None`).
 pub fn clean_customer(input: CustomerInput) -> Result<CustomerInput, String> {
-    let some = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let given = |f: &Option<Option<String>>| f.is_some();
+    let (name_given, phone_given, email_given, address_given) = (
+        given(&input.name),
+        given(&input.phone),
+        given(&input.email),
+        given(&input.address),
+    );
+    let some = |s: Option<Option<String>>| s.flatten().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let keep = |given: bool, v: Option<String>| given.then_some(v);
     let name = some(input.name);
     if name
         .as_ref()
@@ -108,10 +117,10 @@ pub fn clean_customer(input: CustomerInput) -> Result<CustomerInput, String> {
         return Err(format!("Địa chỉ dài quá {MAX_CUSTOMER_ADDRESS_CHARS} ký tự."));
     }
     Ok(CustomerInput {
-        name,
-        phone,
-        email,
-        address,
+        name: keep(name_given, name),
+        phone: keep(phone_given, phone),
+        email: keep(email_given, email),
+        address: keep(address_given, address),
     })
 }
 
@@ -271,19 +280,37 @@ mod tests {
     #[test]
     fn what_a_staff_member_types_is_cleaned() {
         let input = |name: &str, phone: &str, email: &str, address: &str| CustomerInput {
-            name: Some(name.into()),
-            phone: Some(phone.into()),
-            email: Some(email.into()),
-            address: Some(address.into()),
+            name: Some(Some(name.into())),
+            phone: Some(Some(phone.into())),
+            email: Some(Some(email.into())),
+            address: Some(Some(address.into())),
         };
         let c = clean_customer(input("  Chị Lan ", "+84 909.123.456", " LAN@Gmail.com ", " 12 Lê Lợi ")).unwrap();
-        assert_eq!(c.name.as_deref(), Some("Chị Lan"));
-        assert_eq!(c.phone.as_deref(), Some("0909123456"));
-        assert_eq!(c.email.as_deref(), Some("lan@gmail.com"));
-        assert_eq!(c.address.as_deref(), Some("12 Lê Lợi"));
+        assert_eq!(c.name, Some(Some("Chị Lan".into())));
+        assert_eq!(c.phone, Some(Some("0909123456".into())));
+        assert_eq!(c.email, Some(Some("lan@gmail.com".into())));
+        assert_eq!(c.address, Some(Some("12 Lê Lợi".into())));
 
+        // Empty = cleared, which is not the same as not sent.
         let empty = clean_customer(input(" ", "", "  ", "")).unwrap();
-        assert_eq!(empty, CustomerInput::default());
+        let cleared = CustomerInput {
+            name: Some(None),
+            phone: Some(None),
+            email: Some(None),
+            address: Some(None),
+        };
+        assert_eq!(empty, cleared);
+        assert_eq!(
+            clean_customer(CustomerInput::default()).unwrap(),
+            CustomerInput::default()
+        );
+        let only_address = CustomerInput {
+            address: Some(Some(" 1 Hai Bà Trưng ".into())),
+            ..Default::default()
+        };
+        let c = clean_customer(only_address).unwrap();
+        assert_eq!((c.name, c.phone, c.email), (None, None, None));
+        assert_eq!(c.address, Some(Some("1 Hai Bà Trưng".into())));
 
         assert!(clean_customer(input("", "0909123", "", "")).is_err());
         assert!(clean_customer(input("", "0909123456 0912345678", "", "")).is_err());

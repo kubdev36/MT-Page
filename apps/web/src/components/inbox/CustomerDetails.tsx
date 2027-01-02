@@ -3,6 +3,7 @@ import { Check, Copy, Loader2, Mail, MapPin, Pencil, Phone } from "lucide-react"
 import { useState } from "react";
 import { api, type ConversationDto, type CustomerInput } from "@/lib/api";
 import { inputOf, saveCustomer, saveProblem } from "@/lib/customer";
+import { changedFields } from "@/lib/customer-change";
 import { shortDateTime } from "@/lib/format";
 import { useCan } from "@/lib/me";
 import { qk } from "@/lib/realtime";
@@ -30,16 +31,24 @@ export function CustomerDetails({ conversation: c }: { conversation: Conversatio
   const query = useQuery({ queryKey: qk.customer(c.id), queryFn: () => api.customer(c.id), enabled: stored });
   const customer = query.data;
   const [form, setForm] = useState<CustomerInput | null>(null);
+  // What the form showed when opened: only the fields changed from it are sent.
+  const [opened, setOpened] = useState<CustomerInput | null>(null);
   const [focus, setFocus] = useState<Field>("phone");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   // Not the name: it may have been changed in the header meanwhile.
-  const save = async ({ phone, email, address }: CustomerInput) => {
-    setSaving(true);
+  const save = async (form: CustomerInput, opened: CustomerInput) => {
+    const change = changedFields(opened, form);
+    delete change.name;
     setProblem(null);
+    if (Object.keys(change).length === 0) {
+      setForm(null);
+      return;
+    }
+    setSaving(true);
     try {
-      await saveCustomer(qc, c, { phone, email, address });
+      await saveCustomer(qc, c, change);
       setForm(null);
     } catch (e) {
       setProblem(saveProblem(e));
@@ -66,7 +75,7 @@ export function CustomerDetails({ conversation: c }: { conversation: Conversatio
         className="flex flex-col gap-2 border-b border-slate-200 p-2.5"
         onSubmit={(e) => {
           e.preventDefault();
-          void save(form);
+          void save(form, opened ?? form);
         }}
       >
         {FIELDS.map(({ key, label, Icon, max, type }) => (
@@ -128,6 +137,7 @@ export function CustomerDetails({ conversation: c }: { conversation: Conversatio
                     onClick={() => {
                       setFocus(key);
                       setForm(inputOf(customer));
+                      setOpened(inputOf(customer));
                     }}
                     className="flex w-9 shrink-0 items-center justify-center self-stretch text-[#1677ff] hover:bg-blue-50"
                   >
@@ -152,7 +162,7 @@ export function CustomerDetails({ conversation: c }: { conversation: Conversatio
                   <button
                     type="button"
                     disabled={saving}
-                    onClick={() => void save({ ...inputOf(customer), phone: p.phone })}
+                    onClick={() => void save({ ...inputOf(customer), phone: p.phone }, inputOf(customer))}
                     className="text-xs text-[#1677ff] hover:underline disabled:opacity-50"
                   >
                     Đặt làm số chính

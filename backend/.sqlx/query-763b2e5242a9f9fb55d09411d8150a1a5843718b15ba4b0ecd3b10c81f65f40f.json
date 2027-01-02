@@ -1,0 +1,49 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE customers cu SET\n               name = CASE WHEN $7 THEN $3 ELSE cu.name END,\n               phone_by_staff = CASE WHEN NOT $8 THEN cu.phone_by_staff\n                                     WHEN $4::text IS NULL THEN false\n                                     WHEN $4 IS DISTINCT FROM cu.phone THEN true ELSE cu.phone_by_staff END,\n               phone = CASE WHEN $8 THEN $4 ELSE cu.phone END,\n               phone_at = CASE WHEN $8 AND $4::text IS NULL THEN NULL ELSE cu.phone_at END,\n               email_by_staff = CASE WHEN NOT $9 THEN cu.email_by_staff\n                                     WHEN $5::text IS NULL THEN false\n                                     WHEN $5 IS DISTINCT FROM cu.email THEN true ELSE cu.email_by_staff END,\n               email = CASE WHEN $9 THEN $5 ELSE cu.email END,\n               email_at = CASE WHEN $9 AND $5::text IS NULL THEN NULL ELSE cu.email_at END,\n               address = CASE WHEN $10 THEN $6 ELSE cu.address END,\n               updated_at = now()\n           FROM conversations c\n           WHERE c.id = $1 AND c.channel_id = ANY($2) AND cu.id = c.customer_id\n           RETURNING cu.id, cu.updated_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "customers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "customers",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "763b2e5242a9f9fb55d09411d8150a1a5843718b15ba4b0ecd3b10c81f65f40f"
+}

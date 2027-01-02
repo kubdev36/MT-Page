@@ -153,29 +153,33 @@ export function QuickDialog({
       children: parts,
       enabled: message?.enabled ?? true,
       textFirst,
+      // As it was when opened: someone else's save since is not undone (409).
+      version: message?.version,
     };
   };
   const empty = (p: Part) => !p.content.trim() && p.files.length === 0;
-  const textBox = (part: Part, set: (p: Part) => void, placeholder: string, ref?: React.Ref<HTMLTextAreaElement>) => (
-    <textarea
-      ref={ref}
-      value={part.content}
-      maxLength={MAX_TEXT}
-      rows={5}
-      placeholder={placeholder}
-      onFocus={(e) => {
-        const el = e.currentTarget;
-        target.current = { el, set: (content) => set({ ...part, content }) };
-      }}
-      onChange={(e) => {
-        const el = e.currentTarget;
-        const next = { ...part, content: e.target.value };
-        target.current = { el, set: (content) => set({ ...next, content }) };
-        set(next);
-      }}
-      className={TEXTAREA}
-    />
-  );
+  // Only the text of the part as it is when applied: a keyword inserted after picking a picture, without typing
+  // again, kept the part as it was at the last key press and dropped the picture.
+  const textBox = (part: Part, update: (change: (p: Part) => Part) => void, placeholder: string, ref?: React.Ref<HTMLTextAreaElement>) => {
+    const setText = (content: string) => update((p) => ({ ...p, content }));
+    return (
+      <textarea
+        ref={ref}
+        value={part.content}
+        maxLength={MAX_TEXT}
+        rows={5}
+        placeholder={placeholder}
+        onFocus={(e) => {
+          target.current = { el: e.currentTarget, set: setText };
+        }}
+        onChange={(e) => {
+          target.current = { el: e.currentTarget, set: setText };
+          setText(e.target.value);
+        }}
+        className={TEXTAREA}
+      />
+    );
+  };
 
   return (
     <FormDialog
@@ -304,8 +308,8 @@ export function QuickDialog({
         </div>
       </div>
 
-      <Attach kind="image" files={main.files} onChange={(files) => setMain({ ...main, files })} onNotice={setNotice} />
-      <Attach kind="file" files={main.files} onChange={(files) => setMain({ ...main, files })} onNotice={setNotice} />
+      <Attach kind="image" files={main.files} onChange={(files) => setMain((p) => ({ ...p, files }))} onNotice={setNotice} />
+      <Attach kind="file" files={main.files} onChange={(files) => setMain((p) => ({ ...p, files }))} onNotice={setNotice} />
 
       {/* Vpage: Messenger only, for quick messages without a shortcut. The POC has no Facebook channel. */}
       {SHOW_REQUEST_INFO && (
@@ -347,7 +351,7 @@ export function QuickDialog({
         </button>
       </div>
       {children.map((c, i) => {
-        const set = (next: Part) => setChildren((all) => all.map((x, k) => (k === i ? next : x)));
+        const update = (change: (p: Part) => Part) => setChildren((all) => all.map((x, k) => (k === i ? change(x) : x)));
         return (
           <div key={i} className="space-y-3 rounded border border-slate-200 p-3">
             <div className="flex items-center justify-between">
@@ -361,10 +365,10 @@ export function QuickDialog({
                 <Trash2 className="size-4" />
               </button>
             </div>
-            {textBox(c, set, `Nội dung tin nhắn ${i + 2}`)}
+            {textBox(c, update, `Nội dung tin nhắn ${i + 2}`)}
             <div className="flex flex-wrap gap-8">
-              <Attach kind="image" files={c.files} onChange={(files) => set({ ...c, files })} onNotice={setNotice} />
-              <Attach kind="file" files={c.files} onChange={(files) => set({ ...c, files })} onNotice={setNotice} />
+              <Attach kind="image" files={c.files} onChange={(files) => update((p) => ({ ...p, files }))} onNotice={setNotice} />
+              <Attach kind="file" files={c.files} onChange={(files) => update((p) => ({ ...p, files }))} onNotice={setNotice} />
             </div>
           </div>
         );

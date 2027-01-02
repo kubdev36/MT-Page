@@ -233,6 +233,7 @@ pub fn clean_label(label: LabelInput) -> Result<LabelInput, String> {
         color: clean_color(&label.color)?,
         position: label.position,
         enabled: label.enabled,
+        version: label.version,
     })
 }
 
@@ -367,6 +368,7 @@ mod tests {
                 color: "#FFFFFF".into(),
                 position: None,
                 enabled: true,
+                version: None,
             })
         };
         let ok = label("  KHÁCH PHÁ ", "q", "#F43F5E").unwrap();
@@ -405,6 +407,7 @@ mod tests {
                 children: Vec::new(),
                 enabled: true,
                 text_first: false,
+                version: None,
             })
         };
         let ok = quick(" /Gia-12 ", " Giá ", "Dạ").unwrap();

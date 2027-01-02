@@ -116,10 +116,20 @@ pub async fn configs(pool: &PgPool) -> Result<Vec<AssignmentConfigDto>, sqlx::Er
         .collect())
 }
 
+/// The version is read before the configurations: a save in between then gives an old version with the new
+/// configurations, so the next save is refused as stale rather than let through.
 pub async fn setup(pool: &PgPool) -> Result<AssignmentSetupDto, sqlx::Error> {
+    let row = sqlx::query!("SELECT settings, updated_at FROM assignment_settings")
+        .fetch_optional(pool)
+        .await?;
+    let version = row.as_ref().map(|r| r.updated_at.timestamp_micros());
+    let settings = row
+        .and_then(|r| serde_json::from_value(r.settings).ok())
+        .unwrap_or_default();
     Ok(AssignmentSetupDto {
-        settings: settings(pool).await?,
+        settings,
         configs: configs(pool).await?,
+        version,
     })
 }
 
@@ -128,6 +138,8 @@ pub enum Save {
     Saved,
     /// Shown as is to the person saving.
     Invalid(String),
+    /// Someone saved after the version sent: nothing was changed.
+    Stale,
 }
 
 /// What is wrong with a setup, in Vietnamese; `None` = it can be saved.
@@ -239,12 +251,19 @@ pub async fn save(pool: &PgPool, setup: &AssignmentSetupDto, allowed_channels: &
     }
     let mut tx = pool.begin().await?;
     // One save at a time.
-    sqlx::query!("SELECT id FROM assignment_settings FOR UPDATE")
+    let current = sqlx::query_scalar!("SELECT updated_at FROM assignment_settings FOR UPDATE")
         .fetch_optional(&mut *tx)
         .await?;
+    if let Some(sent) = setup.version
+        && current.map(|at| at.timestamp_micros()) != Some(sent)
+    {
+        return Ok(Save::Stale);
+    }
     let settings = serde_json::to_value(&setup.settings).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
     sqlx::query!(
-        "UPDATE assignment_settings SET settings = $1, updated_at = now()",
+        // Always later than the last save, so each save has its own version: now() is when the transaction began,
+        // which for a save that waited on the lock can be before the one it waited for.
+        "UPDATE assignment_settings SET settings = $1, updated_at = greatest(clock_timestamp(), updated_at + interval '1 microsecond')",
         settings
     )
     .execute(&mut *tx)

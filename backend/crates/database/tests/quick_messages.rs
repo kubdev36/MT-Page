@@ -117,7 +117,10 @@ async fn shortcuts_are_unique_in_a_group_and_copies_leave_them_out() {
 
     let mut edited = quick(Some("9"), "Một sửa", Vec::new());
     edited.enabled = false;
-    assert!(quick_messages::update(&pool, ids[0], &edited).await.unwrap());
+    assert_eq!(
+        quick_messages::update(&pool, ids[0], &edited, None).await.unwrap(),
+        quick_messages::Edit::Saved
+    );
     let first = group_of(&pool, a)
         .await
         .messages
@@ -132,6 +135,35 @@ async fn shortcuts_are_unique_in_a_group_and_copies_leave_them_out() {
             first.position
         ),
         ("Một sửa", Some("9"), false, 1)
+    );
+
+    // Two forms opened on the same version: the first save wins, the second is refused and changes nothing.
+    let opened = first.version;
+    let mine = quick(Some("9"), "Của tôi", Vec::new());
+    assert_eq!(
+        quick_messages::update(&pool, ids[0], &mine, Some(opened))
+            .await
+            .unwrap(),
+        quick_messages::Edit::Saved
+    );
+    let theirs = quick(Some("9"), "Của người khác", Vec::new());
+    assert_eq!(
+        quick_messages::update(&pool, ids[0], &theirs, Some(opened))
+            .await
+            .unwrap(),
+        quick_messages::Edit::Stale
+    );
+    let now = group_of(&pool, a)
+        .await
+        .messages
+        .into_iter()
+        .find(|m| m.id == ids[0])
+        .unwrap();
+    assert_eq!(now.title, "Của tôi");
+    assert_ne!(now.version, opened);
+    assert_eq!(
+        quick_messages::update(&pool, -1, &mine, None).await.unwrap(),
+        quick_messages::Edit::Missing
     );
     assert_eq!(quick_messages::delete(&pool, &ids).await.unwrap(), 2);
     assert!(quick_messages::delete_group(&pool, b).await.unwrap());

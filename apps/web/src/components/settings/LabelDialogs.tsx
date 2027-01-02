@@ -151,6 +151,8 @@ export function LabelDialog({
           color,
           position: label?.position,
           enabled: label?.enabled ?? true,
+          // As it was when opened: someone else's save since is not undone (409).
+          version: label?.version,
         })
       }
     >

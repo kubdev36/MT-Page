@@ -342,3 +342,40 @@ async fn due_told_once_repeated_and_counted() {
         "cancelled: no next"
     );
 }
+
+#[tokio::test]
+#[ignore = "requires docker compose postgres (docker compose up -d --wait)"]
+async fn a_one_off_already_told_then_made_to_repeat_repeats() {
+    let pool = pool().await;
+    let channel = unique("ch");
+    let scope = vec![channel.clone()];
+    let conv = conversation(&pool, &channel).await;
+    let lan = staff(&pool, "Lan").await;
+    let once = input("Gọi lại khách", Utc::now() + Duration::hours(1), &[lan]);
+    let a = saved(appointments::create(&pool, &scope, conv, &once, lan).await.unwrap());
+    make_due(&pool, a.id, Duration::minutes(2)).await;
+    appointments::sweep(&pool, 1000).await.unwrap();
+    let count = || async {
+        appointments::of_conversation(&pool, &scope, conv, 50)
+            .await
+            .unwrap()
+            .len()
+    };
+    assert_eq!(count().await, 1, "a one-off makes no next occurrence");
+
+    // Still pending (told, not finished): the agent makes it daily from a new time.
+    let mut daily = once.clone();
+    daily.remind_at = Utc::now() + Duration::minutes(30);
+    daily.repeat = Repeat::Daily;
+    saved(
+        appointments::update(&pool, &scope, &Visibility::everything(lan), a.id, &daily, Utc::now())
+            .await
+            .unwrap(),
+    );
+    make_due(&pool, a.id, Duration::seconds(1)).await;
+    appointments::sweep(&pool, 1000).await.unwrap();
+    let all = appointments::of_conversation(&pool, &scope, conv, 50).await.unwrap();
+    assert_eq!(all.len(), 2, "told again, and tomorrow's made");
+    assert_eq!(all[0].repeat, Repeat::Daily);
+    assert_eq!(all[0].remind_at - all[1].remind_at, Duration::days(1));
+}
