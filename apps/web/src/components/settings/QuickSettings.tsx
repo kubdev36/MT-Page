@@ -60,6 +60,8 @@ function errorText(e: unknown) {
     if (e.conflict === "channel")
       return "Page này đang dùng nhóm tin nhắn khác.";
     if (e.status === 404) return "Tin nhắn hoặc nhóm này đã bị xóa.";
+    // Someone else saved it meanwhile: the server says so.
+    if (e.status === 409 && e.said) return e.said;
     if (e.status === 413 || e.status === 415)
       return "Có ảnh hoặc file không gửi được: quá lớn hoặc không đúng loại.";
     if (e.status === 400)

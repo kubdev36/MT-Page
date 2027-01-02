@@ -108,7 +108,7 @@ async fn copy_labels(state: web::Data<AppState>, path: web::Path<i64>, body: web
 #[put("/labels/{id}")]
 async fn update_label(state: web::Data<AppState>, path: web::Path<i64>, body: web::Json<LabelInput>) -> HttpResponse {
     match domain::clean_label(body.into_inner()) {
-        Ok(label) => done(common::timing::pg(labels::update_label(&state.pg, path.into_inner(), &label)).await),
+        Ok(label) => edited(common::timing::pg(labels::update_label(&state.pg, path.into_inner(), &label)).await),
         Err(e) => bad_request(e),
     }
 }
@@ -204,6 +204,18 @@ fn done(result: Result<bool, sqlx::Error>) -> HttpResponse {
 
 fn unknown() -> HttpResponse {
     HttpResponse::NotFound().json(serde_json::json!({ "error": "no such label or group" }))
+}
+
+fn edited(result: Result<labels::Edit, sqlx::Error>) -> HttpResponse {
+    match result {
+        Ok(labels::Edit::Saved) => HttpResponse::Ok().json(serde_json::json!({})),
+        Ok(labels::Edit::Missing) => unknown(),
+        Ok(labels::Edit::Stale) => HttpResponse::Conflict().json(serde_json::json!({
+            "error": "stale",
+            "message": "Người khác vừa sửa nhãn này. Danh sách đã được tải lại, hãy mở lại để sửa.",
+        })),
+        Err(e) => write_error(e),
+    }
 }
 
 /// `conflict` tells the UI what is in use already.

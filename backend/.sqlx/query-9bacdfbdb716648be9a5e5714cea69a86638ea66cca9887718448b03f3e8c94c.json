@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, group_id, name, shortcut, background, color, position, enabled, created_at\n         FROM labels ORDER BY position, id",
+  "query": "SELECT id, group_id, name, shortcut, background, color, position, enabled, created_at,\n                  xmin::text::bigint AS \"version!\"\n           FROM labels ORDER BY position, id",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,12 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "version!",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -115,8 +121,9 @@
       false,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "1d2d07b90c6e3cf928c981b7cad7c4f7edee5df7914c2858180771c070ca8744"
+  "hash": "9bacdfbdb716648be9a5e5714cea69a86638ea66cca9887718448b03f3e8c94c"
 }

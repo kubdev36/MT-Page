@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM assignment_settings FOR UPDATE",
+  "query": "SELECT updated_at FROM assignment_settings FOR UPDATE",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Bool",
+        "name": "updated_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "assignment_settings",
-            "name": "id"
+            "name": "updated_at"
           }
         }
       }
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "3815ec909ec2a709ccd818b4b8e77a1d0cb2f5caa3b95db9b220d650a48270c2"
+  "hash": "c03af2eda60e8840bf5a0ea045083eac598d3608610e9922b0bbd3a950bcf44b"
 }

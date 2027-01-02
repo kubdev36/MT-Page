@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE assignment_settings SET settings = $1, updated_at = greatest(clock_timestamp(), updated_at + interval '1 microsecond')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0bb39f1a52543fbc6c34952f5c31fb48ddee4ce3b22ef1fc0e72d775d88caf1d"
+}

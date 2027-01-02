@@ -26,6 +26,7 @@ fn label(name: &str, shortcut: Option<&str>) -> LabelInput {
         color: "#ffffff".into(),
         position: None,
         enabled: true,
+        version: None,
     }
 }
 
@@ -48,6 +49,14 @@ async fn write(pool: &PgPool, channel: &str, who: &str) {
         direction: Default::default(),
     };
     persist_batch(pool, &[env]).await.unwrap();
+}
+
+async fn labels_group_of(pool: &PgPool, label: i64) -> i64 {
+    sqlx::query_scalar("SELECT group_id FROM labels WHERE id = $1")
+        .bind(label)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 async fn group(pool: &PgPool, id: i64) -> LabelGroupDto {
@@ -206,17 +215,35 @@ async fn switched_off_stays_and_deleted_goes() {
     let (y, x) = (all[0].id, all[1].id);
     labels::add_label(&pool, &scope, x, a, "Thu Hà").await.unwrap();
 
-    assert!(
+    let opened = group(&pool, labels_group_of(&pool, a).await).await;
+    let version = opened.labels.iter().find(|l| l.id == a).unwrap().version;
+    assert_eq!(
         labels::update_label(
             &pool,
             a,
             &LabelInput {
                 enabled: false,
+                version: Some(version),
                 ..label("A", None)
             }
         )
         .await
-        .unwrap()
+        .unwrap(),
+        labels::Edit::Saved
+    );
+    // A form opened before that save: refused, the label stays turned off.
+    assert_eq!(
+        labels::update_label(
+            &pool,
+            a,
+            &LabelInput {
+                version: Some(version),
+                ..label("A đổi tên", None)
+            }
+        )
+        .await
+        .unwrap(),
+        labels::Edit::Stale
     );
     assert_eq!(
         list_labelled(&pool, &scope, &[a], None, 10).await.unwrap().items.len(),

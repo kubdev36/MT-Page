@@ -146,7 +146,9 @@ async fn update(state: web::Data<AppState>, path: web::Path<i64>, body: web::Jso
         Err(e) => return bad_request(e),
     };
     match described(&state, &input).await {
-        Ok(m) => done(common::timing::pg(quick_messages::update(&state.pg, path.into_inner(), &m)).await),
+        Ok(m) => {
+            edited(common::timing::pg(quick_messages::update(&state.pg, path.into_inner(), &m, input.version)).await)
+        }
         Err(response) => *response,
     }
 }
@@ -216,6 +218,18 @@ fn done(result: Result<bool, sqlx::Error>) -> HttpResponse {
 
 fn unknown() -> HttpResponse {
     HttpResponse::NotFound().json(serde_json::json!({ "error": "no such quick message or group" }))
+}
+
+fn edited(result: Result<quick_messages::Edit, sqlx::Error>) -> HttpResponse {
+    match result {
+        Ok(quick_messages::Edit::Saved) => HttpResponse::Ok().json(serde_json::json!({})),
+        Ok(quick_messages::Edit::Missing) => unknown(),
+        Ok(quick_messages::Edit::Stale) => HttpResponse::Conflict().json(serde_json::json!({
+            "error": "stale",
+            "message": "Người khác vừa sửa tin nhắn nhanh này. Danh sách đã được tải lại, hãy mở lại để sửa.",
+        })),
+        Err(e) => write_error(e),
+    }
 }
 
 /// `conflict` tells the UI what is in use already.

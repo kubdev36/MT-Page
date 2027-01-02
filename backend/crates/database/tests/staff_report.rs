@@ -285,7 +285,7 @@ async fn kept_up_numbers_match_counting_the_messages() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    // Some fail after they were stored, some of those are sent again, one person leaves.
+    // Some fail after they were stored, some of those are sent again; then one person leaves.
     for id in &ours {
         if next(4) == 0 {
             sqlx::query("UPDATE messages SET delivery_status = 'failed' WHERE id = $1")
@@ -302,22 +302,23 @@ async fn kept_up_numbers_match_counting_the_messages() {
             }
         }
     }
-    sqlx::query("DELETE FROM staff WHERE id = $1")
-        .bind(people[2])
-        .execute(&pool)
-        .await
-        .unwrap();
-
     let today = (Utc::now() + Duration::hours(7)).date_naive();
     let (from, to) = (
         database::assignment::vietnam_day(today - Duration::days(4)),
         database::assignment::vietnam_day(today + Duration::days(1)),
     );
+    // Counted from the messages while every sender is known: the messages forget who sent them once the account is
+    // deleted, the report does not (a_deleted_account_keeps_its_work_in_the_report).
     let expected: Vec<Row> = sqlx::query_as(FROM_MESSAGES)
         .bind(from)
         .bind(to)
         .bind(vec![ch.clone()])
         .fetch_all(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM staff WHERE id = $1")
+        .bind(people[2])
+        .execute(&pool)
         .await
         .unwrap();
     let r = staff_report::report(&pool, std::slice::from_ref(&ch), from, to)
@@ -372,3 +373,58 @@ const BACKFILL_DIFFERS: &str = r#"SELECT count(*) FROM messages m
     ) b ON b.id = m.id
     WHERE c.channel_id = $1 AND m.staff_id IS NOT NULL AND m.direction = 'outbound'
       AND m.delivery_status <> 'failed' AND k.secs IS DISTINCT FROM b.w"#;
+
+#[tokio::test]
+#[ignore = "needs postgres"]
+async fn a_deleted_account_keeps_its_work_in_the_report() {
+    let pool = database::testing::pool().await.expect("test database");
+    let ch = unique("ch");
+    let (an, binh) = (staff(&pool, "An").await, staff(&pool, "Bình").await);
+    let (conv, _, _) = conversation(&pool, &ch).await;
+    let t0 = Utc::now() - Duration::minutes(30);
+    let s = Duration::seconds;
+    say(&pool, &ch, conv, None, t0).await;
+    say(&pool, &ch, conv, Some(an), t0 + s(60)).await;
+    say(&pool, &ch, conv, None, t0 + s(100)).await;
+    say(&pool, &ch, conv, Some(binh), t0 + s(130)).await;
+    let report = || async {
+        staff_report::report(
+            &pool,
+            std::slice::from_ref(&ch),
+            Utc::now() - Duration::hours(2),
+            Utc::now() + Duration::hours(1),
+        )
+        .await
+        .unwrap()
+    };
+    let before = report().await;
+    assert_eq!((before.total.replies, before.total.avg_response_secs), (2, Some(45)));
+
+    // An leaves and the account is deleted: the replies An sent stay counted, under "Nhân viên đã xóa".
+    sqlx::query("DELETE FROM staff WHERE id = $1")
+        .bind(an)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let after = report().await;
+    assert_eq!(
+        (
+            after.total.replies,
+            after.total.avg_response_secs,
+            after.total.interactions
+        ),
+        (
+            before.total.replies,
+            before.total.avg_response_secs,
+            before.total.interactions
+        ),
+        "the totals do not change"
+    );
+    let gone = after.rows.iter().find(|r| r.staff_id == Some(an)).expect("still a row");
+    assert_eq!(
+        (gone.name.as_str(), gone.replies, gone.avg_response_secs),
+        ("Nhân viên đã xóa", 1, Some(60))
+    );
+    let kept = after.rows.iter().find(|r| r.staff_id == Some(binh)).unwrap();
+    assert_eq!((kept.name.as_str(), kept.replies), ("Bình", 1));
+}

@@ -137,8 +137,9 @@ pub async fn get(pool: &PgPool, channels: &[String], conversation_id: i64) -> Re
     }))
 }
 
-/// A staff member's details, cleaned (`domain::clean_customer`), all at once: an empty one is cleared. A phone or
-/// email counts as typed by staff only when it changes; cleared, the customer's next one is taken again. Each
+/// A staff member's details, cleaned (`domain::clean_customer`): only the fields sent change, so a phone the customer
+/// wrote while the form was open stays; a sent empty one is cleared. A phone or email counts as typed by staff only
+/// when it changes; cleared, the customer's next one is taken again. Each
 /// conversation of the customer gets a `customer.updated` event. `None` = no such conversation in `channels`.
 pub async fn update(
     pool: &PgPool,
@@ -149,26 +150,32 @@ pub async fn update(
     let mut tx = pool.begin().await?;
     let Some(customer) = sqlx::query!(
         r#"UPDATE customers cu SET
-               name = $3,
-               phone_by_staff = CASE WHEN $4::text IS NULL THEN false
+               name = CASE WHEN $7 THEN $3 ELSE cu.name END,
+               phone_by_staff = CASE WHEN NOT $8 THEN cu.phone_by_staff
+                                     WHEN $4::text IS NULL THEN false
                                      WHEN $4 IS DISTINCT FROM cu.phone THEN true ELSE cu.phone_by_staff END,
-               phone = $4,
-               phone_at = CASE WHEN $4::text IS NULL THEN NULL ELSE cu.phone_at END,
-               email_by_staff = CASE WHEN $5::text IS NULL THEN false
+               phone = CASE WHEN $8 THEN $4 ELSE cu.phone END,
+               phone_at = CASE WHEN $8 AND $4::text IS NULL THEN NULL ELSE cu.phone_at END,
+               email_by_staff = CASE WHEN NOT $9 THEN cu.email_by_staff
+                                     WHEN $5::text IS NULL THEN false
                                      WHEN $5 IS DISTINCT FROM cu.email THEN true ELSE cu.email_by_staff END,
-               email = $5,
-               email_at = CASE WHEN $5::text IS NULL THEN NULL ELSE cu.email_at END,
-               address = $6,
+               email = CASE WHEN $9 THEN $5 ELSE cu.email END,
+               email_at = CASE WHEN $9 AND $5::text IS NULL THEN NULL ELSE cu.email_at END,
+               address = CASE WHEN $10 THEN $6 ELSE cu.address END,
                updated_at = now()
            FROM conversations c
            WHERE c.id = $1 AND c.channel_id = ANY($2) AND cu.id = c.customer_id
            RETURNING cu.id, cu.updated_at"#,
         conversation_id,
         channels,
-        input.name,
-        input.phone,
-        input.email,
-        input.address,
+        input.name.clone().flatten(),
+        input.phone.clone().flatten(),
+        input.email.clone().flatten(),
+        input.address.clone().flatten(),
+        input.name.is_some(),
+        input.phone.is_some(),
+        input.email.is_some(),
+        input.address.is_some(),
     )
     .fetch_optional(&mut *tx)
     .await?

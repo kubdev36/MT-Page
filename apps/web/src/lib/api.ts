@@ -133,6 +133,8 @@ export type CustomerDto = {
 
 /** All at once: an empty or absent field is cleared. */
 export type CustomerInput = { name: string | null; phone: string | null; email: string | null; address: string | null };
+/** What `PUT /conversations/{id}/customer` takes: only the fields changed (a field left out stays as it is; null clears it). */
+export type CustomerChange = Partial<CustomerInput>;
 
 /** The name a staff member gave the customer, else their id on the channel. */
 export const customerLabel = (c: Pick<ConversationDto, "customerName" | "externalCustomerId">) =>
@@ -147,7 +149,8 @@ export type LabelReportKind = "usage" | "history";
 
 export type LabelGroup = { id: number; name: string; channels: string[]; labels: Label[] };
 
-export type Label = LabelInput & { id: number; position: number; createdAt: string };
+/** `version`: changes on every save; sent back when edited, see LabelInput. */
+export type Label = LabelInput & { id: number; position: number; createdAt: string; version: number };
 
 export type LabelInput = {
   name: string;
@@ -160,6 +163,8 @@ export type LabelInput = {
   position?: number;
   /** Off: cannot be added any more, but stays on the conversations that have it. */
   enabled: boolean;
+  /** When edited: the version it had when opened. Someone saved it since: 409, nothing changed. */
+  version?: number;
 };
 
 /** Quick messages for the channels attached to the group (ADR-026). In display order. */
@@ -190,11 +195,15 @@ export type QuickMessage = {
   /** "Ưu tiên gửi": the text alone first, then the pictures and files. Otherwise pictures first, the text with them. */
   textFirst: boolean;
   createdAt: string;
+  /** Changes on every save; sent back when edited: someone saved it since = 409, nothing changed. */
+  version: number;
 };
 
 export type QuickChild = { content: string; attachments: AttachmentDto[] };
 
-export type QuickMessageInput = Omit<QuickMessage, "id" | "createdAt" | "position" | "attachments" | "children"> & {
+export type QuickMessageInput = Omit<QuickMessage, "id" | "createdAt" | "position" | "attachments" | "children" | "version"> & {
+  /** When edited: the version it had when opened. */
+  version?: number;
   /** Absent = after the others when created, not changed when edited. */
   position?: number;
   attachmentIds: string[];
@@ -531,7 +540,8 @@ export type AssignmentConfig = {
   shifts?: AssignmentShift[];
 };
 
-export type AssignmentSetup = { settings: AssignmentSettings; configs: AssignmentConfig[] };
+/** `version`: which save it is; sent back, a save made meanwhile by someone else gets 409 instead of being undone. */
+export type AssignmentSetup = { settings: AssignmentSettings; configs: AssignmentConfig[]; version?: number };
 
 /** Someone conversations can go to. */
 export type Person = {
@@ -843,7 +853,7 @@ export const api = {
   copyMedia: (conversationId: number, from: string) =>
     http<{ id: string }>(`/conversations/${conversationId}/media/copy?${scope()}&from=${encodeURIComponent(from)}`, { method: "POST" }),
   customer: (conversationId: number) => http<CustomerDto>(`/conversations/${conversationId}/customer?${scope()}`),
-  updateCustomer: (conversationId: number, input: CustomerInput) =>
+  updateCustomer: (conversationId: number, input: CustomerChange) =>
     http<CustomerDto>(`/conversations/${conversationId}/customer?${scope()}`, withBody("PUT", input)),
   /** Newest first. */
   appointments: (conversationId: number) =>
@@ -869,8 +879,8 @@ export const api = {
   updateLabelGroup: (id: number, name: string, channels: string[]) => http(`/label-groups/${id}`, withBody("PUT", { name, channels })),
   deleteLabelGroup: (id: number) => http(`/label-groups/${id}`, { method: "DELETE" }),
   createLabel: (groupId: number, label: LabelInput) => http<{ id: number }>(`/label-groups/${groupId}/labels`, withBody("POST", label)),
-  updateLabel: (id: number, { name, shortcut, background, color, position, enabled }: LabelInput) =>
-    http(`/labels/${id}`, withBody("PUT", { name, shortcut, background, color, position, enabled })),
+  updateLabel: (id: number, { name, shortcut, background, color, position, enabled, version }: LabelInput) =>
+    http(`/labels/${id}`, withBody("PUT", { name, shortcut, background, color, position, enabled, version })),
   deleteLabels: (ids: number[]) => http<{ deleted: number }>("/labels/delete", withBody("POST", { ids })),
   copyLabels: (ids: number[], toGroup: number) => http<{ copied: number }>(`/label-groups/${toGroup}/copy`, withBody("POST", { ids })),
   /** Safe to repeat. */

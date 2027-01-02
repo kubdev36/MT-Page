@@ -49,7 +49,7 @@ impl Tab {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]  
 #[serde(rename_all = "camelCase")]
 pub struct TabCounts {
     pub all: i64,
@@ -378,13 +378,6 @@ pub async fn sweep(pool: &PgPool, batch: i64) -> Result<usize, sqlx::Error> {
     .await?;
     let now = Utc::now();
     for a in &due {
-        sqlx::query!(
-            "UPDATE appointments SET notified_at = now(), next_made = $2 WHERE id = $1",
-            a.id,
-            true
-        )
-        .execute(&mut *tx)
-        .await?;
         let next = if a.next_made {
             None
         } else {
@@ -395,6 +388,15 @@ pub async fn sweep(pool: &PgPool, batch: i64) -> Result<usize, sqlx::Error> {
                 a.repeat_until,
             )
         };
+        // Marked made only once a next occurrence exists: a one-off (or a series past its end) told here and then
+        // made to repeat still makes its next one when told again.
+        sqlx::query!(
+            "UPDATE appointments SET notified_at = now(), next_made = $2 WHERE id = $1",
+            a.id,
+            a.next_made || next.is_some()
+        )
+        .execute(&mut *tx)
+        .await?;
         if let Some(at) = next {
             let new_id = sqlx::query_scalar!(
                 r#"INSERT INTO appointments (conversation_id, content, remind_at, "repeat", repeat_until,
