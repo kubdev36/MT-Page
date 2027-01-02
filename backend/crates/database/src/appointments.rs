@@ -49,7 +49,7 @@ impl Tab {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]  
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabCounts {
     pub all: i64,
